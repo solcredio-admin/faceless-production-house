@@ -19,7 +19,13 @@ def tts(payload):
         path, _ = latest(c, pid, "script")
         voice = c.execute("SELECT ch.voice_profile FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
         k = Kokoro(f"{MODELS}/kokoro-v1.0.onnx", f"{MODELS}/voices-v1.0.bin")
-        samples, sr = k.create(path.read_text(), voice=voice.get("voice", "am_michael"), speed=float(voice.get("speed", 1.0)), lang="en-us")
+        # One sentence at a time: Kokoro silently truncates long inputs (it dropped a whole closing line once).
+        parts, sr = [], 24000
+        for sent in re.split(r"(?<=[.!?])\s+", path.read_text().strip()):
+            if sent.strip():
+                audio, sr = k.create(sent, voice=voice.get("voice", "am_michael"), speed=float(voice.get("speed", 1.0)), lang="en-us")
+                parts += [audio, np.zeros(int(0.22 * sr), dtype=audio.dtype)]  # natural pause between sentences
+        samples = np.concatenate(parts[:-1])
         peak = float(np.max(np.abs(samples))) or 1.0
         samples = samples / peak * 0.89  # -1 dBFS peak; loudness (LUFS) normalization happens in the Phase 5 mix
         import io
@@ -117,11 +123,14 @@ def subtitles(payload):
         srt = "\n".join(f"{i}\n{ts(s, ',')} --> {ts(e, ',')}\n{t}\n" for i, (t, s, e) in enumerate(cs, 1))
         vtt = "WEBVTT\n\n" + "\n".join(f"{ts(s, '.')} --> {ts(e, '.')}\n{t}\n" for t, s, e in cs)
         ratio = match_ratio(script_words, asr)
-        cps = max(len(t) / max(e - s, 0.01) for t, s, e in cs)
+        rates = sorted(len(t) / max(e - s, 0.01) for t, s, e in cs)
+        cps, p95 = rates[-1], rates[int(0.95 * (len(rates) - 1))]
         qa = {"asr_words": len(asr), "script_words": len(script_words), "aligned_ratio": ratio,
               "max_chars_per_line": max(len(t) for t, _, _ in cs), "max_chars_per_second": round(cps, 1),
-              "sync_ok": ratio >= 0.85, "reading_speed_ok": cps <= 22, "line_length_ok": all(len(t) <= 42 for t, _, _ in cs),
+              "p95_chars_per_second": round(p95, 1), "sync_ok": ratio >= 0.9, "reading_speed_ok": p95 <= 22, "line_length_ok": all(len(t) <= 42 for t, _, _ in cs),
               "within_audio": cs[-1][2] <= audio_s + 0.05, "audio_s": round(audio_s, 2), "last_cue_end": cs[-1][2]}
+        if not (qa["sync_ok"] and qa["within_audio"]):  # narration doesn't match the script: stop, don't pass it on
+            raise RuntimeError(f"subtitle sync check failed (narration may be missing words): {qa}")
         save_artifact(c, pid, "words", "subtitles/words-v{v}.json", [{"w": w, "s": s, "e": e} for w, s, e in timed])
         save_artifact(c, pid, "srt", "subtitles/captions-v{v}.srt", srt, qa)
         save_artifact(c, pid, "vtt", "subtitles/captions-v{v}.vtt", vtt)
