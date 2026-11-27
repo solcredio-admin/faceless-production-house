@@ -3,6 +3,7 @@ services:
   dashboard:
     image: ghcr.io/solcredio-admin/fphouse-dashboard:latest
     pull_policy: always
+    network_mode: bridge   # emeruth has no free address pools for a new compose network
     restart: unless-stopped
     ports:
       - 127.0.0.1:3022:3000
