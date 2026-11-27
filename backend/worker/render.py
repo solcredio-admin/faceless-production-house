@@ -73,13 +73,63 @@ def scene_image(text, highlight, brand, seed, size=(1242, 2208)):
     return img.convert("RGB")
 
 
+PIXABAY = "https://pixabay.com/api/videos/"
+
+
+def pick_clip(hits, used, min_s):
+    """Prefer tall clips (less cropping to 9:16), long enough for the scene, not used yet. Pure, unit-tested."""
+    ok = [h for h in hits if h["id"] not in used and h.get("duration", 0) >= min_s * 0.6]
+    if not ok:
+        return None
+    def size(h):
+        v = h["videos"].get("large") or h["videos"].get("medium") or {}
+        return v.get("width") or 1, v.get("height") or 1
+    return max(ok, key=lambda h: (size(h)[1] / size(h)[0], min(size(h)[1], 1920)))
+
+
+def stock_clip(c, pid, sc, used, fallbacks, dur):
+    """Search Pixabay for a scene; download and record licence. Returns artifact path or None."""
+    key = os.environ.get("PIXABAY_API_KEY")
+    if not key:
+        return None
+    import hashlib, urllib.parse, urllib.request
+    queries = [sc.get("asset_query", "")] + sc.get("highlight_words", [])[:2] + fallbacks
+    for q in [x for x in dict.fromkeys(queries) if x and len(x) > 2]:
+        url = PIXABAY + "?" + urllib.parse.urlencode({"key": key, "q": q[:100], "safesearch": "true", "per_page": 20, "video_type": "film"})
+        try:
+            hits = json.loads(urllib.request.urlopen(url, timeout=20).read()).get("hits", [])
+        except Exception:
+            continue
+        h = pick_clip(hits, used, dur)
+        if not h:
+            continue
+        v = h["videos"].get("large") if h["videos"].get("large", {}).get("url") else h["videos"]["medium"]
+        data = urllib.request.urlopen(v["url"], timeout=120).read()
+        sha = hashlib.sha256(data).hexdigest()
+        path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4", data,
+                                {"source": "pixabay", "query": q, "pixabay_id": h["id"], "page": h.get("pageURL"),
+                                 "license": "Pixabay Content License", "width": v.get("width"), "height": v.get("height")})
+        aid = c.execute("INSERT INTO assets (provider, provider_id, url, license, attribution, sha256, path) VALUES ('pixabay',%s,%s,%s,%s,%s,%s) "
+                        "ON CONFLICT (sha256) DO UPDATE SET path=EXCLUDED.path RETURNING id",
+                        (str(h["id"]), h.get("pageURL"), "Pixabay Content License", f"Video by {h.get('user', 'unknown')} on Pixabay", sha, str(path))).fetchone()[0]
+        c.execute("INSERT INTO production_assets VALUES (%s,%s) ON CONFLICT DO NOTHING", (pid, aid))
+        used.add(h["id"])
+        return path
+    return None
+
+
 def assets(payload):
     pid = payload["production_id"]
     with db() as c:
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
-        brand = c.execute("SELECT ch.strategy->'brand' FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        brand, strat = c.execute("SELECT ch.strategy->'brand', ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        fallbacks = strat.get("stock_fallbacks", [])
+        used, stock = set(), 0
         made = []
         for sc in board["scenes"]:
+            # Scene 1 stays a branded typography card (the hook); the rest try licensed stock footage first.
+            if sc["scene"] > 1 and stock_clip(c, pid, sc, used, fallbacks, sc.get("est_duration_s", 5)):
+                stock += 1
             words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", sc["narration"])
             text = sc.get("on_screen_text") or " ".join(sc["highlight_words"]) or " ".join(words[:4])
             img = scene_image(text, sc["highlight_words"], brand, seed=f"{pid}-{sc['scene']}")
@@ -88,8 +138,8 @@ def assets(payload):
             path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}", f"assets/scene{sc['scene']:02d}-v{{v}}.png", buf.getvalue(),
                                     {"source": "generated", "license": "original work (FPHouse)", "text": text})
             made.append(str(path))
-        set_status(c, pid, "rendering", {"scenes": len(made), "source": "generated"})
-        return {"production_id": pid, "scene_images": len(made)}
+        set_status(c, pid, "rendering", {"scenes": len(made), "stock_clips": stock})
+        return {"production_id": pid, "scene_images": len(made), "stock_clips": stock}
 
 
 # ---------- render ----------
@@ -143,9 +193,19 @@ def render(payload):
         work.mkdir(parents=True, exist_ok=True)
         W, H, fps = cfg["width"], cfg["height"], cfg["fps"]
         segs = []
+        clips = {k: p for k, p in c.execute("SELECT DISTINCT ON (kind) kind, path FROM artifacts WHERE production_id=%s AND kind LIKE 'scene%%_video' "
+                                            "ORDER BY kind, version DESC", (pid,)).fetchall()}
         for sc, (s, e) in zip(board["scenes"], times):
             img, _ = latest(c, pid, f"scene{sc['scene']:02d}")
             n = max(1, int(round((e - s) * fps)))
+            clip = clips.get(f"scene{sc['scene']:02d}_video")
+            if clip:  # stock footage: cover-crop to 9:16, loop if short, slightly darker so subtitles stay readable
+                seg = work / f"seg{sc['scene']:02d}.mp4"
+                run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
+                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness=-0.06:saturation=1.05,format=yuv420p",
+                     "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
+                segs.append(seg)
+                continue
             zoom = "min(1+0.0012*on,1.15)" if sc["scene"] % 2 else "max(1.15-0.0012*on,1.0)"  # alternate push-in / pull-out
             seg = work / f"seg{sc['scene']:02d}.mp4"
             run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(img), "-frames:v", str(n),

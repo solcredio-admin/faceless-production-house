@@ -1,5 +1,5 @@
 import unittest
-from render import scene_times, parse_qa, judge, ass_subtitles
+from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip
 
 CFG = {"width": 1080, "height": 1920, "fps": 30, "subtitle_margin_v": 420,
        "qa": {"lufs_min": -16.5, "lufs_max": -11.5, "true_peak_max": -1.0, "max_black_s": 0.5, "max_freeze_s": 4.0,
@@ -42,6 +42,17 @@ class Karaoke(unittest.TestCase):
         self.assertIn("{\\kf50}Hi {\\kf40}there.", ass)        # 1.0->1.5 and 1.5->1.9
         self.assertIn("&H00F8BD38", ass)                      # accent converted to BGR
         self.assertIn("Dialogue: 0,0:00:01.00,0:00:01.90", ass)
+
+
+class Stock(unittest.TestCase):
+    def hit(self, i, w, h, dur=10):
+        return {"id": i, "duration": dur, "videos": {"large": {"url": "u", "width": w, "height": h}}}
+
+    def test_prefers_tall_unused_long_enough(self):
+        hits = [self.hit(1, 1920, 1080), self.hit(2, 1080, 1920), self.hit(3, 1080, 1920, dur=1), self.hit(4, 720, 1280)]
+        self.assertEqual(pick_clip(hits, set(), 5)["id"], 2)
+        self.assertEqual(pick_clip(hits, {2}, 5)["id"], 4)
+        self.assertIsNone(pick_clip([self.hit(1, 1920, 1080, dur=1)], set(), 5))
 
 
 if __name__ == "__main__":
