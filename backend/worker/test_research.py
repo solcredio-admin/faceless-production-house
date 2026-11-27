@@ -1,5 +1,5 @@
 import unittest
-from research import norm, demand_score, trend_score, classify, total
+from research import norm, demand_score, trend_score, classify, total, mapping_ok
 
 class Scoring(unittest.TestCase):
     def test_norm_drops_stopwords_and_punctuation(self):
@@ -24,6 +24,18 @@ class Scoring(unittest.TestCase):
     def test_total_is_weighted_mean(self):
         w = {"a": 20, "b": 80}
         self.assertEqual(total({"a": {"score": 100}, "b": {"score": 50}}, w), 60)
+
+class Mapping(unittest.TestCase):
+    def test_real_matches(self):
+        self.assertTrue(mapping_ok("NASA's Voyager 1 is now so far away that light takes 24 hours", "Voyager 1"))
+        self.assertTrue(mapping_ok("What really happened at FTX", "FTX"))
+
+    def test_wrong_matches_from_this_run(self):
+        self.assertFalse(mapping_ok("Earth's core may be leaking a 4.5-billion-year-old secret", "Reddit"))
+        self.assertFalse(mapping_ok("Our 2027 Innovators Under 35 competition is now open", "United Football League (2024–present)"))
+        self.assertFalse(mapping_ok("How much more air can come out of the AI trade?", "AI build-out financing"))
+        self.assertFalse(mapping_ok("Man hired by Russia spied on Silicon Valley tech", "Peter Thiel"))
+
 
 if __name__ == "__main__":
     unittest.main()

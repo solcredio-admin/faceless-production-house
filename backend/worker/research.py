@@ -115,6 +115,14 @@ def rss_items(url, max_age_days=14):
 
 # ---------- scoring (pure functions, unit-tested) ----------
 
+def mapping_ok(headline, article):
+    """A headline may borrow an article's pageviews only if the article title is really in it:
+    the whole title appears, or >= half of its words do including one word of 4+ letters."""
+    a, h = set(norm(article).split()), set(norm(headline).split())
+    shared = a & h
+    return bool(a) and (shared == a or (len(shared) / len(a) >= 0.5 and any(len(w) >= 4 for w in shared)))
+
+
 def demand_score(total_views_60d):
     """log scale: 1k views/60d -> 0, 1M -> 100."""
     return clamp((math.log10(max(total_views_60d, 1)) - 3) / 3 * 100)
@@ -199,6 +207,8 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats):
                 return
             if kind == "rss":
                 article = search_article(title)
+                if article and not mapping_ok(title, article):
+                    article = None  # wrong match would borrow someone else's demand; leave unmeasured
                 if article and article not in lengths:
                     lengths.update(page_lengths([article]))
             views = pageviews(article) if article else []
