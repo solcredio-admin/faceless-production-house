@@ -14,6 +14,8 @@ export default function RootLayout({ children }) {
         <nav className="site-nav" aria-label="Sections">
           <Link href="/">Build progress</Link>
           <Link href="/review">Review videos</Link>
+          <Link href="/portfolio">Portfolio</Link>
+          <Link href="/office">Worker office</Link>
         </nav>
         {children}
       </body>

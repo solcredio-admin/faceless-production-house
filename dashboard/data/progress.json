@@ -1,7 +1,7 @@
 {
   "project": "Faceless Production House",
   "updated": "2026-11-28",
-  "currentPhase": 6,
+  "currentPhase": 7,
   "decisions": [
     {
       "title": "Review the first videos",
@@ -347,32 +347,43 @@
       "tasks": [
         {
           "title": "YouTube Analytics collection",
-          "status": "todo"
+          "status": "done",
+          "note": "Snapshots at 24 h, 48 h, 7 d and 28 d with platform-native metrics. Revenue is labelled as YouTube's estimate. Switches on with the first real upload."
         },
         {
           "title": "Reporting tables at 24h, 48h, 7d and 28d",
-          "status": "todo"
+          "status": "done",
+          "note": "metrics_snapshots with a per-channel, same-age percentile score; channel_reviews keeps every verdict and its reasons."
         },
         {
           "title": "Main management dashboard",
-          "status": "todo"
+          "status": "done",
+          "note": "Build progress, Review videos, Portfolio and Worker office pages."
         },
         {
           "title": "Animated worker office",
-          "status": "todo",
-          "note": "2D sprite bot per worker in its own cubicle. Busy jobs animate at the desk; idle or failing workers walk to the sleeping quarters and return when work arrives. Driven by worker heartbeats and queue state, no AI tokens."
+          "status": "done",
+          "note": "Each bot is a real worker: it works at its desk, naps in the sleeping quarters when idle, and goes to repair when it stops checking in. Live heartbeats, no AI tokens."
         },
         {
           "title": "Content performance scoring",
-          "status": "todo"
+          "status": "done",
+          "note": "Views 40%, average % watched 30%, engagement 15%, subscribers per 1,000 views 15%, as percentiles within the channel."
         },
         {
           "title": "Channel portfolio classification (grow, optimize, pause)",
-          "status": "todo"
+          "status": "done",
+          "note": "Minimum of 10 videos with 7-day data; medians, so one viral video can't decide. Auto-pause only for budget; retirement is always yours."
         },
         {
           "title": "Strategy feedback loop",
-          "status": "todo"
+          "status": "done",
+          "note": "Bandit rewards blend your approvals with audience percentiles; QA moves toward the traits of the top-performing third."
+        },
+        {
+          "title": "First real analytics",
+          "status": "blocked",
+          "note": "Waiting on the publishing accounts. Nothing is estimated or invented until real data arrives."
         }
       ]
     },
@@ -553,7 +564,10 @@
     "WF-008": "done",
     "WF-018": "done",
     "WF-019": "done",
-    "WF-020": "done"
+    "WF-020": "done",
+    "WF-021": "blocked",
+    "WF-022": "done",
+    "WF-023": "done"
   },
   "criteria": [
     "Multiple channels operate independently",
@@ -606,6 +620,15 @@
     "narratedDrafts": 16
   },
   "findings": [
+    {
+      "area": "Analytics and portfolio (Phase 7)",
+      "items": [
+        "The analytics pipeline is built and tested, but has no data yet because nothing is published. The Portfolio page says so instead of guessing.",
+        "Channel verdicts need at least 10 videos with 7-day data, and use medians, so one viral video can't crown a channel.",
+        "Once videos are live, the same learning loop that uses your reviews starts rewarding what audiences actually watch, so the best formats scale.",
+        "Fixed: Telegram showed some videos as square. It now gets the real 1080×1920 size and a portrait thumbnail, and media QA fails anything not exactly 9:16."
+      ]
+    },
     {
       "area": "Publishing and polish (Phase 6)",
       "items": [

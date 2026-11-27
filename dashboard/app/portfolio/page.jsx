@@ -1,0 +1,81 @@
+import { worker, TAG_LABELS } from "../../lib/worker";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Channel portfolio" };
+
+const CLASS_NOTE = {
+  GROW: "Strong evidence: scale production.", OPTIMIZE: "Some interest: keep testing hooks, formats and topics.",
+  PAUSE: "Underperforming: production paused or recommended to pause.", INSUFFICIENT_DATA: "Not enough published videos to judge yet.",
+};
+const FUNNEL = ["scripting", "storyboard", "tts", "subtitles", "assets", "animating", "rendering", "video_qa", "metadata", "staging",
+  "awaiting_review", "approved", "scheduled", "published", "rejected", "failed"];
+
+export default async function Portfolio() {
+  let d, error = null;
+  try { d = await worker("/portfolio"); } catch (e) { error = e.message; }
+  if (error) return <main><h1>Channel portfolio</h1><p className="error">Couldn't reach the worker: {error}</p></main>;
+  const t = d.totals;
+  const inPipe = (p) => FUNNEL.slice(0, 10).reduce((n, s) => n + (p[s] || 0), 0);
+  return (
+    <main>
+      <header className="masthead small">
+        <h1>Channel portfolio</h1>
+        <p className="lede">Each channel learns on its own: from your reviews now, and from views, retention and revenue once videos are published.</p>
+      </header>
+      <dl className="totals">
+        <div><dt>Videos rendered</dt><dd>{t.videos_rendered}</dd></div>
+        <div><dt>Waiting for review</dt><dd>{t.awaiting_review}</dd></div>
+        <div><dt>Ready in last 24 h</dt><dd>{t.ready_last_24h}</dd></div>
+        <div><dt>Published</dt><dd>{t.published}</dd></div>
+        <div><dt>Paid AI spend</dt><dd>${t.paid_ai_usd.toFixed(2)}</dd></div>
+        <div><dt>Review storage</dt><dd>{t.nas ? `${Number(t.nas.review_gb).toFixed(1)} / 100 GB` : "–"}</dd></div>
+      </dl>
+      <div className="chan-grid">
+        {d.channels.map((c) => {
+          const dec = c.decisions || {};
+          const reviewed = (dec.approve || 0) + (dec.revise || 0) + (dec.reject || 0);
+          return (
+            <section key={c.id} className="panel chan">
+              <header className="chan-head">
+                <h2>{c.name}</h2>
+                <span className={`status s-${c.status === "active" ? "done" : c.status === "paused" ? "blocked" : "todo"}`}>{c.status}</span>
+              </header>
+              {c.pause_reason && <p className="error">Paused: {c.pause_reason}</p>}
+              <h3>Verdict</h3>
+              <p><strong>{c.review?.class?.replace("_", " ") || "Not reviewed yet"}</strong>{c.review ? `: ${CLASS_NOTE[c.review.class]}` : ""}</p>
+              {c.review?.reasons?.length > 0 && <p className="note">{c.review.reasons.join("; ")}</p>}
+              <h3>Pipeline</h3>
+              <p className="note">
+                {inPipe(c.productions)} in production · {c.productions.awaiting_review || 0} waiting for you · {c.productions.approved || 0} approved ·
+                {" "}{c.productions.published || 0} published · {c.productions.rejected || 0} rejected · {c.topics_ready} researched topics ready
+              </p>
+              <h3>Your reviews</h3>
+              {reviewed ? (
+                <>
+                  <p className="note">{dec.approve || 0} approved · {dec.revise || 0} revise · {dec.reject || 0} rejected</p>
+                  <p className="note">{c.reasons.map(([r, n]) => `${TAG_LABELS[r] || r} ×${n}`).join(", ")}</p>
+                </>
+              ) : <p className="note">No reviews yet.</p>}
+              <h3>What it's learning</h3>
+              {Object.keys(c.learning).length ? (
+                <ul className="plain small">
+                  {Object.entries(c.learning).map(([col, v]) => (
+                    <li key={col}>Best {col.replace("_type", "")}: {v.arm} ({v.wins} wins, {v.losses} losses)</li>
+                  ))}
+                </ul>
+              ) : <p className="note">Nothing yet. Every review teaches it.</p>}
+              <p className="note">QA taste: {c.qa ? `${c.qa.min_words}–${c.qa.max_words} words, hook ≤ ${c.qa.max_hook_words} words, specificity ≥ ${c.qa.min_specificity}` : "default"} · voice {c.voice}</p>
+              <h3>Audience</h3>
+              {c.audience ? (
+                <p className="note">
+                  {c.audience.videos_7d} videos with 7-day data · median {Math.round(c.audience.median_views_7d)} views
+                  {c.audience.est_revenue_usd != null ? ` · YouTube estimated revenue $${Number(c.audience.est_revenue_usd).toFixed(2)} (estimate, not earnings)` : ""}
+                </p>
+              ) : <p className="note">No published videos yet. Analytics start with the first upload.</p>}
+            </section>
+          );
+        })}
+      </div>
+    </main>
+  );
+}

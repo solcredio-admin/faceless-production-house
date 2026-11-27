@@ -527,6 +527,53 @@ def notify_test():
 @app.get("/workers", dependencies=[Depends(auth)])
 def workers():
     with pool.connection() as c:
-        rows = c.execute("SELECT name, kind, host, state, current_job, heartbeat_at FROM workers ORDER BY name").fetchall()
+        rows = c.execute(
+            "SELECT w.name, w.kind, w.host, CASE WHEN w.heartbeat_at < now() - interval '90 seconds' THEN 'down' ELSE w.state END, "
+            "w.current_job, w.heartbeat_at, j.kind, coalesce(j.payload->>'production_id', j.payload->>'channel_id', j.payload->>'publication_id') "
+            "FROM workers w LEFT JOIN jobs j ON j.id=w.current_job AND w.state='working' ORDER BY w.name").fetchall()
         q = dict(c.execute("SELECT status, count(*) FROM jobs GROUP BY status").fetchall())
-    return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at"], r)) for r in rows], "jobs": q}
+        queued = dict(c.execute("SELECT kind, count(*) FROM jobs WHERE status='queued' GROUP BY kind").fetchall())
+    return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at", "job_kind", "job_target"], r)) for r in rows],
+            "jobs": q, "queued_by_kind": queued}
+
+
+@app.get("/portfolio", dependencies=[Depends(auth)])
+def portfolio_view():
+    """One read for the Portfolio page: production, review, learning and (when it exists) audience data per channel."""
+    with pool.connection() as c:
+        chans = c.execute("SELECT id, name, status, pause_reason, strategy->'qa', voice_profile->>'voice' FROM channels ORDER BY id").fetchall()
+        prod = c.execute("SELECT channel_id, status, count(*) FROM productions GROUP BY 1, 2").fetchall()
+        fb = c.execute("SELECT channel_id, decision, count(*) FROM feedback GROUP BY 1, 2").fetchall()
+        reasons = c.execute("SELECT channel_id, unnest(reasons), count(*) FROM feedback GROUP BY 1, 2 ORDER BY 3 DESC").fetchall()
+        review = {r[0]: r[1:] for r in c.execute(
+            "SELECT DISTINCT ON (channel_id) channel_id, class, reasons, stats, created_at FROM channel_reviews ORDER BY channel_id, created_at DESC")}
+        aud = {r[0]: r[1:] for r in c.execute(
+            "SELECT pa.channel_id, count(*), percentile_cont(0.5) WITHIN GROUP (ORDER BY (ms.metrics->>'views')::numeric), "
+            "sum((ms.metrics->>'estimatedRevenue')::numeric) FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
+            "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE ms.age_bucket='7d' AND pa.platform<>'dryrun' GROUP BY 1")}
+        topics = dict(c.execute("SELECT channel_id, count(*) FROM topics WHERE (qa->>'passed')::boolean AND status IN ('candidate','research') GROUP BY 1").fetchall())
+        totals = {
+            "videos_rendered": c.execute("SELECT count(DISTINCT production_id) FROM artifacts WHERE kind='render'").fetchone()[0],
+            "awaiting_review": c.execute("SELECT count(*) FROM productions WHERE status='awaiting_review'").fetchone()[0],
+            "published": c.execute("SELECT count(*) FROM productions WHERE status='published'").fetchone()[0],
+            "ready_last_24h": c.execute("SELECT count(*) FROM events WHERE action='awaiting_review' AND at > now() - interval '24 hours'").fetchone()[0],
+            "paid_ai_usd": float(c.execute("SELECT coalesce(sum(cost_usd),0) FROM ai_usage").fetchone()[0]),
+            "llm_calls": c.execute("SELECT count(*) FROM ai_usage").fetchone()[0],
+            "nas": (c.execute("SELECT value FROM settings WHERE key='nas_usage'").fetchone() or [None])[0],
+        }
+    import learning
+    out = []
+    with pool.connection() as c:
+        for ch, name, status, why, qa, voice in chans:
+            best = {}
+            for col in ("template", "hook_type", "persona"):
+                st = learning.arm_stats(c, ch, col)
+                if st:
+                    k, (w, l) = max(st.items(), key=lambda kv: (kv[1][0] + 1) / (kv[1][0] + kv[1][1] + 2))
+                    best[col] = {"arm": k, "wins": round(w, 1), "losses": round(l, 1)}
+            out.append({"id": ch, "name": name, "status": status, "pause_reason": why, "qa": qa, "voice": voice,
+                        "productions": {s: n for c_, s, n in prod if c_ == ch}, "decisions": {d: n for c_, d, n in fb if c_ == ch},
+                        "reasons": [[r, n] for c_, r, n in reasons if c_ == ch][:6], "learning": best, "topics_ready": topics.get(ch, 0),
+                        "review": dict(zip(["class", "reasons", "stats", "at"], review[ch])) if ch in review else None,
+                        "audience": dict(zip(["videos_7d", "median_views_7d", "est_revenue_usd"], aud[ch])) if ch in aud else None})
+    return {"channels": out, "totals": totals}
