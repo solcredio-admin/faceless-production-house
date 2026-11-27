@@ -41,4 +41,5 @@ REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "t
             "storyboard": _lazy("production", "storyboard"), "tts": _lazy("speech", "tts"), "subtitles": _lazy("speech", "subtitles"),
             "assets": _lazy("render", "assets"), "render": _lazy("render", "render"),
             "video_qa": _lazy("render", "video_qa"), "metadata": _lazy("render", "metadata"),
-            "playback_check": _lazy("render", "playback_check"), "animate": _lazy("animate", "animate")}
+            "playback_check": _lazy("render", "playback_check"), "animate": _lazy("animate", "animate"),
+            "schedule": _lazy("publishing", "schedule"), "publish": _lazy("publishing", "publish"), "verify": _lazy("publishing", "verify")}

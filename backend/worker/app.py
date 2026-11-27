@@ -210,7 +210,15 @@ STAGES = [
      for stage, status in [("script", "scripting"), ("storyboard", "storyboard"), ("tts", "tts"), ("subtitles", "subtitles"),
                            ("assets", "assets"), ("animate", "animating"), ("render", "rendering"), ("video_qa", "video_qa"), ("metadata", "metadata"), ("playback_check", "staging")]]
 
-PRIORITY = {"playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+STAGES += [
+    ("schedule", "SELECT jsonb_build_object('production_id', p.id) FROM productions p WHERE p.status='approved' AND EXISTS ("
+                 "SELECT 1 FROM platform_accounts pa WHERE pa.channel_id=p.channel_id AND pa.enabled AND NOT EXISTS ("
+                 "SELECT 1 FROM publications pu WHERE pu.production_id=p.id AND pu.platform_account_id=pa.id))"),
+    ("publish", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='scheduled' AND scheduled_for <= now()"),
+    ("verify", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='processing'"),
+]
+
+PRIORITY = {"publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 def feed_once():
@@ -223,7 +231,7 @@ def feed_once():
                 # A production stage that dead-lettered waits for a human (retry from the dead-letter queue),
                 # instead of being re-queued forever.
                 busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND (status IN ('queued','running') "
-                                 "OR (status='dead' AND payload ? 'production_id'))", (kind, Jsonb(payload))).fetchone()
+                                 "OR (status='dead' AND (payload ? 'production_id' OR payload ? 'publication_id')))", (kind, Jsonb(payload))).fetchone()
                 if not busy:
                     jid = c.execute("INSERT INTO jobs (kind, payload, priority) VALUES (%s,%s,%s) RETURNING id",
                                     (kind, Jsonb(payload), PRIORITY.get(kind, 200))).fetchone()[0]

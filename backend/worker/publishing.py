@@ -1,0 +1,214 @@
+"""Phase 6: scheduling and publishing through independent platform adapters.
+
+schedule:  approved production -> one publication per enabled account, in the channel's next free slot
+publish:   due publication -> hash check against the approval -> adapter.upload
+verify:    uploaded publication -> adapter.verify -> published (or failed with the platform's reason)
+
+Rules: nothing publishes without an approval row whose render + metadata hashes still match (approval is
+invalidated if either file changed); one publication per (production, account) at the DB level; adapters are
+independent so a TikTok outage can't block YouTube. 'dryrun' exercises the whole path without a platform.
+"""
+import json, os, urllib.parse, urllib.request
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from psycopg.types.json import Jsonb
+
+from production import db, latest
+
+SECRETS = os.environ.get("SECRETS_DIR", "/secrets")
+
+
+# ---------- scheduling (pure part is unit-tested) ----------
+
+def next_slot(now, times, tz, taken, per_day, lead_min=30):
+    """Earliest local slot (from `times`, e.g. ["18:00"]) after now+lead that isn't taken and keeps the day's quota."""
+    zone = ZoneInfo(tz)
+    local = now.astimezone(zone)
+    taken_days = {}
+    for t in taken:
+        d = t.astimezone(zone).date()
+        taken_days[d] = taken_days.get(d, 0) + 1
+    taken_set = {t.astimezone(zone).replace(second=0, microsecond=0) for t in taken}
+    for day in range(0, 120):
+        date = (local + timedelta(days=day)).date()
+        if taken_days.get(date, 0) >= per_day:
+            continue
+        for hhmm in sorted(times):
+            h, m = map(int, hhmm.split(":"))
+            slot = datetime(date.year, date.month, date.day, h, m, tzinfo=zone)
+            if slot >= local + timedelta(minutes=lead_min) and slot not in taken_set:
+                return slot
+    raise RuntimeError("no free publishing slot in the next 120 days")
+
+
+def schedule(payload):
+    pid = payload["production_id"]
+    with db() as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='publishing'").fetchone()[0]
+        ch, status, strat, quota = c.execute(
+            "SELECT p.channel_id, p.status, ch.strategy, ch.daily_quota FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s",
+            (pid,)).fetchone()
+        if status != "approved":
+            return {"skipped": f"status is {status}"}
+        approval = c.execute("SELECT id FROM approvals WHERE production_id=%s AND decision='approve' ORDER BY decided_at DESC LIMIT 1", (pid,)).fetchone()
+        if not approval:
+            raise RuntimeError("approved status but no approval row: refusing to schedule")
+        made = []
+        for acc_id, platform in c.execute("SELECT id, platform FROM platform_accounts WHERE channel_id=%s AND enabled ORDER BY id", (ch,)).fetchall():
+            if c.execute("SELECT 1 FROM publications WHERE production_id=%s AND platform_account_id=%s", (pid, acc_id)).fetchone():
+                continue
+            taken = [r[0] for r in c.execute("SELECT scheduled_for FROM publications WHERE platform_account_id=%s AND status NOT IN ('failed','removed','blocked')", (acc_id,))]
+            slot = next_slot(datetime.now(ZoneInfo("UTC")), strat.get("publish_times", ["18:00"]), strat.get("timezone", "Asia/Manila"),
+                             taken, quota or 1, cfg.get("min_lead_minutes", 30))
+            c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, scheduled_for) VALUES (%s,%s,%s,%s)",
+                      (pid, acc_id, approval[0], slot))
+            made.append({"platform": platform, "slot": slot.isoformat()})
+        real = [m for m in made if m["platform"] != "dryrun"]
+        if real:
+            c.execute("UPDATE productions SET status='scheduled', updated_at=now() WHERE id=%s", (pid,))
+        return {"production_id": pid, "scheduled": made}
+
+
+# ---------- adapters ----------
+
+class NotConfigured(Exception):
+    pass
+
+
+def _json(req, timeout=60):
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}"), r.headers
+
+
+class DryRun:
+    """Walks the full path (hash check, upload, verify) and records what would be sent. Touches no platform."""
+    name = "dryrun"
+
+    def upload(self, video, meta, account, settings):
+        return {"external_id": f"dry-{video.stem}", "url": None, "status": "processing", "sent": {"title": meta["title"], "bytes": video.stat().st_size}}
+
+    def verify(self, external_id, account):
+        return {"status": "published", "url": None}
+
+
+class YouTube:
+    """YouTube Data API v3: resumable upload with an OAuth refresh token per channel (scope youtube.upload)."""
+    name = "youtube"
+
+    def token(self, account):
+        path = f"{SECRETS}/{account['credential_ref']}.json"  # {"refresh_token": "..."}; client id/secret come from env
+        if not (os.path.exists(path) and os.environ.get("YOUTUBE_CLIENT_ID")):
+            raise NotConfigured(f"missing {path} or YOUTUBE_CLIENT_ID/YOUTUBE_CLIENT_SECRET: run scripts/youtube_auth.py for this channel")
+        rt = json.load(open(path))["refresh_token"]
+        body = urllib.parse.urlencode({"client_id": os.environ["YOUTUBE_CLIENT_ID"], "client_secret": os.environ["YOUTUBE_CLIENT_SECRET"],
+                                       "refresh_token": rt, "grant_type": "refresh_token"}).encode()
+        return _json(urllib.request.Request("https://oauth2.googleapis.com/token", body))[0]["access_token"]
+
+    def upload(self, video, meta, account, settings):
+        tok = self.token(account)
+        body = {"snippet": {"title": meta["title"][:100], "description": meta["description"][:4900],
+                            "tags": [h.lstrip("#") for h in meta.get("hashtags", [])][:15], "categoryId": settings.get("category_id", "27")},
+                "status": {"privacyStatus": settings.get("privacy", "private"), "selfDeclaredMadeForKids": False,
+                           "containsSyntheticMedia": bool(meta.get("synthetic_media_disclosure"))}}
+        init = urllib.request.Request(
+            "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status&notifySubscribers="
+            + ("true" if settings.get("notify_subscribers", True) else "false"),
+            json.dumps(body).encode(), {"Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8",
+                                        "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(video.stat().st_size)})
+        _, headers = _json(init)
+        put = urllib.request.Request(headers["Location"], video.read_bytes(), {"Content-Type": "video/mp4"}, method="PUT")
+        resp, _ = _json(put, timeout=1800)
+        return {"external_id": resp["id"], "url": f"https://youtube.com/shorts/{resp['id']}", "status": "processing",
+                "sent": {"privacy": body["status"]["privacyStatus"]}}
+
+    def verify(self, external_id, account):
+        tok = self.token(account)
+        d, _ = _json(urllib.request.Request(f"https://www.googleapis.com/youtube/v3/videos?part=status,processingDetails&id={external_id}",
+                                            headers={"Authorization": f"Bearer {tok}"}))
+        if not d.get("items"):
+            return {"status": "failed", "reason": "video not found after upload"}
+        st = d["items"][0]["status"]
+        if st.get("uploadStatus") in ("rejected", "failed"):
+            return {"status": "failed", "reason": st.get("rejectionReason") or st.get("failureReason")}
+        if st.get("uploadStatus") == "processed":
+            return {"status": "published", "url": f"https://youtube.com/shorts/{external_id}", "privacy": st.get("privacyStatus")}
+        return {"status": "processing"}
+
+
+class NotYetApproved:
+    """TikTok / Instagram / Facebook: architecture ready, activation needs accounts + platform app approval."""
+    def __init__(self, name, needs):
+        self.name, self.needs = name, needs
+
+    def upload(self, *a):
+        raise NotConfigured(f"{self.name} adapter needs: {self.needs}")
+
+    verify = upload
+
+
+ADAPTERS = {
+    "dryrun": DryRun(), "youtube": YouTube(),
+    "tiktok": NotYetApproved("tiktok", "TikTok developer app with video.publish scope and a passed Content Posting API audit"),
+    "instagram": NotYetApproved("instagram", "Instagram professional account + Meta app review for instagram_business_content_publish"),
+    "facebook": NotYetApproved("facebook", "Facebook Page + Meta app review for the Reels Publishing API"),
+}
+
+
+# ---------- publish / verify ----------
+
+def publish(payload):
+    pub_id = payload["publication_id"]
+    with db() as c:
+        row = c.execute(
+            "SELECT pu.production_id, pu.status, pa.platform, pa.credential_ref, pa.settings, ap.render_sha256, ap.metadata_sha256 "
+            "FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id JOIN approvals ap ON ap.id=pu.approval_id WHERE pu.id=%s",
+            (pub_id,)).fetchone()
+        pid, status, platform, cred, acc_settings, r_sha, m_sha = row
+        if status != "scheduled":
+            return {"skipped": f"status is {status}"}
+        cur = dict(c.execute("SELECT DISTINCT ON (kind) kind, sha256 FROM artifacts WHERE production_id=%s AND kind IN ('render','metadata') "
+                             "ORDER BY kind, version DESC", (pid,)).fetchall())
+        if cur.get("render") != r_sha or cur.get("metadata") != m_sha:
+            # The approved files changed: approval is void. Back to review, never publish an unapproved version.
+            c.execute("UPDATE publications SET status='blocked', error='render or metadata changed after approval' WHERE id=%s", (pub_id,))
+            c.execute("UPDATE productions SET status='awaiting_review', updated_at=now() WHERE id=%s", (pid,))
+            return {"blocked": "files changed after approval; sent back to review"}
+        video, _ = latest(c, pid, "render")
+        meta = json.loads(latest(c, pid, "metadata")[0].read_text())
+        cfg = c.execute("SELECT value FROM settings WHERE key='publishing'").fetchone()[0]
+        settings = {**cfg.get(platform, {}), **(acc_settings or {})}
+        c.execute("UPDATE publications SET status='uploading', attempts=attempts+1 WHERE id=%s", (pub_id,))
+        c.commit()
+        try:
+            res = ADAPTERS[platform].upload(video, meta, {"credential_ref": cred}, settings)
+        except NotConfigured as e:
+            c.execute("UPDATE publications SET status='scheduled', error=%s WHERE id=%s", (str(e), pub_id))
+            c.commit()
+            raise
+        except Exception as e:
+            c.execute("UPDATE publications SET status='scheduled', error=%s WHERE id=%s", (str(e)[:500], pub_id))
+            c.commit()
+            raise
+        c.execute("UPDATE publications SET status=%s, external_video_id=%s, url=%s, error=NULL, detail=%s WHERE id=%s",
+                  (res["status"], res["external_id"], res.get("url"), Jsonb(res.get("sent", {})), pub_id))
+        return {"publication_id": pub_id, "platform": platform, **{k: v for k, v in res.items() if k != "sent"}}
+
+
+def verify(payload):
+    pub_id = payload["publication_id"]
+    with db() as c:
+        pid, platform, cred, ext = c.execute(
+            "SELECT pu.production_id, pa.platform, pa.credential_ref, pu.external_video_id FROM publications pu "
+            "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pu.id=%s AND pu.status='processing'", (pub_id,)).fetchone()
+        res = ADAPTERS[platform].verify(ext, {"credential_ref": cred})
+        if res["status"] == "processing":
+            return {"publication_id": pub_id, "status": "processing"}  # the feeder checks again on its next tick
+        c.execute("UPDATE publications SET status=%s, url=coalesce(%s, url), published_at=CASE WHEN %s='published' THEN now() END, "
+                  "error=%s WHERE id=%s", (res["status"], res.get("url"), res["status"], res.get("reason"), pub_id))
+        if platform != "dryrun" and res["status"] == "published":
+            left = c.execute("SELECT count(*) FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+                             "WHERE pu.production_id=%s AND pa.platform<>'dryrun' AND pu.status<>'published'", (pid,)).fetchone()[0]
+            if left == 0:
+                c.execute("UPDATE productions SET status='published', updated_at=now() WHERE id=%s", (pid,))
+        return {"publication_id": pub_id, **res}

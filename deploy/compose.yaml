@@ -58,11 +58,14 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
     ports:
       - 100.97.186.49:3023:8000
     volumes:
       - /home/don/fphouse-data/work:/work
       - /home/don/fphouse-data/models:/models      # Kokoro + faster-whisper models (whisper caches into /models/hf)
+      - ./secrets:/secrets:ro                       # per-channel YouTube refresh tokens (chmod 600, never in git)
     networks: [fphouse]
     read_only: true
     tmpfs:
