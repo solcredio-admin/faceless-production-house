@@ -27,6 +27,11 @@
       "title": "Create the Google Cloud project and YouTube channels",
       "detail": "Needed for API keys and OAuth. Submit the YouTube API audit early: uploads stay private until it passes.",
       "status": "todo"
+    },
+    {
+      "title": "Create a Telegram bot for alerts",
+      "detail": "Message @BotFather, create a bot, and send me the token and your chat ID. Store them in the password manager, not the vault.",
+      "status": "todo"
     }
   ],
   "phases": [
@@ -119,34 +124,38 @@
       "tasks": [
         {
           "title": "Postgres 17 with migration 0001 and channel registry",
-          "status": "doing"
+          "status": "done",
+          "note": "fphouse-db on its own network (10.251.30.0/24). Migrations run automatically; 4 channels seeded as drafts."
         },
         {
           "title": "Worker API with Postgres job queue, retries, timeouts and dead-letter",
-          "status": "todo"
+          "status": "done",
+          "note": "Tailnet-only, token-protected. Acceptance test 10/10: retries with backoff, dead-letter, hung job killed at timeout, job survives a worker crash."
         },
         {
           "title": "Worker heartbeats",
-          "status": "todo",
-          "note": "These later drive the animated worker office."
+          "status": "done",
+          "note": "Every runner reports working, idle or down. Ready for the animated office."
         },
         {
           "title": "Nightly database backup with tested restore",
-          "status": "todo"
+          "status": "done",
+          "note": "pg_dump nightly, 14 kept; restore into a scratch database verified. Moves to TrueNAS once the share exists."
         },
         {
           "title": "Project storage on emeruth, archive to TrueNAS",
-          "status": "todo",
-          "note": "Needs the TrueNAS share."
+          "status": "blocked",
+          "note": "Waiting on the TrueNAS share. Scratch space on emeruth is ready."
         },
         {
           "title": "Connect the existing n8n to the worker API",
-          "status": "todo"
+          "status": "doing",
+          "note": "n8n reaches the worker. Workflows come with the first real jobs in Phase 3."
         },
         {
           "title": "Error notifications to Telegram (WF-024)",
-          "status": "todo",
-          "note": "Needs a Telegram bot token."
+          "status": "blocked",
+          "note": "Waiting on a Telegram bot token. The worker already posts dead jobs to a webhook once one is set."
         }
       ]
     },

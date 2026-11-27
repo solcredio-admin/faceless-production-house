@@ -11,7 +11,7 @@ ok() { echo "PASS $1"; pass=$((pass+1)); }
 bad() { echo "FAIL $1"; fail=$((fail+1)); }
 post() { curl -sf "${H[@]}" -d "$1" $API/jobs; }
 field() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
-status() { curl -sf "${H[@]}" $API/jobs/$1 | field "['status']"; }
+status() { curl -sf "${H[@]}" $API/jobs/$1 2>/dev/null | field "['status']" 2>/dev/null || echo unreachable; }
 wait_for() { for _ in $(seq 1 ${3:-60}); do [ "$(status $1)" = "$2" ] && return 0; sleep 2; done; return 1; }
 
 [ "$(curl -s -o /dev/null -w '%{http_code}' $API/jobs/1)" = 401 ] && ok "API rejects missing token" || bad "API rejects missing token"
