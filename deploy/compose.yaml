@@ -50,6 +50,8 @@ services:
       WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1}
       WORKER_HOST: emeruth
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     ports:
       - 100.97.186.49:3023:8000
     volumes:
@@ -82,8 +84,34 @@ services:
     networks: [fphouse]
     mem_limit: 256m
 
+  archiver:
+    image: postgres:17-alpine          # reused for psql (heartbeats) + sh; no extra image
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: fphouse
+      PGDATABASE: fphouse
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    entrypoint: ["/bin/sh", "/archiver.sh"]
+    volumes:
+      - ./archiver.sh:/archiver.sh:ro
+      - /home/don/fphouse-data:/local:ro
+      - nas:/nas
+    networks: [fphouse]
+    mem_limit: 128m
+
 volumes:
   db:
+  nas:                                 # TrueNAS share; only the archiver mounts it, so a NAS outage can't stop production
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=10.10.1.29,nfsvers=4.1,rw,soft,timeo=100,retrans=3
+      device: ":/mnt/solcredio/FPHouse"
 
 networks:
   fphouse:

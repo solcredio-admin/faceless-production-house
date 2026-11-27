@@ -24,6 +24,8 @@ HOST = os.environ.get("WORKER_HOST", socket.gethostname())
 KINDS = dict((k, int(n)) for k, n in (p.split(":") for p in os.environ.get("WORKER_KINDS", "noop:1,sleep:1,fail:1").split(",")))
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
+TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
+TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID")
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
 
 pool = ConnectionPool(DB_URL, min_size=1, max_size=8, open=False)
@@ -81,14 +83,30 @@ def finish(job, ok, result=None, error=None, worker=None):
         notify({"job_id": job["id"], "kind": job["kind"], "error": error})
 
 
-def notify(body):
-    if not NOTIFY_URL:
-        return
+def _post(url, body):
     import urllib.request
+    urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=10)
+
+
+def telegram(text) -> bool:
+    """Direct to Telegram, so alerts still arrive when n8n is down."""
+    if not (TG_TOKEN and TG_CHAT):
+        return False
     try:
-        urllib.request.urlopen(urllib.request.Request(NOTIFY_URL, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=10)
+        _post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage", {"chat_id": TG_CHAT, "text": text})
+        return True
     except Exception as e:
-        log.warning("notify failed: %s", e)
+        log.warning("telegram failed: %s", type(e).__name__)  # never log the URL: it contains the token
+        return False
+
+
+def notify(body):
+    telegram(f"FPHouse: job {body['job_id']} ({body['kind']}) failed for good.\n{body['error']}\nRetry: POST /jobs/{body['job_id']}/retry")
+    if NOTIFY_URL:
+        try:
+            _post(NOTIFY_URL, body)
+        except Exception as e:
+            log.warning("notify webhook failed: %s", e)
 
 
 def set_worker(c, name, kind, state, job_id=None):
@@ -256,6 +274,13 @@ def retry_job(job_id: int):
             raise HTTPException(409, "job is not dead or failed")
         event(c, "api", "job", job_id, "manual_retry")
     return job_dict(row)
+
+
+@app.post("/notify/test", dependencies=[Depends(auth)])
+def notify_test():
+    if not telegram("FPHouse: test alert from the worker on emeruth. Alerts are working."):
+        raise HTTPException(503, "Telegram not configured or unreachable: check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env")
+    return {"sent": True}
 
 
 @app.get("/workers", dependencies=[Depends(auth)])
