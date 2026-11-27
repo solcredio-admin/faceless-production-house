@@ -103,7 +103,7 @@ aside section { margin-top: 0; }
 .wf li.t-done { border-left-color: var(--go); }
 .wf li.t-doing { border-left-color: var(--tally); }
 .wf li.t-blocked { border-left-color: var(--stop); }
-.wf-id { color: var(--mute); font-variant-numeric: tabular-nums; font-size: 0.8rem; }
+.wf-id { white-space: nowrap; color: var(--mute); font-variant-numeric: tabular-nums; font-size: 0.8rem; }
 
 .criteria li { display: flex; gap: 0.7rem; align-items: baseline; padding: 0.3rem 0; }
 .box { flex: none; width: 0.85rem; height: 0.85rem; border: 1.5px solid var(--mute); border-radius: 2px; transform: translateY(0.1rem); }

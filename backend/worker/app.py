@@ -1,0 +1,266 @@
+"""FPHouse worker: job API for n8n + a Postgres-backed job runner.
+
+n8n POSTs /jobs and polls /jobs/{id}. Runners claim jobs with SKIP LOCKED, run each one in a
+child process (so a hung job can be killed at its timeout), retry with backoff, and dead-letter
+after max_attempts. Heartbeats go to the workers table; a reaper requeues jobs whose worker died.
+"""
+import hmac, json, logging, multiprocessing as mp, os, socket, threading, time
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, Field
+
+import handlers
+
+log = logging.getLogger("fphouse")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+DB_URL = os.environ["DATABASE_URL"]
+TOKEN = os.environ["WORKER_TOKEN"]
+HOST = os.environ.get("WORKER_HOST", socket.gethostname())
+# "kind:concurrency,..." CPU-heavy kinds stay at 1 so they never fight over the 5 cores.
+KINDS = dict((k, int(n)) for k, n in (p.split(":") for p in os.environ.get("WORKER_KINDS", "noop:1,sleep:1,fail:1").split(",")))
+MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
+NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
+HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
+
+pool = ConnectionPool(DB_URL, min_size=1, max_size=8, open=False)
+
+
+def backoff(attempts: int) -> int:
+    """Seconds before retry n: 30, 60, 120 ... capped at 1 h."""
+    return min(30 * 2 ** max(attempts - 1, 0), 3600)
+
+
+def migrate():
+    with pool.connection() as c:
+        c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
+        c.execute("SELECT pg_advisory_lock(42)")  # one migrator at a time
+        try:
+            done = {r[0] for r in c.execute("SELECT name FROM schema_migrations")}
+            for f in sorted(MIGRATIONS.glob("*.sql")):
+                if f.name in done:
+                    continue
+                with c.transaction():
+                    c.execute(f.read_text())
+                    c.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (f.name,))
+                log.info("applied migration %s", f.name)
+        finally:
+            c.execute("SELECT pg_advisory_unlock(42)")
+
+
+def event(c, actor, entity, entity_id, action, detail=None):
+    c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s,%s,%s,%s,%s)",
+              (actor, entity, str(entity_id), action, Jsonb(detail) if detail is not None else None))
+
+
+# ---------- runner ----------
+
+def _child(kind, payload, q):
+    try:
+        q.put(("ok", handlers.REGISTRY[kind](payload)))
+    except Exception as e:  # report, parent decides retry vs dead
+        q.put(("err", f"{type(e).__name__}: {e}"))
+
+
+def finish(job, ok, result=None, error=None, worker=None):
+    with pool.connection() as c:
+        if ok:
+            c.execute("UPDATE jobs SET status='done', result=%s, error=NULL, finished_at=now() WHERE id=%s", (Jsonb(result), job["id"]))
+            event(c, worker, "job", job["id"], "done")
+            return
+        dead = job["attempts"] >= job["max_attempts"]
+        c.execute("UPDATE jobs SET status=%s, error=%s, run_after=now() + make_interval(secs => %s), "
+                  "finished_at=CASE WHEN %s THEN now() END WHERE id=%s",
+                  ("dead" if dead else "queued", error, backoff(job["attempts"]), dead, job["id"]))
+        event(c, worker, "job", job["id"], "dead" if dead else "retry", {"error": error, "attempt": job["attempts"]})
+    if dead:
+        log.error("job %s dead: %s", job["id"], error)
+        notify({"job_id": job["id"], "kind": job["kind"], "error": error})
+
+
+def notify(body):
+    if not NOTIFY_URL:
+        return
+    import urllib.request
+    try:
+        urllib.request.urlopen(urllib.request.Request(NOTIFY_URL, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=10)
+    except Exception as e:
+        log.warning("notify failed: %s", e)
+
+
+def set_worker(c, name, kind, state, job_id=None):
+    c.execute("INSERT INTO workers (name, kind, host, state, current_job, heartbeat_at) VALUES (%s,%s,%s,%s,%s,now()) "
+              "ON CONFLICT (name) DO UPDATE SET state=EXCLUDED.state, current_job=EXCLUDED.current_job, heartbeat_at=now()",
+              (name, kind, HOST, state, job_id))
+
+
+def claim(name, kind):
+    with pool.connection() as c:
+        row = c.execute(
+            "UPDATE jobs SET status='running', attempts=attempts+1, worker=%s, heartbeat_at=now(), started_at=now() "
+            "WHERE id=(SELECT id FROM jobs WHERE status='queued' AND kind=%s AND run_after<=now() "
+            "ORDER BY priority, id FOR UPDATE SKIP LOCKED LIMIT 1) "
+            "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind)).fetchone()
+        if row:
+            job = dict(zip(["id", "kind", "payload", "attempts", "max_attempts", "timeout_s"], row))
+            set_worker(c, name, kind, "working", job["id"])
+            event(c, name, "job", job["id"], "start", {"attempt": job["attempts"]})
+            return job
+        set_worker(c, name, kind, "idle")
+
+
+def run_job(name, job):
+    q = mp.Queue()
+    p = mp.Process(target=_child, args=(job["kind"], job["payload"], q), daemon=True)
+    p.start()
+    deadline = time.time() + job["timeout_s"]
+    while p.is_alive() and time.time() < deadline:
+        p.join(HEARTBEAT_S)
+        with pool.connection() as c:
+            c.execute("UPDATE jobs SET heartbeat_at=now() WHERE id=%s", (job["id"],))
+            set_worker(c, name, job["kind"], "working", job["id"])
+    if p.is_alive():
+        p.kill()
+        p.join()
+        return finish(job, False, error=f"timeout after {job['timeout_s']}s", worker=name)
+    try:
+        status, value = q.get(timeout=5)
+    except Exception:
+        return finish(job, False, error=f"child exited with code {p.exitcode} and no result", worker=name)
+    finish(job, status == "ok", result=value if status == "ok" else None, error=None if status == "ok" else value, worker=name)
+
+
+def runner(name, kind, stop):
+    while not stop.is_set():
+        try:
+            job = claim(name, kind)
+            if job:
+                run_job(name, job)
+                continue
+        except Exception:
+            log.exception("runner %s error", name)
+        stop.wait(POLL_S)
+
+
+def reaper(stop):
+    """Requeue jobs whose worker stopped heartbeating (container restart, crash)."""
+    while not stop.is_set():
+        try:
+            with pool.connection() as c:
+                rows = c.execute(
+                    "UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'queued' END, "
+                    "error='worker lost (no heartbeat)', run_after=now() "
+                    "WHERE status='running' AND heartbeat_at < now() - make_interval(secs => %s) RETURNING id, status",
+                    (LOST_AFTER_S,)).fetchall()
+                for jid, st in rows:
+                    event(c, "reaper", "job", jid, "lost", {"now": st})
+                c.execute("UPDATE workers SET state='down', current_job=NULL WHERE heartbeat_at < now() - make_interval(secs => %s)", (LOST_AFTER_S,))
+        except Exception:
+            log.exception("reaper error")
+        stop.wait(30)
+
+
+# ---------- API ----------
+
+app = FastAPI(title="fphouse-worker")
+stop = threading.Event()
+
+
+@app.on_event("startup")
+def startup():
+    pool.open(wait=True, timeout=60)
+    migrate()
+    for kind, n in KINDS.items():
+        if kind not in handlers.REGISTRY:
+            raise RuntimeError(f"WORKER_KINDS names unknown job kind {kind!r}")
+        for i in range(n):
+            threading.Thread(target=runner, args=(f"{HOST}-{kind}-{i}", kind, stop), daemon=True).start()
+    threading.Thread(target=reaper, args=(stop,), daemon=True).start()
+
+
+@app.on_event("shutdown")
+def shutdown():
+    stop.set()
+
+
+def auth(authorization: str = Header(default="")):
+    if not hmac.compare_digest(authorization.encode(), f"Bearer {TOKEN}".encode()):
+        raise HTTPException(401, "missing or wrong bearer token")
+
+
+class JobIn(BaseModel):
+    kind: str
+    payload: dict = Field(default_factory=dict)
+    priority: int = 100
+    max_attempts: int = Field(3, ge=1, le=10)
+    timeout_s: int = Field(1800, ge=1, le=6 * 3600)
+    production_id: str | None = None
+    idempotency_key: str | None = None
+
+
+JOB_COLS = "id, kind, status, priority, attempts, max_attempts, timeout_s, worker, error, result, payload, production_id, created_at, started_at, finished_at"
+
+
+def job_dict(row):
+    return dict(zip([s.strip() for s in JOB_COLS.split(",")], row))
+
+
+@app.get("/health")
+def health():
+    with pool.connection() as c:
+        c.execute("SELECT 1")
+    return {"ok": True, "kinds": KINDS}
+
+
+@app.post("/jobs", dependencies=[Depends(auth)], status_code=201)
+def create_job(j: JobIn):
+    if j.kind not in handlers.REGISTRY:
+        raise HTTPException(422, f"unknown job kind {j.kind!r}; known: {sorted(handlers.REGISTRY)}")
+    with pool.connection() as c:
+        # Idempotent: the same key returns the existing job instead of creating a second one.
+        row = c.execute(
+            f"INSERT INTO jobs (kind, payload, priority, max_attempts, timeout_s, production_id, idempotency_key) "
+            f"VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key "
+            f"RETURNING {JOB_COLS}",
+            (j.kind, Jsonb(j.payload), j.priority, j.max_attempts, j.timeout_s, j.production_id, j.idempotency_key)).fetchone()
+        event(c, "api", "job", row[0], "create", {"kind": j.kind})
+    return job_dict(row)
+
+
+@app.get("/jobs/{job_id}", dependencies=[Depends(auth)])
+def get_job(job_id: int):
+    with pool.connection() as c:
+        row = c.execute(f"SELECT {JOB_COLS} FROM jobs WHERE id=%s", (job_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "no such job")
+    return job_dict(row)
+
+
+@app.get("/jobs", dependencies=[Depends(auth)])
+def list_jobs(status: str | None = None, limit: int = 50):
+    with pool.connection() as c:
+        rows = c.execute(f"SELECT {JOB_COLS} FROM jobs WHERE (%s::text IS NULL OR status=%s) ORDER BY id DESC LIMIT %s",
+                         (status, status, min(limit, 500))).fetchall()
+    return [job_dict(r) for r in rows]
+
+
+@app.post("/jobs/{job_id}/retry", dependencies=[Depends(auth)])
+def retry_job(job_id: int):
+    """Manual retry from the dead-letter queue: resets attempts."""
+    with pool.connection() as c:
+        row = c.execute(f"UPDATE jobs SET status='queued', attempts=0, run_after=now(), error=NULL WHERE id=%s AND status IN ('dead','failed') RETURNING {JOB_COLS}", (job_id,)).fetchone()
+        if not row:
+            raise HTTPException(409, "job is not dead or failed")
+        event(c, "api", "job", job_id, "manual_retry")
+    return job_dict(row)
+
+
+@app.get("/workers", dependencies=[Depends(auth)])
+def workers():
+    with pool.connection() as c:
+        rows = c.execute("SELECT name, kind, host, state, current_job, heartbeat_at FROM workers ORDER BY name").fetchall()
+        q = dict(c.execute("SELECT status, count(*) FROM jobs GROUP BY status").fetchall())
+    return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at"], r)) for r in rows], "jobs": q}

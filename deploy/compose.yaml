@@ -1,4 +1,6 @@
-# emeruth: ~/compose/fphouse/compose.yaml. Traefik (host network) proxies fphouse.ts.solcredio.net to 127.0.0.1:3022.
+# emeruth: ~/compose/fphouse/compose.yaml (with .env next to it, chmod 600; see deploy/.env.example).
+# Traefik (host network) proxies fphouse.ts.solcredio.net to 127.0.0.1:3022.
+# The worker API listens on the tailnet IP only, so n8n (and nothing public) can reach it.
 services:
   dashboard:
     image: ghcr.io/solcredio-admin/fphouse-dashboard:latest
@@ -15,3 +17,76 @@ services:
     cap_drop:
       - ALL
     mem_limit: 256m
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fphouse
+      POSTGRES_USER: fphouse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    networks: [fphouse]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fphouse -d fphouse"]
+      interval: 10s
+      retries: 6
+    mem_limit: 512m
+
+  worker:
+    # shortcut: built on emeruth from ~/fphouse-src while pushes wait for review; switch to a GHCR image once CI builds it.
+    image: fphouse-worker:local
+    build:
+      context: ${FPHOUSE_SRC:-/home/don/fphouse-src}
+      dockerfile: backend/worker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://fphouse:${POSTGRES_PASSWORD}@db:5432/fphouse
+      WORKER_TOKEN: ${WORKER_TOKEN:?set in .env}
+      WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1}
+      WORKER_HOST: emeruth
+      NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+    ports:
+      - 100.97.186.49:3023:8000
+    volumes:
+      - /home/don/fphouse-data/work:/work
+    networks: [fphouse]
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 20s
+
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: fphouse
+      PGDATABASE: fphouse
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    # Nightly custom-format dump, keep 14. shortcut: local disk until the TrueNAS share exists, then mount it here.
+    entrypoint: ["/bin/sh", "-c", "while true; do f=/backups/fphouse-$$(date +%F-%H%M).dump; pg_dump -Fc -f $$f.tmp && mv $$f.tmp $$f && echo backup $$f; find /backups -name 'fphouse-*.dump' -mtime +14 -delete; sleep 86400; done"]
+    volumes:
+      - /home/don/fphouse-data/backups:/backups
+    networks: [fphouse]
+    mem_limit: 256m
+
+volumes:
+  db:
+
+networks:
+  fphouse:
+    ipam:
+      config:
+        - subnet: 10.251.30.0/24   # explicit subnet: emeruth's default address pools are exhausted

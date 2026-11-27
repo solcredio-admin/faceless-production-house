@@ -1,0 +1,3 @@
+fastapi==0.124.*
+uvicorn==0.38.*
+psycopg[binary,pool]==3.2.*
