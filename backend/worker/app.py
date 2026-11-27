@@ -216,9 +216,16 @@ STAGES += [
                  "SELECT 1 FROM publications pu WHERE pu.production_id=p.id AND pu.platform_account_id=pa.id))"),
     ("publish", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='scheduled' AND scheduled_for <= now()"),
     ("verify", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='processing'"),
+    # Phase 7: a snapshot per published video per age bucket once that age is reached
+    ("analytics", "SELECT jsonb_build_object('publication_id', pu.id, 'bucket', b.key) FROM publications pu "
+                  "JOIN platform_accounts pa ON pa.id=pu.platform_account_id, settings s, jsonb_each_text(s.value->'buckets') b "
+                  "WHERE s.key='analytics' AND pu.status='published' AND pa.platform <> 'dryrun' "
+                  "AND pu.published_at + make_interval(days => b.value::int) <= now() "
+                  "AND NOT EXISTS (SELECT 1 FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket=b.key)"),
+    ("portfolio", "SELECT '{}'::jsonb WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind='portfolio' AND created_at > now() - interval '24 hours')"),
 ]
 
-PRIORITY = {"publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 def feed_once():

@@ -32,6 +32,10 @@ class MediaQA(unittest.TestCase):
         for k in ("audio_present", "loudness", "no_black_frames", "no_frozen_frames"):
             self.assertFalse(checks[k], k)
 
+    def test_non_square_pixels_fail_aspect(self):
+        probe = {**PROBE, "streams": [{**PROBE["streams"][0], "sample_aspect_ratio": "16:9"}, PROBE["streams"][1]]}
+        self.assertFalse(judge(parse_qa(probe, EBUR, "", ""), CFG, 58.7, True)[1]["aspect_9_16"])
+
     def test_wrong_duration_fails(self):
         self.assertFalse(judge(parse_qa(PROBE, EBUR, "", ""), CFG, 50.0, True)[1]["duration"])
 

@@ -53,7 +53,36 @@ def arm_stats(conn, channel_id, column):
     key = (lambda v: float(v)) if column == "voice_speed" else (lambda v: v)
     own = {key(r[1]): (r[2], r[3]) for r in rows if r[0]}
     others = {key(r[1]): (r[2], r[3]) for r in rows if not r[0]}
+    # Audience reward (Phase 7): each published video's 7-day percentile score s adds s/100 wins and 1-s/100 losses.
+    perf = conn.execute(
+        f"SELECT p.channel_id = %s, p.{column}, sum(ms.score) / 100.0, sum(100 - ms.score) / 100.0 FROM metrics_snapshots ms "
+        f"JOIN publications pu ON pu.id=ms.publication_id JOIN productions p ON p.id=pu.production_id "
+        f"WHERE ms.age_bucket='7d' AND ms.score IS NOT NULL AND p.{column} IS NOT NULL GROUP BY 1, 2", (channel_id,)).fetchall()
+    own = add(own, {key(r[1]): (float(r[2]), float(r[3])) for r in perf if r[0]})
+    others = add(others, {key(r[1]): (float(r[2]), float(r[3])) for r in perf if not r[0]})
     return own if column == "persona" else blend(own, others)
+
+
+def add(a, b):
+    """Sum two {arm: (wins, losses)} maps. Pure."""
+    return {k: (a.get(k, (0, 0))[0] + b.get(k, (0, 0))[0], a.get(k, (0, 0))[1] + b.get(k, (0, 0))[1]) for k in set(a) | set(b)}
+
+
+def from_audience(profile, top, bottom):
+    """Move QA toward what the best-performing third had in common. top/bottom: lists of
+    {"specificity", "words", "hook_words"} for the top and bottom thirds by 7-day score. Pure, unit-tested."""
+    if len(top) < 2 or len(bottom) < 2:
+        return dict(profile)
+    mean = lambda xs, k: sum(x[k] for x in xs) / len(xs)
+    p = dict(profile)
+    ts, bs = mean(top, "specificity"), mean(bottom, "specificity")
+    if ts - bs >= 1.0:
+        p["min_specificity"] = _clip("min_specificity", round(p["min_specificity"] + 0.25 * (ts - p["min_specificity"]), 1))
+    if mean(bottom, "words") - mean(top, "words") >= 10:
+        p["max_words"] = _clip("max_words", max(p["max_words"] - 5, p["min_words"] + 20))
+    if mean(bottom, "hook_words") - mean(top, "hook_words") >= 2:
+        p["max_hook_words"] = _clip("max_hook_words", p["max_hook_words"] - 1)
+    return p
 
 
 def channel_lessons(conn, channel_id):

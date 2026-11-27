@@ -12,7 +12,7 @@ import http.server, json, os, secrets, sys, urllib.parse, urllib.request, webbro
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly",
-          "https://www.googleapis.com/auth/yt-analytics.readonly"]
+          "https://www.googleapis.com/auth/yt-analytics.readonly", "https://www.googleapis.com/auth/yt-analytics-monetary.readonly"]
 PORT = 8765
 
 

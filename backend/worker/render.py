@@ -238,14 +238,14 @@ def render(payload):
             if clip:  # stock footage: cover-crop to 9:16, loop if short, slightly darker so subtitles stay readable
                 seg = work / f"seg{sc['scene']:02d}.mp4"
                 run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness=-0.09:saturation=1.05,format=yuv420p",
+                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness=-0.09:saturation=1.05,setsar=1,format=yuv420p",
                      "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
                 segs.append(seg)
                 continue
             zoom = "min(1+0.0012*on,1.15)" if sc["scene"] % 2 else "max(1.15-0.0012*on,1.0)"  # alternate push-in / pull-out
             seg = work / f"seg{sc['scene']:02d}.mp4"
             run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(img), "-frames:v", str(n),
-                 "-vf", f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={fps},format=yuv420p",
+                 "-vf", f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={fps},setsar=1,format=yuv420p",
                  "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
             segs.append(seg)
         (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))
@@ -266,9 +266,9 @@ def render(payload):
         ass.write_text(ass_subtitles(grouped, brand, cfg))
         try:
             motion = str(latest(c, pid, "motion")[0])
-            vf = f"[0:v]ass={motion},ass={ass}[v]"  # motion graphics under the subtitles
+            vf = f"[0:v]setsar=1,ass={motion},ass={ass}[v]"  # motion graphics under the subtitles
         except RuntimeError:
-            vf = f"[0:v]ass={ass}[v]"
+            vf = f"[0:v]setsar=1,ass={ass}[v]"
         out = root / "renders" / "final.mp4"
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-i", str(wav),
              "-filter_complex", f"{vf};[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,aresample=48000,apad[a]",
@@ -296,7 +296,9 @@ def parse_qa(probe, ebur, black, freeze):
     peak = re.findall(r"Peak:\s+(-?[\d.]+) dBFS", ebur)
     blacks = [float(x) for x in re.findall(r"black_duration:([\d.]+)", black)]
     freezes = [float(x) for x in re.findall(r"freeze_duration: ?([\d.]+)", freeze)]
-    return {"width": v.get("width"), "height": v.get("height"), "fps": round(int(num) / max(int(den), 1), 2),
+    sar = v.get("sample_aspect_ratio", "1:1")
+    sar = "1:1" if sar in ("N/A", "0:1", None) else sar
+    return {"width": v.get("width"), "height": v.get("height"), "sar": sar, "fps": round(int(num) / max(int(den), 1), 2),
             "duration_s": round(float(probe["format"]["duration"]), 2), "has_audio": a is not None,
             "mb": round(int(probe["format"]["size"]) / 1e6, 1),
             "lufs": float(lufs[-1]) if lufs else None, "true_peak_db": float(peak[-1]) if peak else None,
@@ -307,7 +309,7 @@ def judge(m, cfg, narration_s, has_subtitles):
     q = cfg["qa"]
     checks = {
         "resolution": (m["width"], m["height"]) == (cfg["width"], cfg["height"]),
-        "aspect_9_16": m["width"] and abs(m["width"] / m["height"] - 9 / 16) < 0.01,
+        "aspect_9_16": bool(m["width"]) and abs(m["width"] / m["height"] - 9 / 16) < 0.01 and m.get("sar", "1:1") == "1:1",
         "fps": abs(m["fps"] - cfg["fps"]) < 0.1,
         "duration": abs(m["duration_s"] - narration_s) <= q["duration_tolerance_s"] + 0.5,
         "audio_present": m["has_audio"],
@@ -416,6 +418,10 @@ def notify_review(c, pid, meta):
     if not (tok and chat):
         return
     mp4, _ = latest(c, pid, "render")
+    cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
+    _, nmeta = latest(c, pid, "narration")
+    thumb = mp4.with_suffix(".thumb.jpg")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "1.5", "-i", str(mp4), "-frames:v", "1", "-vf", "scale=320:-2", str(thumb)], timeout=60)
     url = os.environ.get("DASHBOARD_URL", "https://fphouse.ts.solcredio.net")
     caption = f"Ready for review: {pid}\n{meta['channel']}\n\n{meta['title']}\n\nReview: {url}/review/{pid}"[:1000]
     b = uuid.uuid4().hex
@@ -423,6 +429,11 @@ def notify_review(c, pid, meta):
         f"--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n".encode(),
         f"--{b}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n".encode(),
         f"--{b}\r\nContent-Disposition: form-data; name=\"supports_streaming\"\r\n\r\ntrue\r\n".encode(),
+        f"--{b}\r\nContent-Disposition: form-data; name=\"width\"\r\n\r\n{cfg['width']}\r\n".encode(),
+        f"--{b}\r\nContent-Disposition: form-data; name=\"height\"\r\n\r\n{cfg['height']}\r\n".encode(),
+        f"--{b}\r\nContent-Disposition: form-data; name=\"duration\"\r\n\r\n{int(round(float(nmeta['duration_s'])))}\r\n".encode(),
+        *([f"--{b}\r\nContent-Disposition: form-data; name=\"thumbnail\"; filename=\"thumb.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".encode(),
+           thumb.read_bytes(), b"\r\n"] if thumb.exists() else []),
         f"--{b}\r\nContent-Disposition: form-data; name=\"video\"; filename=\"{pid}.mp4\"\r\nContent-Type: video/mp4\r\n\r\n".encode(),
         mp4.read_bytes(), f"\r\n--{b}--\r\n".encode()])
     try:
@@ -431,3 +442,5 @@ def notify_review(c, pid, meta):
     except Exception as e:  # never fail the production over a notification; never log the URL (token)
         import logging
         logging.getLogger("fphouse").warning("telegram video failed: %s", type(e).__name__)
+    finally:
+        thumb.unlink(missing_ok=True)
