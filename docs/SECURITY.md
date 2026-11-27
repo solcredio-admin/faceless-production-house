@@ -1,0 +1,40 @@
+# Security plan
+
+## Network exposure
+
+| Service | Exposure |
+|---|---|
+| FPHouse dashboard / approval center | Traefik `*.ts.solcredio.net`, `tailnet-only` middleware. Never on averion's public Caddy. |
+| Worker API, Postgres, llama.cpp, TTS, ASR | Bound to `127.0.0.1` or a private Docker network on emeruth. No Traefik route. |
+| n8n | Unchanged (already public at n8n.solcredio.net). FPHouse webhooks into n8n use a shared-secret header and are only called from the tailnet. |
+| Telegram notifications | Outbound only. Approval links point at the tailnet-only dashboard, so a leaked link is useless off-tailnet. |
+
+## Secrets
+
+- No secrets in git. `.env` is gitignored, and every service ships an `.env.example`.
+- Platform OAuth tokens (YouTube, later TikTok/Meta) live in **n8n credentials** (encrypted with n8n's key). Postgres stores only `credential_ref` names.
+- Server `.env` files: `chmod 600`, owner `don`.
+- The dashboard login (Phase 7) gets its own password/session secret in `.env`; until then the dashboard is read-only and tailnet-only.
+
+## Least privilege
+
+- YouTube OAuth scopes: `youtube.upload` plus `youtube.readonly` for publishing, `yt-analytics.readonly` for analytics. No full `youtube` scope.
+- One Google Cloud project and one OAuth client for all channels, with one token per channel (brand account).
+- Containers: `read_only`, `cap_drop: ALL`, `no-new-privileges`, memory limits, non-root user.
+
+## Integrity rules
+
+- Approval rows store the sha256 of the exact render and metadata. The scheduler refuses to publish when the hashes differ.
+- `publications` has a unique (production, account) constraint, so a duplicate upload is impossible at the database level.
+- The `events` table is append-only (no UPDATE/DELETE grants for the app role).
+
+## Backups
+
+- Postgres: nightly `pg_dump` to TrueNAS, keep 14 daily and 8 weekly. A restore test is part of Phase 2 done-criteria.
+- n8n workflows: exported as JSON into `n8n/workflows/` in git (no credentials). n8n credentials are backed up encrypted with the existing n8n data directory.
+- Media: projects archived to TrueNAS after QA and approval. The local copy is deleted only after the NAS sha256 matches.
+
+## Rate limiting and webhooks
+
+- Worker API: token auth (`Authorization: Bearer`), plus Traefik rate-limit middleware if it is ever routed.
+- n8n webhook nodes: header auth.

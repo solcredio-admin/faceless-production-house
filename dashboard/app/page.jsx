@@ -1,6 +1,6 @@
 import data from "../data/progress.json";
 
-const LABEL = { done: "Done", doing: "In progress", todo: "To do", blocked: "Blocked", hypothesis: "Hypothesis" };
+const LABEL = { done: "Done", doing: "In progress", todo: "To do", blocked: "Blocked", hypothesis: "Hypothesis", recommended: "Launch first", third: "Launch third", hold: "On hold" };
 
 const count = (tasks, s) => tasks.filter((t) => t.status === s).length;
 
@@ -110,6 +110,22 @@ export default function Page() {
           </section>
         </aside>
       </div>
+
+      {data.findings?.length > 0 && (
+        <section>
+          <h2>What Phase 1 found</h2>
+          <div className="findings">
+            {data.findings.map((f) => (
+              <div key={f.area}>
+                <h3>{f.area}</h3>
+                <ul className="plain">
+                  {f.items.map((i) => <li key={i}>{i}</li>)}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section>
         <h2>n8n workflows</h2>

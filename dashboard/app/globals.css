@@ -78,7 +78,9 @@ details[open] .ph-num { color: var(--tally); }
 }
 .s-done { color: var(--go); }
 .s-doing { color: var(--tally); }
-.s-todo, .s-hypothesis { color: var(--mute); }
+.s-todo, .s-hypothesis, .s-hold { color: var(--mute); }
+.s-recommended { color: var(--go); }
+.s-third { color: var(--tally); }
 .s-blocked { color: var(--stop); }
 
 aside section { margin-top: 0; }
@@ -106,6 +108,9 @@ aside section { margin-top: 0; }
 .criteria li { display: flex; gap: 0.7rem; align-items: baseline; padding: 0.3rem 0; }
 .box { flex: none; width: 0.85rem; height: 0.85rem; border: 1.5px solid var(--mute); border-radius: 2px; transform: translateY(0.1rem); }
 .met .box { background: var(--go); border-color: var(--go); }
+.findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.5rem 2rem; }
+.findings li { padding: 0.35rem 0; max-width: 60ch; }
+.findings li + li { border-top: 1px solid var(--line); }
 .target + .target { margin-top: 1.2rem; }
 
 @media (max-width: 900px) {
