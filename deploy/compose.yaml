@@ -61,7 +61,7 @@ services:
     networks: [fphouse]
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:exec,size=512m   # Kokoro's espeak-ng loader unpacks a shared library here and must load it
     security_opt:
       - no-new-privileges:true
     cap_drop:
