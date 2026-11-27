@@ -46,7 +46,7 @@ class Karaoke(unittest.TestCase):
 
 class Stock(unittest.TestCase):
     def hit(self, i, w, h, dur=10):
-        return {"id": i, "duration": dur, "videos": {"large": {"url": "u", "width": w, "height": h}}}
+        return {"id": i, "duration": dur, "videos": {"medium": {"url": "u", "width": w, "height": h}}}
 
     def test_prefers_tall_unused_long_enough(self):
         hits = [self.hit(1, 1920, 1080), self.hit(2, 1080, 1920), self.hit(3, 1080, 1920, dur=1), self.hit(4, 720, 1280)]
