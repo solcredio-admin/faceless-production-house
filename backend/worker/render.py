@@ -1,0 +1,290 @@
+"""Phase 5 stages: assets -> render -> video_qa -> metadata -> awaiting_review.
+
+assets:   one original 1080x1920 visual per storyboard scene (brand gradient, kinetic typography, seeded shapes).
+          Ours, so no licensing risk. Licensed stock footage plugs in here once Pexels/Pixabay keys exist.
+render:   FFmpeg. Scene timing from real word timings, slow Ken Burns per scene, narration normalized to
+          the target loudness, word-highlight subtitles (ASS karaoke) burned in.
+video_qa: ffprobe + ebur128 + blackdetect + freezedetect against settings.render.qa. Failures never reach review.
+metadata: title options (local LLM), description with source attribution, hashtags; then Telegram preview.
+"""
+import json, os, random, re, subprocess, textwrap
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+import llm
+from production import db, latest, save_artifact, set_status
+
+FONT_DISPLAY = os.environ.get("FONT_DISPLAY", "/usr/share/fonts/fphouse/Anton-Regular.ttf")
+FONT_SUBS = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+
+def hex_rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def run(cmd, timeout=900):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if p.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} failed: {p.stderr[-800:]}")
+    return p
+
+
+# ---------- assets ----------
+
+def scene_image(text, highlight, brand, seed, size=(1242, 2208)):
+    """Oversized (115%) so the Ken Burns move never shows an edge. Pure function of its inputs."""
+    w, h = size
+    rnd = random.Random(seed)
+    c1, c2 = hex_rgb(brand["bg1"]), hex_rgb(brand["bg2"])
+    img = Image.new("RGB", size)
+    px = ImageDraw.Draw(img)
+    for y in range(h):  # vertical gradient
+        t = y / h
+        px.line([(0, y), (w, y)], fill=tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3)))
+    shapes = Image.new("RGBA", size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(shapes)
+    accent = hex_rgb(brand["accent"])
+    for _ in range(rnd.randint(5, 9)):  # seeded soft shapes: every scene looks different, same brand
+        r = rnd.randint(120, 520)
+        x, y = rnd.randint(-r, w), rnd.randint(-r, h)
+        d.ellipse([x, y, x + r, y + r], fill=accent + (rnd.randint(14, 34),))
+    for _ in range(rnd.randint(2, 4)):
+        y = rnd.randint(0, h)
+        d.line([(0, y), (w, y + rnd.randint(-300, 300))], fill=accent + (40,), width=rnd.randint(2, 6))
+    img = Image.alpha_composite(img.convert("RGBA"), shapes.filter(ImageFilter.GaussianBlur(6)))
+    d = ImageDraw.Draw(img)
+    font = ImageFont.truetype(FONT_DISPLAY, 132)
+    lines = textwrap.wrap(text.upper(), width=12)[:5]
+    y = int(h * 0.38) - len(lines) * 75  # optical centre above the subtitle band
+    hl = {x.upper().strip(".,;:!?") for x in highlight}
+    for line in lines:  # centred kinetic typography; highlight words in accent colour
+        words = line.split()
+        widths = [d.textlength(wd + " ", font=font) for wd in words]
+        x = (w - sum(widths)) / 2
+        for wd, ww in zip(words, widths):
+            color = accent if wd.strip(".,;:!?") in hl else hex_rgb(brand["text"])
+            d.text((x + 4, y + 6), wd, font=font, fill=(0, 0, 0, 120))
+            d.text((x, y), wd, font=font, fill=color)
+            x += ww
+        y += 150
+    d.rounded_rectangle([w / 2 - 90, y + 50, w / 2 + 90, y + 64], radius=7, fill=accent)  # accent rule under the headline
+    return img.convert("RGB")
+
+
+def assets(payload):
+    pid = payload["production_id"]
+    with db() as c:
+        board = json.loads(latest(c, pid, "storyboard")[0].read_text())
+        brand = c.execute("SELECT ch.strategy->'brand' FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        made = []
+        for sc in board["scenes"]:
+            words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", sc["narration"])
+            text = sc.get("on_screen_text") or " ".join(sc["highlight_words"]) or " ".join(words[:4])
+            img = scene_image(text, sc["highlight_words"], brand, seed=f"{pid}-{sc['scene']}")
+            import io
+            buf = io.BytesIO(); img.save(buf, "PNG", optimize=True)
+            path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}", f"assets/scene{sc['scene']:02d}-v{{v}}.png", buf.getvalue(),
+                                    {"source": "generated", "license": "original work (FPHouse)", "text": text})
+            made.append(str(path))
+        set_status(c, pid, "rendering", {"scenes": len(made), "source": "generated"})
+        return {"production_id": pid, "scene_images": len(made)}
+
+
+# ---------- render ----------
+
+def scene_times(scenes, words, audio_s):
+    """Each scene runs from its first word's start to the next scene's first word. Pure, unit-tested."""
+    starts, k = [], 0
+    for sc in scenes:
+        starts.append(0.0 if not starts else words[min(k, len(words) - 1)]["s"])
+        k += len(sc["narration"].split())
+    ends = starts[1:] + [audio_s + 0.4]
+    return [(round(s, 3), round(e, 3)) for s, e in zip(starts, ends)]
+
+
+def ass_time(t):
+    h, r = divmod(t, 3600); m, s = divmod(r, 60)
+    return f"{int(h)}:{int(m):02d}:{s:05.2f}"
+
+
+def ass_subtitles(cues_words, brand, cfg):
+    """Karaoke: each word fills with the accent colour as it is spoken. cues_words: [[(word, s, e), ...], ...]."""
+    acc = "&H00%s%s%s" % tuple(brand["accent"].lstrip("#").upper()[i:i + 2] for i in (4, 2, 0))  # ASS is BGR
+    head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {cfg['width']}\nPlayResY: {cfg['height']}\nWrapStyle: 0\n\n"
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+            "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            f"Style: Sub,DejaVu Sans,66,{acc},&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,5,2,2,80,80,{cfg['subtitle_margin_v']},1\n\n"
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    lines = []
+    for cue in cues_words:
+        start, end = cue[0][1], max(cue[-1][2], cue[0][1] + 0.8)
+        # \kf runs from the line start, so each word lasts until the next word begins (pauses included).
+        nxt = [x[1] for x in cue[1:]] + [cue[-1][2]]
+        parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}}}{w.replace('{', '').replace('}', '')}" for (w, s, _), n in zip(cue, nxt)]
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{' '.join(parts)}")
+    return head + "\n".join(lines) + "\n"
+
+
+def render(payload):
+    pid = payload["production_id"]
+    import speech
+    with db() as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
+        board = json.loads(latest(c, pid, "storyboard")[0].read_text())
+        words = json.loads(latest(c, pid, "words")[0].read_text())
+        wav, nmeta = latest(c, pid, "narration")
+        brand = c.execute("SELECT ch.strategy->'brand' FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        root = Path(c.execute("SELECT storage_path FROM productions WHERE id=%s", (pid,)).fetchone()[0])
+        audio_s = float(nmeta["duration_s"])
+        times = scene_times(board["scenes"], words, audio_s)
+        work = root / "renders" / "tmp"
+        work.mkdir(parents=True, exist_ok=True)
+        W, H, fps = cfg["width"], cfg["height"], cfg["fps"]
+        segs = []
+        for sc, (s, e) in zip(board["scenes"], times):
+            img, _ = latest(c, pid, f"scene{sc['scene']:02d}")
+            n = max(1, int(round((e - s) * fps)))
+            zoom = "min(1+0.0012*on,1.15)" if sc["scene"] % 2 else "max(1.15-0.0012*on,1.0)"  # alternate push-in / pull-out
+            seg = work / f"seg{sc['scene']:02d}.mp4"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(img), "-frames:v", str(n),
+                 "-vf", f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={fps},format=yuv420p",
+                 "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
+            segs.append(seg)
+        (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))
+        script_words = latest(c, pid, "script")[0].read_text().split()
+        timed = [(w["w"], w["s"], w["e"]) for w in words]
+        grouped, cur = [], []
+        for t in timed:  # same grouping as the SRT, but keep per-word times for karaoke
+            if cur and (len(" ".join(x[0] for x in cur + [t])) > 32 or t[2] - cur[0][1] > 3.2):
+                grouped.append(cur); cur = []
+            cur.append(t)
+            if re.search(r"[.!?][\"'\u201d]?$", t[0]):
+                grouped.append(cur); cur = []
+        if cur:
+            grouped.append(cur)
+        ass = work / "subs.ass"
+        ass.write_text(ass_subtitles(grouped, brand, cfg))
+        out = root / "renders" / "final.mp4"
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-i", str(wav),
+             "-filter_complex", f"[0:v]ass={ass}[v];[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,aresample=48000,apad[a]",
+             "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
+             "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],
+            timeout=1800)
+        data = out.read_bytes()
+        path, v = save_artifact(c, pid, "render", "renders/final-v{v}.mp4", data, {"scenes": len(segs), "music": "none (licensed library pending)"})
+        out.unlink()
+        for p in work.iterdir():
+            p.unlink()
+        work.rmdir()
+        set_status(c, pid, "video_qa", {"render_version": v})
+        return {"production_id": pid, "mb": round(len(data) / 1e6, 1), "version": v, "subtitle_lines": len(grouped), "script_words": len(script_words)}
+
+
+# ---------- media QA ----------
+
+def parse_qa(probe, ebur, black, freeze):
+    """Turn raw ffprobe/ffmpeg output into measurements. Pure, unit-tested."""
+    v = next((s for s in probe["streams"] if s["codec_type"] == "video"), {})
+    a = next((s for s in probe["streams"] if s["codec_type"] == "audio"), None)
+    num, den = (v.get("r_frame_rate", "0/1").split("/") + ["1"])[:2]
+    lufs = re.findall(r"I:\s+(-?[\d.]+) LUFS", ebur)
+    peak = re.findall(r"Peak:\s+(-?[\d.]+) dBFS", ebur)
+    blacks = [float(x) for x in re.findall(r"black_duration:([\d.]+)", black)]
+    freezes = [float(x) for x in re.findall(r"freeze_duration: ?([\d.]+)", freeze)]
+    return {"width": v.get("width"), "height": v.get("height"), "fps": round(int(num) / max(int(den), 1), 2),
+            "duration_s": round(float(probe["format"]["duration"]), 2), "has_audio": a is not None,
+            "mb": round(int(probe["format"]["size"]) / 1e6, 1),
+            "lufs": float(lufs[-1]) if lufs else None, "true_peak_db": float(peak[-1]) if peak else None,
+            "max_black_s": max(blacks, default=0.0), "max_freeze_s": max(freezes, default=0.0)}
+
+
+def judge(m, cfg, narration_s, has_subtitles):
+    q = cfg["qa"]
+    checks = {
+        "resolution": (m["width"], m["height"]) == (cfg["width"], cfg["height"]),
+        "aspect_9_16": m["width"] and abs(m["width"] / m["height"] - 9 / 16) < 0.01,
+        "fps": abs(m["fps"] - cfg["fps"]) < 0.1,
+        "duration": abs(m["duration_s"] - narration_s) <= q["duration_tolerance_s"] + 0.5,
+        "audio_present": m["has_audio"],
+        "loudness": m["lufs"] is not None and q["lufs_min"] <= m["lufs"] <= q["lufs_max"],
+        "true_peak": m["true_peak_db"] is not None and m["true_peak_db"] <= q["true_peak_max"],
+        "no_black_frames": m["max_black_s"] <= q["max_black_s"],
+        "no_frozen_frames": m["max_freeze_s"] <= q["max_freeze_s"],
+        "size": m["mb"] <= q["max_mb"],
+        "subtitles": has_subtitles,
+    }
+    return all(checks.values()), checks
+
+
+def video_qa(payload):
+    pid = payload["production_id"]
+    with db() as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
+        mp4, _ = latest(c, pid, "render")
+        _, nmeta = latest(c, pid, "narration")
+        has_subs = c.execute("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='srt'", (pid,)).fetchone()[0] > 0
+        probe = json.loads(run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(mp4)]).stdout)
+        ebur = run(["ffmpeg", "-nostats", "-i", str(mp4), "-af", "ebur128=peak=true", "-f", "null", "-"]).stderr
+        vid = run(["ffmpeg", "-nostats", "-i", str(mp4), "-vf", "blackdetect=d=0.3:pix_th=0.10,freezedetect=n=-60dB:d=2", "-an", "-f", "null", "-"]).stderr
+        m = parse_qa(probe, ebur, vid, vid)
+        ok, checks = judge(m, cfg, float(nmeta["duration_s"]), has_subs)
+        render_row = c.execute("SELECT id FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]
+        score = round(100 * sum(checks.values()) / len(checks), 1)
+        c.execute("INSERT INTO qa_reports (production_id, render_artifact, passed, score, checks) VALUES (%s,%s,%s,%s,%s)",
+                  (pid, render_row, ok, score, json.dumps({"measurements": m, "checks": checks})))
+        if not ok:
+            c.commit()
+            raise RuntimeError(f"media QA failed: {[k for k, v in checks.items() if not v]} {m}")
+        set_status(c, pid, "metadata", {"qa_score": score})
+        return {"production_id": pid, "passed": True, **m}
+
+
+# ---------- metadata ----------
+
+def metadata(payload):
+    pid = payload["production_id"]
+    with db() as c:
+        script_text = latest(c, pid, "script")[0].read_text()
+        sheet = json.loads(latest(c, pid, "factsheet")[0].read_text())
+        ch, ch_name, niche = c.execute("SELECT p.channel_id, ch.name, ch.niche FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        text, _ = llm.complete(c, "writer", [
+            {"role": "system", "content": "You write honest, specific YouTube Shorts titles. No clickbait that the video does not deliver."},
+            {"role": "user", "content": f"Script:\n{script_text}\n\nWrite 3 alternative titles, each under 60 characters, one per line, no numbering, no quotes, no emojis, no hashtags."}],
+            max_tokens=120, production_id=pid, task="titles", temperature=0.7)
+        titles = [re.sub(r'^[\s\-\d.)"\']+|["\']+$', "", t).strip() for t in text.splitlines()]
+        titles = [t for t in titles if 10 <= len(t) <= 70][:3] or [sheet["topic"][:60]]
+        first = " ".join(re.split(r"(?<=[.!?])\s+", script_text)[:2])
+        tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", w) for w in [niche.split("-")[0], sheet["article"].split("(")[0], "shorts", "learn"] if w]
+        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\nNarration: AI voice (Kokoro). Visuals: original graphics.\n\n{' '.join(dict.fromkeys(tags))}"
+        meta = {"title": titles[0], "title_options": titles, "description": desc, "hashtags": list(dict.fromkeys(tags)),
+                "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name}
+        save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)
+        set_status(c, pid, "awaiting_review", {"title": titles[0]})
+        c.commit()
+        notify_review(c, pid, meta)
+        return {"production_id": pid, "title": titles[0]}
+
+
+def notify_review(c, pid, meta):
+    """Telegram: send the video itself so it can be watched on the phone."""
+    import os, uuid, urllib.request
+    tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not (tok and chat):
+        return
+    mp4, _ = latest(c, pid, "render")
+    caption = f"Ready for review: {pid}\n{meta['channel']}\n\n{meta['title']}"[:1000]
+    b = uuid.uuid4().hex
+    body = b"".join([
+        f"--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n".encode(),
+        f"--{b}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n".encode(),
+        f"--{b}\r\nContent-Disposition: form-data; name=\"supports_streaming\"\r\n\r\ntrue\r\n".encode(),
+        f"--{b}\r\nContent-Disposition: form-data; name=\"video\"; filename=\"{pid}.mp4\"\r\nContent-Type: video/mp4\r\n\r\n".encode(),
+        mp4.read_bytes(), f"\r\n--{b}--\r\n".encode()])
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendVideo", body,
+                                                      {"Content-Type": f"multipart/form-data; boundary={b}"}), timeout=120)
+    except Exception as e:  # never fail the production over a notification; never log the URL (token)
+        import logging
+        logging.getLogger("fphouse").warning("telegram video failed: %s", type(e).__name__)

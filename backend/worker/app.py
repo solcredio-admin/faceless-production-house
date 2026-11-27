@@ -203,9 +203,10 @@ STAGES = [
      "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status IN ('candidate','research') AND (t.qa->>'passed')::boolean "
      "    AND t.score >= (s.value->>'min_topic_score')::numeric AND t.id NOT IN (SELECT topic_id FROM productions))"),
 ] + [(stage, f"SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='{status}'")
-     for stage, status in [("script", "scripting"), ("storyboard", "storyboard"), ("tts", "tts"), ("subtitles", "subtitles")]]
+     for stage, status in [("script", "scripting"), ("storyboard", "storyboard"), ("tts", "tts"), ("subtitles", "subtitles"),
+                           ("assets", "assets"), ("render", "rendering"), ("video_qa", "video_qa"), ("metadata", "metadata")]]
 
-PRIORITY = {"subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"metadata": 20, "video_qa": 30, "render": 40, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 def feed_once():
@@ -301,7 +302,7 @@ class ReviewIn(BaseModel):
     reviewer: str = Field(min_length=1, max_length=100)
 
 
-STAGE_ORDER = ["scripting", "storyboard", "tts", "subtitles", "assets"]
+STAGE_ORDER = ["scripting", "storyboard", "tts", "subtitles", "assets", "rendering"]
 
 
 @app.post("/productions/{pid}/review", dependencies=[Depends(auth)])
@@ -330,6 +331,8 @@ def review(pid: str, r: ReviewIn):
             new = min(stages, key=lambda s: STAGE_ORDER.index(s) if s in STAGE_ORDER else 0)
             if new == "assets" and status in STAGE_ORDER and STAGE_ORDER.index(status) < STAGE_ORDER.index("assets"):
                 new = status  # visuals feedback before render: nothing to redo yet
+            if new in ("tts", "subtitles", "assets") and status in ("awaiting_review", "approved"):
+                pass  # re-runs that stage; downstream stages (render, QA, metadata) follow automatically
         else:
             new = "approved" if status == "awaiting_review" else status  # pre-render approval only records feedback
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (new, pid))

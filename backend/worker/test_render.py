@@ -1,0 +1,48 @@
+import unittest
+from render import scene_times, parse_qa, judge, ass_subtitles
+
+CFG = {"width": 1080, "height": 1920, "fps": 30, "subtitle_margin_v": 420,
+       "qa": {"lufs_min": -16.5, "lufs_max": -11.5, "true_peak_max": -1.0, "max_black_s": 0.5, "max_freeze_s": 4.0,
+              "duration_tolerance_s": 1.0, "max_mb": 60}}
+PROBE = {"streams": [{"codec_type": "video", "width": 1080, "height": 1920, "r_frame_rate": "30/1"}, {"codec_type": "audio"}],
+         "format": {"duration": "58.9", "size": "21000000"}}
+EBUR = "Summary:\n  Integrated loudness:\n    I:         -14.1 LUFS\n  True peak:\n    Peak:       -1.6 dBFS"
+
+
+class SceneTimes(unittest.TestCase):
+    def test_scenes_follow_word_timings(self):
+        scenes = [{"narration": "one two"}, {"narration": "three four five"}]
+        words = [{"s": 0.1}, {"s": 0.5}, {"s": 1.2}, {"s": 1.6}, {"s": 2.0}]
+        self.assertEqual(scene_times(scenes, words, 2.5), [(0.0, 1.2), (1.2, 2.9)])
+
+
+class MediaQA(unittest.TestCase):
+    def test_good_render_passes(self):
+        m = parse_qa(PROBE, EBUR, "", "")
+        ok, checks = judge(m, CFG, 58.7, True)
+        self.assertTrue(ok, checks)
+        self.assertEqual((m["lufs"], m["true_peak_db"], m["fps"]), (-14.1, -1.6, 30.0))
+
+    def test_black_frozen_loud_and_missing_audio_fail(self):
+        probe = {**PROBE, "streams": PROBE["streams"][:1]}
+        m = parse_qa(probe, EBUR.replace("-14.1", "-9.0"), "black_start:3 black_end:4.2 black_duration:1.2",
+                     "lavfi.freezedetect.freeze_duration: 6.5")
+        ok, checks = judge(m, CFG, 58.7, True)
+        self.assertFalse(ok)
+        for k in ("audio_present", "loudness", "no_black_frames", "no_frozen_frames"):
+            self.assertFalse(checks[k], k)
+
+    def test_wrong_duration_fails(self):
+        self.assertFalse(judge(parse_qa(PROBE, EBUR, "", ""), CFG, 50.0, True)[1]["duration"])
+
+
+class Karaoke(unittest.TestCase):
+    def test_word_durations_include_pauses(self):
+        ass = ass_subtitles([[("Hi", 1.0, 1.2), ("there.", 1.5, 1.9)]], {"accent": "#38bdf8"}, CFG)
+        self.assertIn("{\\kf50}Hi {\\kf40}there.", ass)        # 1.0->1.5 and 1.5->1.9
+        self.assertIn("&H00F8BD38", ass)                      # accent converted to BGR
+        self.assertIn("Dialogue: 0,0:00:01.00,0:00:01.90", ass)
+
+
+if __name__ == "__main__":
+    unittest.main()
