@@ -208,9 +208,9 @@ STAGES = [
      "    AND t.score >= (s.value->>'min_topic_score')::numeric AND t.id NOT IN (SELECT topic_id FROM productions))"),
 ] + [(stage, f"SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='{status}'")
      for stage, status in [("script", "scripting"), ("storyboard", "storyboard"), ("tts", "tts"), ("subtitles", "subtitles"),
-                           ("assets", "assets"), ("render", "rendering"), ("video_qa", "video_qa"), ("metadata", "metadata")]]
+                           ("assets", "assets"), ("render", "rendering"), ("video_qa", "video_qa"), ("metadata", "metadata"), ("playback_check", "staging")]]
 
-PRIORITY = {"metadata": 20, "video_qa": 30, "render": 40, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 def feed_once():
@@ -391,6 +391,8 @@ def production_detail(pid: str):
         qa = c.execute("SELECT passed, score, checks, created_at FROM qa_reports WHERE production_id=%s ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
         fb = c.execute("SELECT decision, reasons, notes, reviewer, created_at FROM feedback WHERE production_id=%s ORDER BY created_at", (pid,)).fetchall()
         tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
+        credits = c.execute("SELECT a.provider, a.attribution, a.url, a.license FROM assets a JOIN production_assets pa ON pa.asset_id=a.id "
+                            "WHERE pa.production_id=%s ORDER BY a.id", (pid,)).fetchall()
     sheet = json.loads(read("factsheet") or "{}")
     d.update({
         "video": a.get("render", {}).get("path"), "vtt": a.get("vtt", {}).get("path"),
@@ -399,6 +401,7 @@ def production_detail(pid: str):
         "subtitles_qa": a.get("srt", {}).get("meta"), "narration": a.get("narration", {}).get("meta"),
         "qa": dict(zip(["passed", "score", "checks", "created_at"], qa)) if qa else None,
         "feedback": [dict(zip(["decision", "reasons", "notes", "reviewer", "created_at"], f)) for f in fb],
+        "credits": [dict(zip(["provider", "attribution", "url", "license"], r)) for r in credits],
         "tags": {"good": sorted(k for k, v in tags.items() if v.get("positive")), "bad": sorted(k for k, v in tags.items() if not v.get("positive"))},
     })
     return d

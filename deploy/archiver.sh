@@ -31,19 +31,25 @@ while true; do
   ok=1
   # 1) productions: copy finished ones into review/, move reviewed ones to their folder
   q "SELECT id, status, storage_path, coalesce(to_char(updated_at,'YYYY-MM-DD'),'') FROM productions
-     WHERE status IN ('awaiting_review','approved','scheduled','published','rejected')" | while IFS='|' read -r pid st path upd; do
+     WHERE status IN ('staging','awaiting_review','approved','scheduled','published','rejected')" | while IFS='|' read -r pid st path upd; do
     [ -n "$pid" ] || continue
     src="$LOCAL/work${path#/work}"
     case "$st" in
-      awaiting_review) dest=review ;; approved|scheduled) dest=approved ;; published) dest=published ;; rejected) dest=rejected ;;
+      staging|awaiting_review) dest=review ;; approved|scheduled) dest=approved ;; published) dest=published ;; rejected) dest=rejected ;;
     esac
     cur=$(where "$pid")
     if [ -n "$cur" ] && [ "$cur" != "$dest" ]; then
       mv "$NAS/$cur/$pid" "$NAS/$dest/$pid" && echo "moved $pid $cur -> $dest"
-    elif [ -z "$cur" ] && [ -d "$src" ]; then
-      fail=0
-      find "$src" -type f | while read -r f; do copy_verified "$f" "$NAS/$dest/$pid${f#$src}" || exit 1; done || fail=1
-      [ $fail = 0 ] && echo "archived $pid -> $dest" || ok=0
+    fi
+    if [ -d "$src" ]; then  # first copy, or sync files added later (e.g. a re-render after a revision)
+      fail=0; new=0
+      for f in $(find "$src" -type f); do
+        d="$NAS/$dest/$pid${f#$src}"
+        [ -f "$d" ] && [ "$(stat -c %s "$f")" = "$(stat -c %s "$d")" ] && continue
+        copy_verified "$f" "$d" && new=$((new + 1)) || fail=1
+      done
+      [ $new -gt 0 ] && echo "archived $pid -> $dest ($new files)"
+      [ $fail = 0 ] || ok=0
     fi
   done
   # 2) retention: drop the video files only; scripts, subtitles, metadata and notes stay

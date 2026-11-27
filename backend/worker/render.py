@@ -83,32 +83,65 @@ def pick_clip(hits, used, min_s):
     if not ok:
         return None
     def size(h):
-        v = h["videos"].get("large") or h["videos"].get("medium") or {}
+        v = h["videos"].get("medium") or {}
         return v.get("width") or 1, v.get("height") or 1
     return max(ok, key=lambda h: (size(h)[1] / size(h)[0], min(size(h)[1], 1920)))
 
 
-def stock_clip(c, pid, sc, used, fallbacks, dur):
-    """Search Pixabay for a scene; download and record licence. Returns artifact path or None."""
+_rate = {"remaining": 100, "reset_at": 0.0}
+
+
+def pixabay_search(c, key, q, category):
+    """Cached 24 h (docs requirement); respects X-RateLimit-* headers; backs off on 429."""
+    import time, urllib.error, urllib.parse, urllib.request
+    params = {"q": q[:100], "safesearch": "true", "per_page": 20, "video_type": "film"}
+    if category:
+        params["category"] = category
+    cache_key = json.dumps(params, sort_keys=True)
+    row = c.execute("SELECT response FROM pixabay_cache WHERE query_key=%s AND fetched_at > now() - interval '24 hours'", (cache_key,)).fetchone()
+    if row:
+        return row[0]
+    if _rate["remaining"] <= 2 and time.time() < _rate["reset_at"]:
+        time.sleep(_rate["reset_at"] - time.time() + 1)
+    url = PIXABAY + "?" + urllib.parse.urlencode({"key": key, **params})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
+                _rate["remaining"] = int(r.headers.get("X-RateLimit-Remaining", 100))
+                _rate["reset_at"] = time.time() + float(r.headers.get("X-RateLimit-Reset", 60))
+                data = json.loads(r.read())
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < 2:
+                time.sleep(float(e.headers.get("X-RateLimit-Reset", 60)) + 1)
+                continue
+            raise
+    from psycopg.types.json import Jsonb
+    c.execute("INSERT INTO pixabay_cache (query_key, response) VALUES (%s,%s) ON CONFLICT (query_key) DO UPDATE SET response=EXCLUDED.response, fetched_at=now()",
+              (cache_key, Jsonb(data)))
+    return data
+
+
+def stock_clip(c, pid, sc, used, fallbacks, dur, category=None):
+    """Search Pixabay for a scene; download one clip to our server (docs recommend storing) and record its licence."""
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
         return None
-    import hashlib, urllib.parse, urllib.request
+    import hashlib, urllib.request
     queries = [sc.get("asset_query", "")] + sc.get("highlight_words", [])[:2] + fallbacks
     for q in [x for x in dict.fromkeys(queries) if x and len(x) > 2]:
-        url = PIXABAY + "?" + urllib.parse.urlencode({"key": key, "q": q[:100], "safesearch": "true", "per_page": 20, "video_type": "film"})
         try:
-            hits = json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20).read()).get("hits", [])
+            hits = pixabay_search(c, key, q, category).get("hits", [])
         except Exception:
             continue
         h = pick_clip(hits, used, dur)
         if not h:
             continue
-        v = h["videos"].get("large") if h["videos"].get("large", {}).get("url") else h["videos"]["medium"]
+        v = h["videos"]["medium"]  # 1920x1080 (or 1080x1920 for vertical clips); "large" is usually 4K: too big for 1080p output
         data = urllib.request.urlopen(urllib.request.Request(v["url"], headers=UA), timeout=120).read()
         sha = hashlib.sha256(data).hexdigest()
         path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4", data,
-                                {"source": "pixabay", "query": q, "pixabay_id": h["id"], "page": h.get("pageURL"),
+                                {"source": "pixabay", "query": q, "pixabay_id": h["id"], "page": h.get("pageURL"), "user": h.get("user"),
                                  "license": "Pixabay Content License", "width": v.get("width"), "height": v.get("height")})
         aid = c.execute("INSERT INTO assets (provider, provider_id, url, license, attribution, sha256, path) VALUES ('pixabay',%s,%s,%s,%s,%s,%s) "
                         "ON CONFLICT (sha256) DO UPDATE SET path=EXCLUDED.path RETURNING id",
@@ -129,7 +162,7 @@ def assets(payload):
         made = []
         for sc in board["scenes"]:
             # Scene 1 stays a branded typography card (the hook); the rest try licensed stock footage first.
-            if sc["scene"] > 1 and stock_clip(c, pid, sc, used, fallbacks, sc.get("est_duration_s", 5)):
+            if sc["scene"] > 1 and stock_clip(c, pid, sc, used, fallbacks, sc.get("est_duration_s", 5), strat.get("pixabay_category")):
                 stock += 1
             words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", sc["narration"])
             text = sc.get("on_screen_text") or " ".join(sc["highlight_words"]) or " ".join(words[:4])
@@ -318,14 +351,53 @@ def metadata(payload):
         titles = [t for t in titles if 10 <= len(t) <= 70][:3] or [sheet["topic"][:60]]
         first = " ".join(re.split(r"(?<=[.!?])\s+", script_text)[:2])
         tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", w) for w in [niche.split("-")[0], sheet["article"].split("(")[0], "shorts", "learn"] if w]
-        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\nNarration: AI voice (Kokoro). Visuals: original graphics.\n\n{' '.join(dict.fromkeys(tags))}"
+        creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id WHERE pa.production_id=%s", (pid,))]
+        visuals = ("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ". Graphics: original.") if creators else "Visuals: original graphics."
+        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\nNarration: AI voice (Kokoro). {visuals}\n\n{' '.join(dict.fromkeys(tags))}"
         meta = {"title": titles[0], "title_options": titles, "description": desc, "hashtags": list(dict.fromkeys(tags)),
                 "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name}
         save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)
-        set_status(c, pid, "awaiting_review", {"title": titles[0]})
+        set_status(c, pid, "staging", {"title": titles[0]})  # archiver copies to TrueNAS; playback_check confirms it plays
+        return {"production_id": pid, "title": titles[0]}
+
+
+MEDIA = os.environ.get("MEDIA_URL", "http://media:8080")
+
+
+def playback_check(payload):
+    """Stream the video from the TrueNAS media server exactly as the review page will, and verify it byte for byte.
+    Waits up to 5 minutes for the archiver's copy; only then is the video put in the review queue."""
+    import hashlib, time, urllib.error, urllib.request
+    pid = payload["production_id"]
+    with db() as c:
+        path, sha, root = c.execute("SELECT a.path, a.sha256, p.storage_path FROM artifacts a JOIN productions p ON p.id=a.production_id "
+                                    "WHERE a.production_id=%s AND a.kind='render' ORDER BY a.version DESC LIMIT 1", (pid,)).fetchone()
+        url = f"{MEDIA}/media/{pid}/{path[len(root) + 1:]}"
+        last = None
+        for _ in range(30):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    h = hashlib.sha256()
+                    for chunk in iter(lambda: r.read(1 << 20), b""):
+                        h.update(chunk)
+                if h.hexdigest() != sha:
+                    raise RuntimeError("NAS copy differs from the render")
+                rng = urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-1023"}), timeout=30)
+                if rng.status != 206:
+                    raise RuntimeError(f"seeking not supported (status {rng.status})")
+                break
+            except urllib.error.HTTPError as e:
+                last = f"HTTP {e.code}"
+            except Exception as e:  # not copied yet / NAS busy: wait and retry
+                last = str(e)
+            time.sleep(10)
+        else:
+            raise RuntimeError(f"video not playable from TrueNAS after 5 minutes: {last}")
+        meta = json.loads(latest(c, pid, "metadata")[0].read_text())
+        set_status(c, pid, "awaiting_review", {"playback": "verified from TrueNAS"})
         c.commit()
         notify_review(c, pid, meta)
-        return {"production_id": pid, "title": titles[0]}
+        return {"production_id": pid, "playable": True, "url": url}
 
 
 def notify_review(c, pid, meta):

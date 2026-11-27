@@ -41,7 +41,7 @@ export default async function ReviewPage({ params }) {
           ) : (
             <p className="note">No render yet.</p>
           )}
-          <p className="note">If the video doesn't load, it's still being copied to TrueNAS (about a minute after QA).</p>
+          <p className="note">Playback from TrueNAS was verified before this video entered the queue.</p>
         </section>
 
         <aside className="decide">
@@ -106,6 +106,12 @@ export default async function ReviewPage({ params }) {
             </p>
           )}
           <p className="note">Topic score {p.topic_score} ({(p.topic_class || "").replaceAll("_", " ")}).</p>
+          <h3>Footage credits</h3>
+          {p.credits?.length ? (
+            <ul className="plain small">
+              {p.credits.map((c) => <li key={c.url}><a href={c.url} target="_blank" rel="noreferrer">{c.attribution}</a> ({c.license})</li>)}
+            </ul>
+          ) : <p className="note">Original graphics only.</p>}
         </section>
       </div>
     </main>
