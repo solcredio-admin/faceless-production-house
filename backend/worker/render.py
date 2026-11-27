@@ -74,6 +74,7 @@ def scene_image(text, highlight, brand, seed, size=(1242, 2208)):
 
 
 PIXABAY = "https://pixabay.com/api/videos/"
+UA = {"User-Agent": "FPHouse/1.0 (+video research)"}  # Pixabay's Cloudflare blocks Python's default agent (error 1010)
 
 
 def pick_clip(hits, used, min_s):
@@ -97,14 +98,14 @@ def stock_clip(c, pid, sc, used, fallbacks, dur):
     for q in [x for x in dict.fromkeys(queries) if x and len(x) > 2]:
         url = PIXABAY + "?" + urllib.parse.urlencode({"key": key, "q": q[:100], "safesearch": "true", "per_page": 20, "video_type": "film"})
         try:
-            hits = json.loads(urllib.request.urlopen(url, timeout=20).read()).get("hits", [])
+            hits = json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20).read()).get("hits", [])
         except Exception:
             continue
         h = pick_clip(hits, used, dur)
         if not h:
             continue
         v = h["videos"].get("large") if h["videos"].get("large", {}).get("url") else h["videos"]["medium"]
-        data = urllib.request.urlopen(v["url"], timeout=120).read()
+        data = urllib.request.urlopen(urllib.request.Request(v["url"], headers=UA), timeout=120).read()
         sha = hashlib.sha256(data).hexdigest()
         path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4", data,
                                 {"source": "pixabay", "query": q, "pixabay_id": h["id"], "page": h.get("pageURL"),
