@@ -17,7 +17,8 @@ def tts(payload):
     from kokoro_onnx import Kokoro
     with db() as c:
         path, _ = latest(c, pid, "script")
-        voice = c.execute("SELECT ch.voice_profile FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        voice, speed = c.execute("SELECT ch.voice_profile, p.voice_speed FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        voice = {**voice, "speed": float(speed or voice.get("speed", 1.0))}  # per-production speed arm
         k = Kokoro(f"{MODELS}/kokoro-v1.0.onnx", f"{MODELS}/voices-v1.0.bin")
         # One sentence at a time: Kokoro silently truncates long inputs (it dropped a whole closing line once).
         parts, sr = [], 24000

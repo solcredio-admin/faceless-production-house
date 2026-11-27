@@ -36,11 +36,11 @@ def choose(options, stats, rng=random):
 
 def arm_stats(conn, channel_id, column):
     """Approvals vs revise/reject per template or hook for one channel (column is a fixed identifier)."""
-    assert column in ("template", "hook_type")
+    assert column in ("template", "hook_type", "persona", "voice_speed")
     rows = conn.execute(
         f"SELECT {column}, count(*) FILTER (WHERE decision='approve'), count(*) FILTER (WHERE decision<>'approve') "
         f"FROM feedback WHERE channel_id=%s AND {column} IS NOT NULL GROUP BY 1", (channel_id,)).fetchall()
-    return {r[0]: (r[1], r[2]) for r in rows}
+    return {(float(r[0]) if column == "voice_speed" else r[0]): (r[1], r[2]) for r in rows}
 
 
 def channel_lessons(conn, channel_id):

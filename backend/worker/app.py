@@ -200,7 +200,7 @@ STAGES = [
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.status NOT IN ('published','rejected','failed','approved','scheduled')) "
      "    < (s.value->>'max_in_flight_per_channel')::int "
-     "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status='candidate' AND (t.qa->>'passed')::boolean "
+     "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status IN ('candidate','research') AND (t.qa->>'passed')::boolean "
      "    AND t.score >= (s.value->>'min_topic_score')::numeric AND t.id NOT IN (SELECT topic_id FROM productions))"),
 ] + [(stage, f"SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='{status}'")
      for stage, status in [("script", "scripting"), ("storyboard", "storyboard"), ("tts", "tts"), ("subtitles", "subtitles")]]
@@ -314,12 +314,12 @@ def review(pid: str, r: ReviewIn):
             raise HTTPException(422, f"unknown reasons {bad}; known: {sorted(tags)}")
         if r.decision != "approve" and not (r.reasons or r.notes):
             raise HTTPException(422, "say why: give at least one reason or a note")
-        row = c.execute("SELECT channel_id, status, template, hook_type, topic_id FROM productions WHERE id=%s", (pid,)).fetchone()
+        row = c.execute("SELECT channel_id, status, template, hook_type, topic_id, persona, voice_speed FROM productions WHERE id=%s", (pid,)).fetchone()
         if not row:
             raise HTTPException(404, "no such production")
-        ch, status, template, hook, topic_id = row
-        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type) "
-                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook))
+        ch, status, template, hook, topic_id, persona, speed = row
+        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed))
         topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
         if r.decision == "reject" or (r.decision == "revise" and topic_problem):
             new = "rejected"
@@ -353,7 +353,7 @@ def get_lessons(channel: str):
     import learning
     with pool.connection() as c:
         return {"lessons": learning.channel_lessons(c, channel),
-                "templates": learning.arm_stats(c, channel, "template"), "hooks": learning.arm_stats(c, channel, "hook_type")}
+                **{col: learning.arm_stats(c, channel, col) for col in ("template", "hook_type", "persona", "voice_speed")}}
 
 
 @app.post("/productions", dependencies=[Depends(auth)], status_code=201)

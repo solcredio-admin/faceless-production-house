@@ -58,7 +58,7 @@ def start_production(payload):
         else:
             penalty = c.execute("SELECT (value->>'topic_penalty')::numeric FROM settings WHERE key='feedback'").fetchone()[0]
             row = c.execute(
-                "SELECT t.id, t.channel_id FROM topics t WHERE t.channel_id=%s AND t.status='candidate' AND (t.qa->>'passed')::boolean "
+                "SELECT t.id, t.channel_id FROM topics t WHERE t.channel_id=%s AND t.status IN ('candidate','research') AND (t.qa->>'passed')::boolean "
                 "AND t.score >= %s AND t.id NOT IN (SELECT topic_id FROM productions) "
                 f"ORDER BY {learning.TOPIC_ORDER_SQL} DESC LIMIT 1",
                 (payload["channel_id"], cfg["min_topic_score"], penalty)).fetchone()
@@ -68,10 +68,14 @@ def start_production(payload):
         today = date.today()
         pid = f"P-{today:%Y-%m}-{c.execute('SELECT nextval(%s)', ('production_seq',)).fetchone()[0]:04d}"
         path = WORK / "projects" / f"{today:%Y}" / f"{today:%m}" / pid
-        c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, status, storage_path) "
-                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,'scripting',%s)",
-                  (pid, ch, tid, learning.choose(cfg["templates"], learning.arm_stats(c, ch, "template")),
-                   learning.choose(cfg["hooks"], learning.arm_stats(c, ch, "hook_type")), str(path)))
+        strat = c.execute("SELECT strategy FROM channels WHERE id=%s", (ch,)).fetchone()[0]
+        personas = [p["id"] for p in strat.get("personas", [])] or ["default"]
+        speeds = [float(x) for x in strat.get("voice_speeds", [1.0])]
+        pick = lambda col, opts: learning.choose(opts, learning.arm_stats(c, ch, col))  # each channel learns its own arms
+        c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path) "
+                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s)",
+                  (pid, ch, tid, pick("template", cfg["templates"]), pick("hook_type", cfg["hooks"]),
+                   pick("persona", personas), pick("voice_speed", speeds), str(path)))
         c.execute("UPDATE topics SET status='used' WHERE id=%s", (tid,))
         set_status(c, pid, "scripting", {"topic_id": tid})
         return {"started": pid, "topic_id": tid}
@@ -144,9 +148,10 @@ def script(payload):
     pid = payload["production_id"]
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
-        ch, title, bd, template, hook, status = c.execute(
-            "SELECT p.channel_id, t.title, t.score_breakdown, p.template, p.hook_type, p.status FROM productions p "
-            "JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()
+        ch, title, bd, template, hook, status, persona_id, strat = c.execute(
+            "SELECT p.channel_id, t.title, t.score_breakdown, p.template, p.hook_type, p.status, p.persona, ch.strategy FROM productions p "
+            "JOIN topics t ON t.id=p.topic_id JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        persona = next((x for x in strat.get("personas", []) if x["id"] == persona_id), None)
         if status != "scripting":
             return {"skipped": f"status is {status}"}
         article = bd.get("article") or title
@@ -175,9 +180,12 @@ def script(payload):
                       "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
                       "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
                       "Do not say 'in this video'. End with one memorable closing line." + lessons_txt + feedback)
-            text, usage = llm.complete(c, "writer", [
-                {"role": "system", "content": "You write accurate, engaging narration for short educational videos."},
-                {"role": "user", "content": prompt}], max_tokens=450, production_id=pid, task="script")
+            system = "You write accurate, engaging narration for short educational videos."
+            if persona:
+                system += f" Your voice: {persona['style']}."
+            text, usage = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                                       max_tokens=450, production_id=pid, task="script",
+                                       temperature=persona.get("temperature") if persona else None)
             text = clean_script(text)
             sim = c.execute("SELECT coalesce(max(similarity(%s, a.meta->>'text')), 0) FROM artifacts a JOIN productions p ON p.id=a.production_id "
                             "WHERE a.kind='script' AND p.channel_id=%s AND p.id<>%s", (text, ch, pid)).fetchone()[0]
@@ -186,7 +194,7 @@ def script(payload):
             if ok:
                 save_artifact(c, pid, "script", "script/script-v{v}.txt", text,
                               {"text": text, "words": len(text.split()), "hook": hook, "template": template, "qa": checks,
-                               "attempts": attempts, "lessons_applied": guidance})
+                               "attempts": attempts, "lessons_applied": guidance, "persona": persona_id})
                 set_status(c, pid, "storyboard", {"attempts": len(attempts)})
                 return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
             failed = [k for k, v in checks.items() if not v]
