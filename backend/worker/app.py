@@ -317,8 +317,11 @@ def review(pid: str, r: ReviewIn):
         bad = [t for t in r.reasons if t not in tags]
         if bad:
             raise HTTPException(422, f"unknown reasons {bad}; known: {sorted(tags)}")
-        if r.decision != "approve" and not (r.reasons or r.notes):
-            raise HTTPException(422, "say why: give at least one reason or a note")
+        if not (r.reasons or r.notes):
+            raise HTTPException(422, "say why: give at least one reason or a comment")
+        positive = [t for t in r.reasons if tags[t].get("positive")]
+        if r.decision != "approve" and positive and len(positive) == len(r.reasons) and not r.notes:
+            raise HTTPException(422, "a revise/reject needs at least one 'what's wrong' reason or a comment")
         row = c.execute("SELECT channel_id, status, template, hook_type, topic_id, persona, voice_speed FROM productions WHERE id=%s", (pid,)).fetchone()
         if not row:
             raise HTTPException(404, "no such production")
@@ -339,6 +342,14 @@ def review(pid: str, r: ReviewIn):
                 pass  # re-runs that stage; downstream stages (render, QA, metadata) follow automatically
         else:
             new = "approved" if status == "awaiting_review" else status  # pre-render approval only records feedback
+            if new == "approved":
+                # Bind the approval to the exact files: if the render or metadata changes, the hash no longer matches.
+                h = dict(c.execute("SELECT DISTINCT ON (kind) kind, sha256 FROM artifacts WHERE production_id=%s AND kind IN ('render','metadata') "
+                                   "ORDER BY kind, version DESC", (pid,)).fetchall())
+                if set(h) != {"render", "metadata"}:
+                    raise HTTPException(409, "production has no render/metadata to approve")
+                c.execute("INSERT INTO approvals (production_id, decision, reviewer, render_sha256, metadata_sha256, notes) VALUES (%s,'approve',%s,%s,%s,%s)",
+                          (pid, r.reviewer, h["render"], h["metadata"], r.notes))
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (new, pid))
         event(c, r.reviewer, "production", pid, f"review_{r.decision}", {"reasons": r.reasons, "from": status, "to": new})
         import learning
@@ -355,6 +366,42 @@ def productions(status: str | None = None, limit: int = 50):
             "FROM productions p JOIN topics t ON t.id=p.topic_id WHERE (%s::text IS NULL OR p.status=%s) ORDER BY p.created_at DESC LIMIT %s",
             (status, status, min(limit, 200))).fetchall()
     return [dict(zip(["id", "channel_id", "topic", "status", "template", "hook_type", "updated_at", "script"], r)) for r in rows]
+
+
+@app.get("/productions/{pid}/detail", dependencies=[Depends(auth)])
+def production_detail(pid: str):
+    """Everything the approval page shows. File paths are relative to the project folder (= the NAS layout)."""
+    with pool.connection() as c:
+        row = c.execute(
+            "SELECT p.id, p.channel_id, ch.name, p.status, p.template, p.hook_type, p.persona, p.voice_speed, p.storage_path, p.created_at, "
+            "t.title, t.score, t.score_breakdown->>'class' FROM productions p JOIN channels ch ON ch.id=p.channel_id "
+            "JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "no such production")
+        d = dict(zip(["id", "channel_id", "channel", "status", "template", "hook_type", "persona", "voice_speed", "storage_path",
+                      "created_at", "topic", "topic_score", "topic_class"], row))
+        arts = c.execute("SELECT DISTINCT ON (kind) kind, path, meta, version FROM artifacts WHERE production_id=%s ORDER BY kind, version DESC", (pid,)).fetchall()
+        rel = lambda p: p[len(d["storage_path"]) + 1:] if p.startswith(d["storage_path"]) else None
+        a = {k: {"path": rel(p), "meta": m, "version": v} for k, p, m, v in arts}
+        def read(kind):
+            try:
+                return open(dict((k, p) for k, p, _, _ in arts)[kind]).read()
+            except Exception:
+                return None
+        qa = c.execute("SELECT passed, score, checks, created_at FROM qa_reports WHERE production_id=%s ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+        fb = c.execute("SELECT decision, reasons, notes, reviewer, created_at FROM feedback WHERE production_id=%s ORDER BY created_at", (pid,)).fetchall()
+        tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
+    sheet = json.loads(read("factsheet") or "{}")
+    d.update({
+        "video": a.get("render", {}).get("path"), "vtt": a.get("vtt", {}).get("path"),
+        "script": a.get("script", {}).get("meta", {}).get("text"), "script_meta": {k: v for k, v in a.get("script", {}).get("meta", {}).items() if k != "text"},
+        "metadata": json.loads(read("metadata") or "{}"), "facts": sheet.get("facts", []), "source_url": sheet.get("source_url"),
+        "subtitles_qa": a.get("srt", {}).get("meta"), "narration": a.get("narration", {}).get("meta"),
+        "qa": dict(zip(["passed", "score", "checks", "created_at"], qa)) if qa else None,
+        "feedback": [dict(zip(["decision", "reasons", "notes", "reviewer", "created_at"], f)) for f in fb],
+        "tags": {"good": sorted(k for k, v in tags.items() if v.get("positive")), "bad": sorted(k for k, v in tags.items() if not v.get("positive"))},
+    })
+    return d
 
 
 @app.get("/lessons", dependencies=[Depends(auth)])

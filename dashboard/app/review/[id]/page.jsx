@@ -1,0 +1,113 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { worker, TAG_LABELS, STATUS_LABELS } from "../../../lib/worker";
+import ReviewForm from "./ReviewForm";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }) {
+  const { id } = await params;
+  return { title: `Review ${id}` };
+}
+
+export default async function ReviewPage({ params }) {
+  const { id } = await params;
+  let p;
+  try {
+    p = await worker(`/productions/${encodeURIComponent(id)}/detail`);
+  } catch (e) {
+    if (e.status === 404) notFound();
+    throw e;
+  }
+  const waiting = await worker(`/productions?status=awaiting_review&limit=200`).catch(() => []);
+  const next = waiting.find((w) => w.id !== p.id)?.id ?? null;
+  const md = p.metadata || {};
+  const qa = p.qa?.checks || {};
+
+  return (
+    <main className="review">
+      <p className="crumb"><Link href="/review">← Review queue</Link></p>
+      <header className="masthead small">
+        <h1>{md.title || p.topic}</h1>
+        <p className="lede">{p.channel} · {p.id} · {STATUS_LABELS[p.status] || p.status}</p>
+      </header>
+
+      <div className="review-grid">
+        <section className="player">
+          {p.video ? (
+            <video controls playsInline preload="metadata" src={`/media/${p.id}/${p.video}`}>
+              Your browser can't play this video. <a href={`/media/${p.id}/${p.video}`}>Download it</a>.
+            </video>
+          ) : (
+            <p className="note">No render yet.</p>
+          )}
+          <p className="note">If the video doesn't load, it's still being copied to TrueNAS (about a minute after QA).</p>
+        </section>
+
+        <aside className="decide">
+          <ReviewForm id={p.id} status={p.status} tags={p.tags} labels={TAG_LABELS} nextId={next} />
+          {p.feedback?.length > 0 && (
+            <section className="panel">
+              <h2>Earlier decisions</h2>
+              <ul className="plain">
+                {p.feedback.map((f, i) => (
+                  <li key={i}><strong>{f.decision}</strong> by {f.reviewer}: {(f.reasons || []).map((r) => TAG_LABELS[r] || r).join(", ")}{f.notes ? `. "${f.notes}"` : ""}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      </div>
+
+      <div className="cols even">
+        <section>
+          <h2>Title and description</h2>
+          <ol className="plain">{(md.title_options || []).map((t) => <li key={t}>{t}</li>)}</ol>
+          <pre className="desc">{md.description}</pre>
+        </section>
+        <section>
+          <h2>Script</h2>
+          <p className="script">{p.script}</p>
+          <p className="note">
+            Persona {p.persona || "default"} · template {p.template} · hook {p.hook_type} · voice speed {p.voice_speed ?? 1}
+            {p.narration?.duration_s ? ` · ${Math.round(p.narration.duration_s)} s` : ""}
+          </p>
+          {p.script_meta?.lessons_applied?.length > 0 && (
+            <>
+              <h3>Lessons this script applied</h3>
+              <ul className="plain small">{p.script_meta.lessons_applied.map((l) => <li key={l}>{l}</li>)}</ul>
+            </>
+          )}
+        </section>
+      </div>
+
+      <div className="cols even">
+        <section>
+          <h2>Facts it was written from</h2>
+          <p className="note">Source: <a href={p.source_url} target="_blank" rel="noreferrer">{p.source_url}</a> (single source; check anything surprising).</p>
+          <ul className="facts">{(p.facts || []).map((f) => <li key={f}>{f}</li>)}</ul>
+        </section>
+        <section>
+          <h2>Quality checks</h2>
+          <ul className="checks">
+            {Object.entries(qa.checks || {}).map(([k, v]) => (
+              <li key={k} className={v ? "ok" : "bad"}><span>{v ? "Pass" : "Fail"}</span>{k.replaceAll("_", " ")}</li>
+            ))}
+            {p.subtitles_qa && (
+              <li className={p.subtitles_qa.sync_ok ? "ok" : "bad"}>
+                <span>{p.subtitles_qa.sync_ok ? "Pass" : "Fail"}</span>subtitle sync ({Math.round((p.subtitles_qa.aligned_ratio || 0) * 100)}% of words aligned)
+              </li>
+            )}
+          </ul>
+          {qa.measurements && (
+            <p className="note">
+              {qa.measurements.width}×{qa.measurements.height}, {qa.measurements.fps} fps, {qa.measurements.duration_s} s,
+              {" "}{qa.measurements.lufs} LUFS, peak {qa.measurements.true_peak_db} dB, {qa.measurements.mb} MB
+            </p>
+          )}
+          <p className="note">Topic score {p.topic_score} ({(p.topic_class || "").replaceAll("_", " ")}).</p>
+        </section>
+      </div>
+    </main>
+  );
+}

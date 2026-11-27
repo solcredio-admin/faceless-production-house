@@ -113,7 +113,56 @@ aside section { margin-top: 0; }
 .findings li + li { border-top: 1px solid var(--line); }
 .target + .target { margin-top: 1.2rem; }
 
+/* ---------- site nav + review ---------- */
+.site-nav { max-width: 76rem; margin: 0 auto; padding: 1rem 1.5rem 0; display: flex; gap: 1.5rem; font-weight: 600; }
+.site-nav a { text-decoration: none; color: var(--mute); }
+.site-nav a:hover { color: var(--chalk); }
+.masthead.small h1 { font-size: clamp(2rem, 4.5vw, 3rem); }
+.tabs { display: flex; gap: 4px; margin-top: 1.5rem; flex-wrap: wrap; }
+.tab { padding: 0.45rem 0.9rem; background: var(--panel); text-decoration: none; border-radius: 6px; color: var(--mute); }
+.tab.on { color: var(--slate); background: var(--tally); }
+.queue { margin-top: 1.2rem; display: grid; gap: 4px; }
+.queue a { display: grid; grid-template-columns: 4rem 1fr auto; gap: 1rem; align-items: baseline; padding: 0.8rem 1rem;
+  background: var(--panel); text-decoration: none; border-left: 3px solid var(--tally); }
+.queue a:hover { background: #2f3d4b; }
+.q-channel { color: var(--tally); font-weight: 600; }
+.q-title { font-weight: 500; }
+.q-meta { color: var(--mute); font-size: 0.85rem; }
+.error { color: var(--stop); }
+.crumb { margin: 0 0 0.5rem; }
+.crumb a { color: var(--mute); text-decoration: none; }
+.review-grid { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); gap: 2.5rem; margin-top: 2rem; align-items: start; }
+.player video { width: 100%; aspect-ratio: 9 / 16; max-height: 82vh; background: #000; border-radius: 8px; display: block; }
+.decide { position: sticky; top: 1rem; }
+.review-form fieldset { border: 0; padding: 0; margin: 1rem 0 0; }
+.review-form legend { color: var(--mute); font-size: 0.9rem; margin-bottom: 0.4rem; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.seg-btn { font: inherit; padding: 0.6rem; border: 1px solid var(--line); background: var(--slate); color: var(--chalk); border-radius: 6px; cursor: pointer; }
+.seg-btn.on.d-approve { background: var(--go); color: var(--slate); border-color: var(--go); }
+.seg-btn.on.d-revise { background: var(--tally); color: var(--slate); border-color: var(--tally); }
+.seg-btn.on.d-reject { background: var(--stop); color: var(--slate); border-color: var(--stop); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: inherit; font-size: 0.85rem; padding: 0.3rem 0.7rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--chalk); cursor: pointer; }
+.chip.on { background: var(--chalk); color: var(--slate); border-color: var(--chalk); }
+.field { display: grid; gap: 0.35rem; margin-top: 1rem; color: var(--mute); font-size: 0.9rem; }
+.field textarea, .field input { font: inherit; color: var(--chalk); background: var(--slate); border: 1px solid var(--line); border-radius: 6px; padding: 0.6rem 0.7rem; }
+.btn { display: inline-block; margin-top: 1rem; font: inherit; font-weight: 600; padding: 0.7rem 1.1rem; border-radius: 6px; border: 0; cursor: pointer;
+  background: var(--chalk); color: var(--slate); text-decoration: none; }
+.btn.d-approve { background: var(--go); } .btn.d-revise { background: var(--tally); } .btn.d-reject { background: var(--stop); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.script { white-space: pre-wrap; max-width: 65ch; }
+.desc { white-space: pre-wrap; font: inherit; color: var(--mute); background: var(--panel); padding: 0.8rem 1rem; border-radius: 6px; }
+.facts li { padding: 0.35rem 0; border-top: 1px solid var(--line); font-size: 0.92rem; max-width: 70ch; }
+.checks li { display: flex; gap: 0.7rem; padding: 0.25rem 0; }
+.checks span { width: 3rem; font-weight: 600; font-size: 0.85rem; }
+.checks .ok span { color: var(--go); } .checks .bad span { color: var(--stop); }
+.plain.small li { font-size: 0.88rem; color: var(--mute); }
+
 @media (max-width: 900px) {
+  .review-grid { grid-template-columns: 1fr; }
+  .decide { position: static; }
+  .queue a { grid-template-columns: 3rem 1fr; }
+  .q-meta { grid-column: 2; }
   .cols, .cols.even { grid-template-columns: 1fr; }
   .strip { grid-template-columns: repeat(4, 1fr); }
   .seg a { border-radius: 0 !important; }

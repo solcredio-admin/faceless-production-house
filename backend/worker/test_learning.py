@@ -4,7 +4,8 @@ import unittest
 from learning import choose, lessons, tighten, relax
 
 TAGS = {"weak_hook": {"guidance": "Sharper hook."}, "too_generic": {"guidance": "Be specific."},
-        "voice": {"guidance": None}, "boring_topic": {"guidance": None}}
+        "voice": {"guidance": None}, "boring_topic": {"guidance": None},
+        "great_hook": {"positive": True, "guidance": "Keep concrete hooks."}}
 
 
 class Lessons(unittest.TestCase):
@@ -18,9 +19,9 @@ class Lessons(unittest.TestCase):
         self.assertIn('Reviewer said: "Felt like a Wikipedia summary"', out)
         self.assertNotIn(None, out)
 
-    def test_approvals_add_keep_doing_notes_not_tag_guidance(self):
-        out = lessons([("approve", ["weak_hook"], "Great analogy")], TAGS)
-        self.assertEqual(out, ['Reviewer liked: "Great analogy" (keep doing this)'])
+    def test_approvals_teach_what_to_keep(self):
+        out = lessons([("approve", ["great_hook", "weak_hook"], "Great analogy")], TAGS)
+        self.assertEqual(out, ["Keep concrete hooks.", 'Reviewer liked: "Great analogy" (keep doing this)'])
 
 
 class Bandit(unittest.TestCase):

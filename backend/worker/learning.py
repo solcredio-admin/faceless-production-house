@@ -15,6 +15,8 @@ def lessons(rows, tag_cfg, notes_in_prompt=5):
     """rows: [(decision, reasons[], notes)] newest first. Returns instruction strings. Pure, unit-tested."""
     counts = Counter(t for d, reasons, _ in rows if d != "approve" for t in reasons)
     out = [tag_cfg[t]["guidance"] for t, _ in counts.most_common() if tag_cfg.get(t, {}).get("guidance")]
+    keep = Counter(t for d, reasons, _ in rows if d == "approve" for t in reasons if tag_cfg.get(t, {}).get("positive"))
+    out += [tag_cfg[t]["guidance"] for t, _ in keep.most_common() if tag_cfg[t].get("guidance")]
     notes = [n.strip() for d, _, n in rows if n and n.strip() and d != "approve"][:notes_in_prompt]
     out += [f'Reviewer said: "{n}"' for n in notes]
     liked = [n.strip() for d, _, n in rows if n and n.strip() and d == "approve"][:2]

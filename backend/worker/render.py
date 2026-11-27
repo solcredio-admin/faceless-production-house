@@ -274,7 +274,8 @@ def notify_review(c, pid, meta):
     if not (tok and chat):
         return
     mp4, _ = latest(c, pid, "render")
-    caption = f"Ready for review: {pid}\n{meta['channel']}\n\n{meta['title']}"[:1000]
+    url = os.environ.get("DASHBOARD_URL", "https://fphouse.ts.solcredio.net")
+    caption = f"Ready for review: {pid}\n{meta['channel']}\n\n{meta['title']}\n\nReview: {url}/review/{pid}"[:1000]
     b = uuid.uuid4().hex
     body = b"".join([
         f"--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n".encode(),
