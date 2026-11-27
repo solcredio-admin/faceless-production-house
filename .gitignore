@@ -7,3 +7,5 @@ node_modules/
 benchmarks/*.wav
 docs/INFRASTRUCTURE.md
 .n8n-state.json
+samples/
+.venv/

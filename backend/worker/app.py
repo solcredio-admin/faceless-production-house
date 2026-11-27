@@ -294,6 +294,68 @@ def health():
     return {"ok": True, "kinds": KINDS}
 
 
+class ReviewIn(BaseModel):
+    decision: str = Field(pattern="^(approve|revise|reject)$")
+    reasons: list[str] = Field(default_factory=list)
+    notes: str | None = Field(None, max_length=2000)
+    reviewer: str = Field(min_length=1, max_length=100)
+
+
+STAGE_ORDER = ["scripting", "storyboard", "tts", "subtitles", "assets"]
+
+
+@app.post("/productions/{pid}/review", dependencies=[Depends(auth)])
+def review(pid: str, r: ReviewIn):
+    """Record a human decision; it shapes the next scripts, templates, hooks and topics (learning.py)."""
+    with pool.connection() as c:
+        tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
+        bad = [t for t in r.reasons if t not in tags]
+        if bad:
+            raise HTTPException(422, f"unknown reasons {bad}; known: {sorted(tags)}")
+        if r.decision != "approve" and not (r.reasons or r.notes):
+            raise HTTPException(422, "say why: give at least one reason or a note")
+        row = c.execute("SELECT channel_id, status, template, hook_type, topic_id FROM productions WHERE id=%s", (pid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "no such production")
+        ch, status, template, hook, topic_id = row
+        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook))
+        topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
+        if r.decision == "reject" or (r.decision == "revise" and topic_problem):
+            new = "rejected"
+            if topic_problem:
+                c.execute("UPDATE topics SET status='rejected' WHERE id=%s", (topic_id,))
+        elif r.decision == "revise":
+            stages = [tags[t]["stage"] for t in r.reasons if tags[t]["stage"]] or ["scripting"]
+            new = min(stages, key=lambda s: STAGE_ORDER.index(s) if s in STAGE_ORDER else 0)
+            if new == "assets" and status in STAGE_ORDER and STAGE_ORDER.index(status) < STAGE_ORDER.index("assets"):
+                new = status  # visuals feedback before render: nothing to redo yet
+        else:
+            new = "approved" if status == "awaiting_review" else status  # pre-render approval only records feedback
+        c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (new, pid))
+        event(c, r.reviewer, "production", pid, f"review_{r.decision}", {"reasons": r.reasons, "from": status, "to": new})
+    return {"production_id": pid, "decision": r.decision, "status": new}
+
+
+@app.get("/productions", dependencies=[Depends(auth)])
+def productions(status: str | None = None, limit: int = 50):
+    with pool.connection() as c:
+        rows = c.execute(
+            "SELECT p.id, p.channel_id, t.title, p.status, p.template, p.hook_type, p.updated_at, "
+            "(SELECT meta->>'text' FROM artifacts a WHERE a.production_id=p.id AND a.kind='script' ORDER BY version DESC LIMIT 1) "
+            "FROM productions p JOIN topics t ON t.id=p.topic_id WHERE (%s::text IS NULL OR p.status=%s) ORDER BY p.created_at DESC LIMIT %s",
+            (status, status, min(limit, 200))).fetchall()
+    return [dict(zip(["id", "channel_id", "topic", "status", "template", "hook_type", "updated_at", "script"], r)) for r in rows]
+
+
+@app.get("/lessons", dependencies=[Depends(auth)])
+def get_lessons(channel: str):
+    import learning
+    with pool.connection() as c:
+        return {"lessons": learning.channel_lessons(c, channel),
+                "templates": learning.arm_stats(c, channel, "template"), "hooks": learning.arm_stats(c, channel, "hook_type")}
+
+
 @app.post("/productions", dependencies=[Depends(auth)], status_code=201)
 def start_production_now(topic_id: int):
     """Start a production for a specific topic (manual override; the feeder does this for active channels)."""

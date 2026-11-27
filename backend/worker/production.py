@@ -3,13 +3,14 @@
 Each stage moves productions.status forward; the feeder queues the next stage from that status.
 Files live under /work/projects/YYYY/MM/<production_id>/, rows in `artifacts` hold path + sha256.
 """
-import hashlib, json, os, random, re
+import hashlib, json, os, re
 from datetime import date
 from pathlib import Path
 
 import psycopg
 from psycopg.types.json import Jsonb
 
+import learning
 import llm
 from research import fetch, wiki, norm
 
@@ -49,22 +50,18 @@ def set_status(c, pid, status, detail=None):
 
 # ---------- start ----------
 
-def least_used(c, ch, column, options):
-    used = dict(c.execute(f"SELECT {column}, count(*) FROM productions WHERE channel_id=%s GROUP BY 1", (ch,)).fetchall())
-    low = min(used.get(o, 0) for o in options)
-    return random.choice([o for o in options if used.get(o, 0) == low])  # rotate for variety (inauthentic-content rule)
-
-
 def start_production(payload):
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
         if payload.get("topic_id"):
             row = c.execute("SELECT id, channel_id FROM topics WHERE id=%s", (payload["topic_id"],)).fetchone()
         else:
+            penalty = c.execute("SELECT (value->>'topic_penalty')::numeric FROM settings WHERE key='feedback'").fetchone()[0]
             row = c.execute(
-                "SELECT id, channel_id FROM topics WHERE channel_id=%s AND status='candidate' AND (qa->>'passed')::boolean "
-                "AND score >= %s AND id NOT IN (SELECT topic_id FROM productions) ORDER BY score DESC LIMIT 1",
-                (payload["channel_id"], cfg["min_topic_score"])).fetchone()
+                "SELECT t.id, t.channel_id FROM topics t WHERE t.channel_id=%s AND t.status='candidate' AND (t.qa->>'passed')::boolean "
+                "AND t.score >= %s AND t.id NOT IN (SELECT topic_id FROM productions) "
+                f"ORDER BY {learning.TOPIC_ORDER_SQL} DESC LIMIT 1",
+                (payload["channel_id"], cfg["min_topic_score"], penalty)).fetchone()
         if not row:
             return {"started": None, "reason": "no eligible topic"}
         tid, ch = row
@@ -73,7 +70,8 @@ def start_production(payload):
         path = WORK / "projects" / f"{today:%Y}" / f"{today:%m}" / pid
         c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, status, storage_path) "
                   "VALUES (%s,%s,%s,'short-9x16',%s,%s,'scripting',%s)",
-                  (pid, ch, tid, least_used(c, ch, "template", cfg["templates"]), least_used(c, ch, "hook_type", cfg["hooks"]), str(path)))
+                  (pid, ch, tid, learning.choose(cfg["templates"], learning.arm_stats(c, ch, "template")),
+                   learning.choose(cfg["hooks"], learning.arm_stats(c, ch, "hook_type")), str(path)))
         c.execute("UPDATE topics SET status='used' WHERE id=%s", (tid,))
         set_status(c, pid, "scripting", {"topic_id": tid})
         return {"started": pid, "topic_id": tid}
@@ -163,6 +161,11 @@ def script(payload):
         c.commit()
 
         facts = "\n".join(f"- {f}" for f in sheet["facts"])
+        guidance = learning.channel_lessons(c, ch)
+        rev = c.execute("SELECT notes, reasons FROM feedback WHERE production_id=%s AND decision='revise' ORDER BY created_at DESC LIMIT 1", (pid,)).fetchone()
+        if rev:
+            guidance = [f'Revision request for this video: "{rev[0] or ", ".join(rev[1])}"'] + guidance
+        lessons_txt = ("\nLessons from the reviewer (apply them):\n" + "\n".join(f"- {g}" for g in guidance)) if guidance else ""
         feedback, attempts = "", []
         for attempt in range(cfg["script_attempts"]):
             prompt = (f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
@@ -171,7 +174,7 @@ def script(payload):
                       f"Hook: {HOOKS[hook]}\nStructure: {TEMPLATES[template]}\n"
                       "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
                       "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
-                      "Do not say 'in this video'. End with one memorable closing line." + feedback)
+                      "Do not say 'in this video'. End with one memorable closing line." + lessons_txt + feedback)
             text, usage = llm.complete(c, "writer", [
                 {"role": "system", "content": "You write accurate, engaging narration for short educational videos."},
                 {"role": "user", "content": prompt}], max_tokens=450, production_id=pid, task="script")
@@ -182,7 +185,8 @@ def script(payload):
             attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()), **usage})
             if ok:
                 save_artifact(c, pid, "script", "script/script-v{v}.txt", text,
-                              {"text": text, "words": len(text.split()), "hook": hook, "template": template, "qa": checks, "attempts": attempts})
+                              {"text": text, "words": len(text.split()), "hook": hook, "template": template, "qa": checks,
+                               "attempts": attempts, "lessons_applied": guidance})
                 set_status(c, pid, "storyboard", {"attempts": len(attempts)})
                 return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
             failed = [k for k, v in checks.items() if not v]

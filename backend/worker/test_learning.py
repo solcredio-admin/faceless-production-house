@@ -1,0 +1,36 @@
+import random
+import unittest
+
+from learning import choose, lessons
+
+TAGS = {"weak_hook": {"guidance": "Sharper hook."}, "too_generic": {"guidance": "Be specific."},
+        "voice": {"guidance": None}, "boring_topic": {"guidance": None}}
+
+
+class Lessons(unittest.TestCase):
+    def test_most_frequent_tag_first_then_notes(self):
+        rows = [("reject", ["too_generic"], "Felt like a Wikipedia summary"),
+                ("revise", ["weak_hook", "too_generic"], None),
+                ("reject", ["weak_hook", "voice"], "Hook was slow")]
+        out = lessons(rows, TAGS)
+        self.assertEqual(out[0], "Be specific.")  # tie on count -> first seen wins; both present
+        self.assertIn("Sharper hook.", out)
+        self.assertIn('Reviewer said: "Felt like a Wikipedia summary"', out)
+        self.assertNotIn(None, out)
+
+    def test_approvals_add_keep_doing_notes_not_tag_guidance(self):
+        out = lessons([("approve", ["weak_hook"], "Great analogy")], TAGS)
+        self.assertEqual(out, ['Reviewer liked: "Great analogy" (keep doing this)'])
+
+
+class Bandit(unittest.TestCase):
+    def test_prefers_winning_arm_but_still_explores(self):
+        rng = random.Random(7)
+        stats = {"story": (9, 1), "explainer": (1, 9)}
+        picks = [choose(["story", "explainer", "what_if"], stats, rng) for _ in range(2000)]
+        self.assertGreater(picks.count("story"), picks.count("explainer") * 5)
+        self.assertGreater(picks.count("what_if"), 100)  # untried arm keeps getting tested
+
+
+if __name__ == "__main__":
+    unittest.main()
