@@ -1,8 +1,18 @@
 {
   "project": "Faceless Production House",
   "updated": "2026-11-28",
-  "currentPhase": 3,
+  "currentPhase": 4,
   "decisions": [
+    {
+      "title": "Allow a contact in research requests?",
+      "detail": "Wikipedia throttles bots without a contact. Options: the public GitHub repo URL or a dedicated email. Your personal address is never used.",
+      "status": "todo"
+    },
+    {
+      "title": "Add a YouTube Data API key",
+      "detail": "Unlocks competition scoring and competitor monitoring (WF-003). Add YOUTUBE_API_KEY to emeruth's .env.",
+      "status": "todo"
+    },
     {
       "title": "Approve the launch channels",
       "detail": "Recommended: Science & engineering and History first, Business & finance third (education only), AI & tech on hold.",
@@ -157,7 +167,7 @@
         {
           "title": "Source collectors (Wikipedia, RSS)",
           "status": "done",
-          "note": "Keyless sources first: Wikipedia categories for evergreen subjects, curated RSS for timely ones. Demand and momentum come from real pageviews."
+          "note": "Wikipedia categories give strong evergreen topics. RSS headlines often matched the wrong article (73 of 83 rejected), so RSS now only scores when the headline really contains the article title."
         },
         {
           "title": "YouTube search and competitor data",
@@ -175,17 +185,24 @@
           "note": "Postgres trigram similarity; near-duplicates (≥ 0.6) never enter the queue."
         },
         {
+          "title": "Pull-based pipeline feeder",
+          "status": "done",
+          "note": "Every 5 minutes the worker tops up each stage's input pool, so stages run continuously in the background. n8n's 06:00 run is a backup trigger."
+        },
+        {
           "title": "Daily research schedule in n8n (WF-001)",
           "status": "done",
           "note": "Runs at 06:00 Manila time; verified end to end through n8n. One job per channel per day."
         },
         {
           "title": "Topic QA and fact checking",
-          "status": "todo"
+          "status": "done",
+          "note": "Deterministic checks: clear audience, enough material, sensitive subjects, advertiser suitability, duplicates. QA can hold a topic back but never promote it. Claim checking joins with scripts in Phase 4."
         },
         {
           "title": "Topic approval screen",
-          "status": "todo"
+          "status": "todo",
+          "note": "Moves into the approval center (Phase 6). Until then the pipeline only uses topics scoring 70+ that passed QA, and every finished video still needs your approval."
         }
       ]
     },
@@ -196,7 +213,7 @@
       "tasks": [
         {
           "title": "Script generation with storytelling templates",
-          "status": "todo"
+          "status": "doing"
         },
         {
           "title": "Storyboard generation",
@@ -537,6 +554,16 @@
     "paidTokenSpendUsd": 0
   },
   "findings": [
+    {
+      "area": "Research engine (Phase 3)",
+      "items": [
+        "First run researched 224 topics across 4 channels with real Wikipedia pageview data. It now runs by itself.",
+        "Measured median demand: Science 27, History 18, Business 10, AI & tech 7. That backs Science as the first channel.",
+        "Best evergreen topics found: FTX, Tulip mania, Voyager 1, the Antikythera mechanism.",
+        "Few topics reach 70 yet because competition isn't measured. The YouTube API key unlocks that.",
+        "Wikipedia throttles anonymous bots. A contact address in the request header would lift that."
+      ]
+    },
     {
       "area": "Hardware",
       "items": [
