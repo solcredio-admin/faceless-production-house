@@ -250,6 +250,22 @@ def storyboard(payload):
                 "transition": "cut" if i % 3 else "crossfade",
                 "sfx": "whoosh" if i == 1 else None,
             })
+        # Owner feedback: visuals must match each scene's context. Ask the local LLM for a concrete, filmable
+        # stock-footage search per scene; keep the keyword query as a fallback.
+        try:
+            listing = "\n".join(f"{b['scene']}. {b['narration']}" for b in board)
+            text, _ = llm.complete(c, "writer", [
+                {"role": "system", "content": "You pick stock footage for educational videos."},
+                {"role": "user", "content": f"Topic: {meta.get('text', '')[:80]}\n\nScenes:\n{listing}\n\nFor each scene, give a 2 to 4 word stock-video "
+                 "search phrase for something concrete and visible that matches what is being said (objects, places, actions; no names of people, "
+                 "no abstract ideas). One line per scene, same order, format: <number>. <phrase>"}],
+                max_tokens=200, production_id=pid, task="visual_queries", temperature=0.3)
+            found = dict((int(m.group(1)), m.group(2).strip().strip('"')) for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", text, re.M))
+            for b in board:
+                if found.get(b["scene"]):
+                    b["asset_query"], b["keyword_query"] = found[b["scene"]][:60], b["asset_query"]
+        except Exception as e:
+            board[0]["visual_query_error"] = str(e)[:200]
         save_artifact(c, pid, "storyboard", "storyboard/storyboard-v{v}.json", {"production_id": pid, "scenes": board})
         set_status(c, pid, "tts", {"scenes": len(board)})
         return {"production_id": pid, "scenes": len(board)}

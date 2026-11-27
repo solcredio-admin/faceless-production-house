@@ -33,7 +33,7 @@ def run(cmd, timeout=900):
 
 # ---------- assets ----------
 
-def scene_image(text, highlight, brand, seed, size=(1242, 2208)):
+def scene_image(text, highlight, brand, seed, size=(1242, 2208), draw_text=False):
     """Oversized (115%) so the Ken Burns move never shows an edge. Pure function of its inputs."""
     w, h = size
     rnd = random.Random(seed)
@@ -54,6 +54,8 @@ def scene_image(text, highlight, brand, seed, size=(1242, 2208)):
         y = rnd.randint(0, h)
         d.line([(0, y), (w, y + rnd.randint(-300, 300))], fill=accent + (40,), width=rnd.randint(2, 6))
     img = Image.alpha_composite(img.convert("RGBA"), shapes.filter(ImageFilter.GaussianBlur(6)))
+    if not draw_text:  # text comes from the animation layer, timed to the narration
+        return img.convert("RGB")
     d = ImageDraw.Draw(img)
     font = ImageFont.truetype(FONT_DISPLAY, 132)
     lines = textwrap.wrap(text.upper(), width=12)[:5]
@@ -172,7 +174,7 @@ def assets(payload):
             path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}", f"assets/scene{sc['scene']:02d}-v{{v}}.png", buf.getvalue(),
                                     {"source": "generated", "license": "original work (FPHouse)", "text": text})
             made.append(str(path))
-        set_status(c, pid, "rendering", {"scenes": len(made), "stock_clips": stock})
+        set_status(c, pid, "animating", {"scenes": len(made), "stock_clips": stock})
         return {"production_id": pid, "scene_images": len(made), "stock_clips": stock}
 
 
@@ -260,9 +262,14 @@ def render(payload):
             grouped.append(cur)
         ass = work / "subs.ass"
         ass.write_text(ass_subtitles(grouped, brand, cfg))
+        try:
+            motion = str(latest(c, pid, "motion")[0])
+            vf = f"[0:v]ass={motion},ass={ass}[v]"  # motion graphics under the subtitles
+        except RuntimeError:
+            vf = f"[0:v]ass={ass}[v]"
         out = root / "renders" / "final.mp4"
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-i", str(wav),
-             "-filter_complex", f"[0:v]ass={ass}[v];[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,aresample=48000,apad[a]",
+             "-filter_complex", f"{vf};[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,aresample=48000,apad[a]",
              "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],
             timeout=1800)
