@@ -20,4 +20,9 @@ def fail(payload):
     raise RuntimeError(payload.get("message", "requested failure"))
 
 
-REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail}
+def research(payload):
+    import research as r  # imported lazily: only the research runner needs it
+    return r.run(payload)
+
+
+REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research}

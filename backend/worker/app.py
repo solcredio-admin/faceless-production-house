@@ -276,6 +276,28 @@ def retry_job(job_id: int):
     return job_dict(row)
 
 
+@app.post("/research/run-all", dependencies=[Depends(auth)], status_code=201)
+def research_run_all():
+    """Called daily by n8n (FPH WF-001). One research job per non-retired channel, at most one per channel per day."""
+    today = time.strftime("%Y-%m-%d")
+    with pool.connection() as c:
+        chans = [r[0] for r in c.execute("SELECT id FROM channels WHERE status <> 'retired' ORDER BY id")]
+    return [create_job(JobIn(kind="research", payload={"channel_id": ch}, timeout_s=1800, idempotency_key=f"research-{ch}-{today}")) for ch in chans]
+
+
+@app.get("/topics", dependencies=[Depends(auth)])
+def topics(channel: str | None = None, status: str | None = None, limit: int = 50):
+    with pool.connection() as c:
+        rows = c.execute(
+            "SELECT t.id, t.channel_id, t.title, t.status, t.score, t.score_breakdown->>'class', t.created_at, "
+            "coalesce(array_agg(s.url) FILTER (WHERE s.url IS NOT NULL), '{}') "
+            "FROM topics t LEFT JOIN topic_sources ts ON ts.topic_id=t.id LEFT JOIN sources s ON s.id=ts.source_id "
+            "WHERE (%s::text IS NULL OR t.channel_id=%s) AND (%s::text IS NULL OR t.status=%s) "
+            "GROUP BY t.id ORDER BY t.score DESC NULLS LAST LIMIT %s",
+            (channel, channel, status, status, min(limit, 500))).fetchall()
+    return [dict(zip(["id", "channel_id", "title", "status", "score", "class", "created_at", "sources"], r)) for r in rows]
+
+
 @app.post("/notify/test", dependencies=[Depends(auth)])
 def notify_test():
     if not telegram("FPHouse: test alert from the worker on emeruth. Alerts are working."):

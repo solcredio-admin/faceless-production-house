@@ -1,0 +1,219 @@
+"""Research job: collect candidate topics for one channel, score them deterministically, store evidence.
+
+Sources (no API keys needed): Wikipedia category members (evergreen subjects) and curated RSS feeds
+(timely subjects, linked to a Wikipedia article so demand can be measured). Demand and momentum come
+from Wikimedia pageviews. Competition stays "not measured" (neutral 50) until a YouTube API key exists.
+No LLM anywhere in this file.
+"""
+import json, math, os, random, re, time, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+from datetime import date, timedelta
+from email.utils import parsedate_to_datetime
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+UA = os.environ.get("WIKI_USER_AGENT", "FPHouse-research/0.1 (low-volume research bot)")
+WIKI_API = "https://en.wikipedia.org/w/api.php"
+PV_API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user"
+_last = [0.0]
+STOP = {"the", "a", "an", "of", "and", "in", "on", "for", "to", "how", "why", "what"}
+
+
+def norm(title: str) -> str:
+    words = re.sub(r"[^a-z0-9 ]+", " ", title.lower()).split()
+    return " ".join(w for w in words if w not in STOP)
+
+
+def clamp(x, lo=0.0, hi=100.0):
+    return max(lo, min(hi, x))
+
+
+def fetch(url, wiki=True):
+    """GET with a 1 request/second throttle for Wikimedia and backoff on 429/5xx."""
+    for attempt in range(4):
+        if wiki:
+            wait = _last[0] + 1.1 - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _last[0] = time.time()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=20) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code in (429, 500, 502, 503) and attempt < 3:
+                time.sleep(int(e.headers.get("Retry-After") or 0) or 5 * 3 ** attempt)
+                continue
+            raise
+    return None
+
+
+def wiki(params):
+    b = fetch(WIKI_API + "?" + urllib.parse.urlencode({**params, "format": "json", "formatversion": 2}))
+    return json.loads(b) if b else {}
+
+
+def category_pages(cat):
+    d = wiki({"action": "query", "list": "categorymembers", "cmtitle": f"Category:{cat}", "cmtype": "page", "cmlimit": 500})
+    return [m["title"] for m in d.get("query", {}).get("categorymembers", []) if m.get("ns") == 0]
+
+
+def page_lengths(titles):
+    out = {}
+    for i in range(0, len(titles), 50):
+        d = wiki({"action": "query", "prop": "info", "titles": "|".join(titles[i:i + 50])})
+        for p in d.get("query", {}).get("pages", []):
+            if not p.get("missing"):
+                out[p["title"]] = p.get("length", 0)
+    return out
+
+
+def search_article(q):
+    d = wiki({"action": "query", "list": "search", "srsearch": q, "srlimit": 1})
+    hits = d.get("query", {}).get("search", [])
+    return hits[0]["title"] if hits else None
+
+
+def pageviews(title, days=60):
+    end = date.today() - timedelta(days=1)
+    start = end - timedelta(days=days - 1)
+    t = urllib.parse.quote(title.replace(" ", "_"), safe="")
+    b = fetch(f"{PV_API}/{t}/daily/{start:%Y%m%d}00/{end:%Y%m%d}00")
+    return [i["views"] for i in json.loads(b)["items"]] if b else []
+
+
+def rss_items(url, max_age_days=14):
+    try:
+        root = ET.fromstring(fetch(url, wiki=False) or b"<x/>")
+    except Exception:
+        return []
+    items, cutoff = [], date.today() - timedelta(days=max_age_days)
+    for it in root.iter():
+        tag = it.tag.split("}")[-1]
+        if tag not in ("item", "entry"):
+            continue
+        get = lambda name: next((c for c in it if c.tag.split("}")[-1] == name), None)
+        title = (get("title").text or "").strip() if get("title") is not None else ""
+        link_el = get("link")
+        link = (link_el.text or link_el.get("href") or "").strip() if link_el is not None else ""
+        d = get("pubDate") if get("pubDate") is not None else get("published") if get("published") is not None else get("updated")
+        try:
+            pub = parsedate_to_datetime(d.text).date() if d is not None and "," in d.text else date.fromisoformat(d.text[:10]) if d is not None else None
+        except Exception:
+            pub = None
+        if title and link and (pub is None or pub >= cutoff):
+            items.append((title, link, pub))
+    return items
+
+
+# ---------- scoring (pure functions, unit-tested) ----------
+
+def demand_score(total_views_60d):
+    """log scale: 1k views/60d -> 0, 1M -> 100."""
+    return clamp((math.log10(max(total_views_60d, 1)) - 3) / 3 * 100)
+
+
+def trend_score(daily):
+    """Last 14 days vs the 46 before: 2x -> 100, flat -> 50, half -> 0."""
+    if len(daily) < 28:
+        return 50.0
+    recent, prior = sum(daily[-14:]) / 14, sum(daily[:-14]) / len(daily[:-14])
+    if prior <= 0:
+        return 100.0 if recent > 0 else 50.0
+    return clamp(50 + 50 * math.log2(max(recent / prior, 1e-9)))
+
+
+def classify(score, th):
+    if score >= th["priority"]:
+        return "priority"
+    if score >= th["approved"]:
+        return "approved_candidate"
+    if score >= th["research"]:
+        return "research_further"
+    return "reject"
+
+
+def total(components, weights):
+    return round(sum(weights[k] * components[k]["score"] for k in weights) / sum(weights.values()), 2)
+
+
+# ---------- job ----------
+
+def run(payload):
+    ch_id = payload["channel_id"]
+    with psycopg.connect(os.environ["DATABASE_URL"]) as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='topic_scoring'").fetchone()[0]
+        row = c.execute("SELECT strategy, status FROM channels WHERE id=%s", (ch_id,)).fetchone()
+        if not row:
+            raise ValueError(f"no channel {ch_id}")
+        strat, status = row
+        if status == "retired":
+            return {"skipped": "retired channel"}
+        known = {r[0] for r in c.execute("SELECT normalized FROM topics WHERE channel_id=%s", (ch_id,))}
+
+    # 1) candidates
+    cands = []  # (title, kind, article, source_url, published)
+    wiki_titles = sorted({t for cat in strat.get("wikipedia_categories", []) for t in category_pages(cat)})
+    fresh = [t for t in wiki_titles if norm(t) not in known]
+    for t in random.sample(fresh, min(len(fresh), int(payload.get("sample", cfg["per_run_wikipedia_sample"])))):
+        cands.append((t, "wikipedia", t, f"https://en.wikipedia.org/wiki/{urllib.parse.quote(t.replace(' ', '_'))}", None))
+    for feed in strat.get("rss", []):
+        for title, link, pub in rss_items(feed):
+            if norm(title) not in known:
+                cands.append((title, "rss", None, link, pub))
+
+    excluded = [w.lower() for w in strat.get("excluded", [])]
+    lengths = page_lengths([a for _, k, a, _, _ in cands if a])
+    stats = {"channel": ch_id, "candidates": len(cands), "inserted": 0, "duplicates": 0, "excluded": 0, "no_data": 0, "by_class": {}}
+
+    with psycopg.connect(os.environ["DATABASE_URL"]) as c:
+        for title, kind, article, src, pub in cands:
+            n = norm(title)
+            hit = next((w for w in excluded if w in title.lower()), None)
+            if hit:
+                stats["excluded"] += 1
+                continue
+            sim = c.execute("SELECT coalesce(max(similarity(normalized, %s)), 0) FROM topics WHERE channel_id=%s", (n, ch_id)).fetchone()[0]
+            if sim >= cfg["duplicate_similarity"]:
+                stats["duplicates"] += 1
+                continue
+            if kind == "rss":
+                article = search_article(title)
+                if article and article not in lengths:
+                    lengths.update(page_lengths([article]))
+            views = pageviews(article) if article else []
+            if not views:
+                stats["no_data"] += 1
+                continue
+            comps = {
+                "demand": {"score": demand_score(sum(views)), "evidence": f"{sum(views):,} Wikipedia views in 60 days ({article})", "measured": True},
+                "trend": {"score": trend_score(views), "evidence": f"last 14 days avg {sum(views[-14:]) / 14:.0f}/day vs prior {sum(views[:-14]) / max(len(views) - 14, 1):.0f}/day", "measured": True},
+                "competition": {"score": 50.0, "evidence": "not measured: needs YouTube Data API key", "measured": False},
+                "monetization": {"score": float(strat.get("monetization", 50)), "evidence": "channel-level estimate from Phase 1 desk research", "measured": False},
+                "evergreen": {"score": 80.0 if kind == "wikipedia" else 40.0, "evidence": "encyclopedic subject" if kind == "wikipedia" else "news item", "measured": False},
+                "originality": {"score": round(100 * (1 - sim), 1), "evidence": f"max similarity to existing topics {sim:.2f}", "measured": True},
+                "feasibility": {"score": 70.0, "evidence": "default for explainer format", "measured": False},
+                "reliability": {"score": clamp(lengths.get(article, 0) / 1000) if kind == "wikipedia" else 70.0,
+                                "evidence": f"article length {lengths.get(article, 0):,} bytes" if kind == "wikipedia" else "curated publisher feed", "measured": kind == "wikipedia"},
+            }
+            score = total(comps, cfg["weights"])
+            cls = classify(score, cfg["thresholds"])
+            st = {"reject": "archived", "research_further": "research"}.get(cls, "candidate")  # never auto-approve
+            tid = c.execute(
+                "INSERT INTO topics (channel_id, title, normalized, status, score, score_breakdown) VALUES (%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (channel_id, normalized) DO NOTHING RETURNING id",
+                (ch_id, title, n, st, score, Jsonb({"class": cls, "components": comps, "source": kind, "article": article}))).fetchone()
+            if not tid:
+                stats["duplicates"] += 1
+                continue
+            urls = [(src, pub)] + ([(f"https://en.wikipedia.org/wiki/{urllib.parse.quote(article.replace(' ', '_'))}", None)] if kind == "rss" else [])
+            for u, p in urls:
+                sid = c.execute("INSERT INTO sources (url, published_at, publisher) VALUES (%s,%s,%s) ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id",
+                                (u, p, urllib.parse.urlparse(u).netloc)).fetchone()[0]
+                c.execute("INSERT INTO topic_sources VALUES (%s,%s) ON CONFLICT DO NOTHING", (tid[0], sid))
+            c.commit()  # keep progress if a later request fails
+            stats["inserted"] += 1
+            stats["by_class"][cls] = stats["by_class"].get(cls, 0) + 1
+    return stats
