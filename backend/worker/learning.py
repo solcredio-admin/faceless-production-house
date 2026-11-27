@@ -50,6 +50,58 @@ def channel_lessons(conn, channel_id):
     return lessons(rows, cfg["tags"], cfg["notes_in_prompt"])
 
 
+# ---------- QA self-calibration ----------
+BOUNDS = {"min_specificity": (2.0, 15.0), "max_hook_words": (10, 30), "max_words": (130, 220)}
+
+
+def _clip(k, v):
+    lo, hi = BOUNDS[k]
+    return max(lo, min(hi, v))
+
+
+def tighten(profile, reasons):
+    """A reviewer rejected something QA passed: make the matching check stricter. Pure, unit-tested."""
+    p = dict(profile)
+    if "too_generic" in reasons:
+        p["min_specificity"] = _clip("min_specificity", p["min_specificity"] + 0.5)
+    if "weak_hook" in reasons:
+        p["max_hook_words"] = _clip("max_hook_words", p["max_hook_words"] - 1)
+    if "too_long" in reasons:
+        p["max_words"] = _clip("max_words", max(p["max_words"] - 5, p["min_words"] + 20))
+    return p
+
+
+def relax(profile, fail_rates, threshold=0.6):
+    """A check that fails most recent script attempts loosens a little so production doesn't stall. Pure, unit-tested."""
+    p = dict(profile)
+    if fail_rates.get("specific", 0) > threshold:
+        p["min_specificity"] = _clip("min_specificity", p["min_specificity"] - 0.5)
+    if fail_rates.get("short_hook", 0) > threshold:
+        p["max_hook_words"] = _clip("max_hook_words", p["max_hook_words"] + 1)
+    if fail_rates.get("length", 0) > threshold:
+        p["max_words"] = _clip("max_words", p["max_words"] + 5)
+    return p
+
+
+def calibrate(conn, channel_id, reasons=()):
+    """Tighten from a new review, relax from recent attempt failure rates; persist + log if changed."""
+    from psycopg.types.json import Jsonb
+    strat = conn.execute("SELECT strategy FROM channels WHERE id=%s", (channel_id,)).fetchone()[0]
+    before = strat.get("qa")
+    if not before:
+        return None
+    attempts = [a for (m,) in conn.execute(
+        "SELECT a.meta->'attempts' FROM artifacts a JOIN productions p ON p.id=a.production_id "
+        "WHERE p.channel_id=%s AND a.kind='script' ORDER BY a.created_at DESC LIMIT 10", (channel_id,)) for a in (m or [])]
+    rates = {k: sum(1 for a in attempts if not a["checks"].get(k, True)) / len(attempts) for k in ("specific", "short_hook", "length")} if len(attempts) >= 5 else {}
+    after = relax(tighten(before, reasons), rates)
+    if after != before:
+        conn.execute("UPDATE channels SET strategy = jsonb_set(strategy, '{qa}', %s) WHERE id=%s", (Jsonb(after), channel_id))
+        conn.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('qa-calibrator','channel',%s,'qa_calibrated',%s)",
+                     (channel_id, Jsonb({"before": before, "after": after, "reasons": list(reasons), "fail_rates": rates})))
+    return after
+
+
 # Topics like ones rejected for being boring or off-niche get score - penalty * similarity.
 TOPIC_ORDER_SQL = (
     "t.score - %s * coalesce((SELECT max(similarity(t.normalized, rt.normalized)) FROM feedback f "

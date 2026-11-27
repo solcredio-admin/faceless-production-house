@@ -334,7 +334,9 @@ def review(pid: str, r: ReviewIn):
             new = "approved" if status == "awaiting_review" else status  # pre-render approval only records feedback
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (new, pid))
         event(c, r.reviewer, "production", pid, f"review_{r.decision}", {"reasons": r.reasons, "from": status, "to": new})
-    return {"production_id": pid, "decision": r.decision, "status": new}
+        import learning
+        qa_profile = learning.calibrate(c, ch, r.reasons if r.decision != "approve" else ())  # QA learns from this review
+    return {"production_id": pid, "decision": r.decision, "status": new, "qa_profile": qa_profile}
 
 
 @app.get("/productions", dependencies=[Depends(auth)])

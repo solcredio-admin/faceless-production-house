@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from learning import choose, lessons
+from learning import choose, lessons, tighten, relax
 
 TAGS = {"weak_hook": {"guidance": "Sharper hook."}, "too_generic": {"guidance": "Be specific."},
         "voice": {"guidance": None}, "boring_topic": {"guidance": None}}
@@ -30,6 +30,23 @@ class Bandit(unittest.TestCase):
         picks = [choose(["story", "explainer", "what_if"], stats, rng) for _ in range(2000)]
         self.assertGreater(picks.count("story"), picks.count("explainer") * 5)
         self.assertGreater(picks.count("what_if"), 100)  # untried arm keeps getting tested
+
+
+class QACalibration(unittest.TestCase):
+    P = {"min_words": 110, "max_words": 180, "max_hook_words": 18, "min_specificity": 6.0}
+
+    def test_tighten_follows_reasons(self):
+        p = tighten(self.P, ["too_generic", "weak_hook", "too_long"])
+        self.assertEqual((p["min_specificity"], p["max_hook_words"], p["max_words"]), (6.5, 17, 175))
+
+    def test_bounds_hold(self):
+        p = dict(self.P, min_specificity=15.0, max_hook_words=10)
+        self.assertEqual(tighten(p, ["too_generic", "weak_hook"])["min_specificity"], 15.0)
+        self.assertEqual(tighten(p, ["weak_hook"])["max_hook_words"], 10)
+
+    def test_relax_only_when_check_fails_most_attempts(self):
+        self.assertEqual(relax(self.P, {"specific": 0.5}), self.P)
+        self.assertEqual(relax(self.P, {"specific": 0.8})["min_specificity"], 5.5)
 
 
 if __name__ == "__main__":

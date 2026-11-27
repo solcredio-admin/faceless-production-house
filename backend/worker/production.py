@@ -114,16 +114,26 @@ def clean_script(text):
     return " ".join(lines).strip()
 
 
-def script_qa(script, sheet, cfg, max_similarity_found):
+def specificity(script):
+    """Concrete names and numbers per 100 words (capitalized words not starting a sentence, or containing a digit)."""
+    words = script.split()
+    starts = {0} | {i + 1 for i, w in enumerate(words) if re.search(r"[.!?][\"')\u201d]*$", w)}
+    n = sum(1 for i, w in enumerate(words) if re.search(r"\d", w) or (i not in starts and w[:1].isupper()))
+    return round(n / max(len(words), 1) * 100, 1)
+
+
+def script_qa(script, sheet, cfg, max_similarity_found, profile=None):
+    prof = {"min_words": cfg["short"]["min_words"], "max_words": cfg["short"]["max_words"], "max_hook_words": 25, "min_specificity": 0, **(profile or {})}
     words = script.split()
     nums_in_script = {n.replace(",", "") for n in NUM.findall(script)}
     first = re.split(r"(?<=[.!?])\s", script, maxsplit=1)[0]
     checks = {
-        "length": cfg["short"]["min_words"] <= len(words) <= cfg["short"]["max_words"],
+        "length": prof["min_words"] <= len(words) <= prof["max_words"],
         "numbers_traceable": nums_in_script <= set(sheet["numbers"]),
         "no_markup": not re.search(r"[#*\[\]]|\b\d+\s*-\s*\d+\s*seconds?\b", script, re.I),
         "no_banned_phrases": not any(p in script.lower() for p in cfg["banned_phrases"]),
-        "short_hook": len(first.split()) <= 25,
+        "short_hook": len(first.split()) <= prof["max_hook_words"],
+        "specific": specificity(script) >= prof["min_specificity"],
         "not_repetitive": max_similarity_found < cfg["max_script_similarity"],
     }
     return all(checks.values()), checks, sorted(nums_in_script - set(sheet["numbers"]))
@@ -189,8 +199,9 @@ def script(payload):
             text = clean_script(text)
             sim = c.execute("SELECT coalesce(max(similarity(%s, a.meta->>'text')), 0) FROM artifacts a JOIN productions p ON p.id=a.production_id "
                             "WHERE a.kind='script' AND p.channel_id=%s AND p.id<>%s", (text, ch, pid)).fetchone()[0]
-            ok, checks, stray = script_qa(text, sheet, cfg, sim)
-            attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()), **usage})
+            ok, checks, stray = script_qa(text, sheet, cfg, sim, strat.get("qa"))
+            attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()),
+                             "specificity": specificity(text), **usage})
             if ok:
                 save_artifact(c, pid, "script", "script/script-v{v}.txt", text,
                               {"text": text, "words": len(text.split()), "hook": hook, "template": template, "qa": checks,
@@ -198,7 +209,10 @@ def script(payload):
                 set_status(c, pid, "storyboard", {"attempts": len(attempts)})
                 return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
             failed = [k for k, v in checks.items() if not v]
-            feedback = f"\n\nYour previous draft failed these checks: {', '.join(failed)}."
+            hints = {"specific": "name more concrete facts (names, places, numbers) from the fact sheet",
+                     "short_hook": f"make the first sentence at most {(strat.get('qa') or {}).get('max_hook_words', 25)} words",
+                     "length": "stay inside the word range"}
+            feedback = f"\n\nYour previous draft failed these checks: {', '.join(hints.get(k, k) for k in failed)}."
             if stray:
                 feedback += f" It used numbers not in the fact sheet: {', '.join(stray)}. Remove them."
             c.commit()  # keep ai_usage rows from failed attempts

@@ -1,5 +1,5 @@
 import unittest
-from production import clean_script, script_qa
+from production import clean_script, script_qa, specificity
 
 CFG = {"short": {"min_words": 5, "max_words": 60, "target_words": 20}, "banned_phrases": ["in this video"], "max_script_similarity": 0.45}
 SHEET = {"numbers": ["1901", "2"]}
@@ -21,6 +21,16 @@ class QA(unittest.TestCase):
     def test_banned_phrase_and_repetition_fail(self):
         self.assertFalse(script_qa("In this video we look at a very old machine.", SHEET, CFG, 0.1)[1]["no_banned_phrases"])
         self.assertFalse(script_qa("A very old machine found by divers long ago.", SHEET, CFG, 0.9)[1]["not_repetitive"])
+
+class Specificity(unittest.TestCase):
+    def test_counts_names_and_numbers_not_sentence_starts(self):
+        self.assertEqual(specificity("The ship sank in 1912. It carried Astor and Guggenheim."), 30.0)
+
+    def test_channel_profile_applies(self):
+        prof = {"min_words": 5, "max_words": 60, "max_hook_words": 3, "min_specificity": 50}
+        ok, checks, _ = script_qa("Divers found it in 1901. Two thousand years old, it still puzzles everyone.", SHEET, CFG, 0.1, prof)
+        self.assertFalse(checks["short_hook"]); self.assertFalse(checks["specific"])
+
 
 if __name__ == "__main__":
     unittest.main()
