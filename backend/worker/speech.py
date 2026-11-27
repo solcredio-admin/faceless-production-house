@@ -34,7 +34,7 @@ def tokens(text):
     return re.findall(r"[A-Za-z0-9']+(?:[.,]\d+)?", text)
 
 
-def align(script_words, asr_words):
+def align(script_words, asr_words, audio_end=None):
     """Give every script word a (start, end) using ASR timings. Pure function, unit-tested.
     asr_words: [(word, start, end)]. Unmatched script words are interpolated between neighbours."""
     key = lambda w: re.sub(r"[^a-z0-9']", "", w.lower()).strip("'")  # same normalization on both sides
@@ -56,11 +56,28 @@ def align(script_words, asr_words):
             j += 1
         s = times[i - 1][1] if i > 0 else times[j][0]
         e = times[j][0] if j < n else s + 0.3 * (j - i)
-        step = max(e - s, 0.05 * (j - i)) / (j - i)
+        if audio_end and j == n:
+            e = min(e, audio_end)  # trailing words must not run past the audio
+        step = max(e - s, 0.02 * (j - i)) / (j - i)
         for k in range(i, j):
             times[k] = (round(s + (k - i) * step, 3), round(s + (k - i + 1) * step, 3))
         i = j
     return [(w, t[0], t[1]) for w, t in zip(script_words, times)]
+
+
+def match_ratio(script_words, asr_words):
+    key = lambda w: re.sub(r"[^a-z0-9']", "", w.lower())
+    m = difflib.SequenceMatcher(None, [key(w) for w in script_words], [key(w) for w, _, _ in asr_words], autojunk=False)
+    return round(sum(b.size for b in m.get_matching_blocks()) / max(len(script_words), 1), 3)
+
+
+def hold(cs, audio_end, min_s=0.8):
+    """Keep each cue up until the next starts (at least min_s), as subtitle players expect."""
+    out = []
+    for i, (t, s, e) in enumerate(cs):
+        nxt = cs[i + 1][1] if i + 1 < len(cs) else audio_end
+        out.append((t, s, round(max(e, min(s + min_s, nxt)), 3)))
+    return out
 
 
 def cues(words, max_chars=42, max_s=3.2):
@@ -94,16 +111,17 @@ def subtitles(payload):
         segs, info = model.transcribe(audio16, word_timestamps=True, vad_filter=False)
         asr = [(w.word.strip(), float(w.start), float(w.end)) for s in segs for w in s.words]  # plain floats: numpy types break JSON
         script_words = script_text.split()
-        timed = align(script_words, asr)  # keeps the script's own words and punctuation for display
-        cs = cues(timed)
+        audio_s = len(audio) / sr
+        timed = align(script_words, asr, audio_end=audio_s)  # keeps the script's own words and punctuation for display
+        cs = hold(cues(timed), audio_s)
         srt = "\n".join(f"{i}\n{ts(s, ',')} --> {ts(e, ',')}\n{t}\n" for i, (t, s, e) in enumerate(cs, 1))
         vtt = "WEBVTT\n\n" + "\n".join(f"{ts(s, '.')} --> {ts(e, '.')}\n{t}\n" for t, s, e in cs)
-        matched = sum(1 for x, y in zip([w.lower() for w in tokens(script_text)], [re.sub(r"[^a-z0-9']", "", w.lower()) for w, _, _ in asr]) if x == y)
+        ratio = match_ratio(script_words, asr)
         cps = max(len(t) / max(e - s, 0.01) for t, s, e in cs)
-        qa = {"asr_words": len(asr), "script_words": len(script_words), "positional_match": matched,
+        qa = {"asr_words": len(asr), "script_words": len(script_words), "aligned_ratio": ratio,
               "max_chars_per_line": max(len(t) for t, _, _ in cs), "max_chars_per_second": round(cps, 1),
-              "reading_speed_ok": cps <= 25, "line_length_ok": all(len(t) <= 42 for t, _, _ in cs),
-              "audio_s": round(float(info.duration), 2), "last_cue_end": cs[-1][2]}
+              "sync_ok": ratio >= 0.85, "reading_speed_ok": cps <= 22, "line_length_ok": all(len(t) <= 42 for t, _, _ in cs),
+              "within_audio": cs[-1][2] <= audio_s + 0.05, "audio_s": round(audio_s, 2), "last_cue_end": cs[-1][2]}
         save_artifact(c, pid, "words", "subtitles/words-v{v}.json", [{"w": w, "s": s, "e": e} for w, s, e in timed])
         save_artifact(c, pid, "srt", "subtitles/captions-v{v}.srt", srt, qa)
         save_artifact(c, pid, "vtt", "subtitles/captions-v{v}.vtt", vtt)

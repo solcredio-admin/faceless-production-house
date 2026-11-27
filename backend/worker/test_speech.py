@@ -1,5 +1,5 @@
 import unittest
-from speech import align, cues, ts
+from speech import align, cues, ts, hold, match_ratio
 
 class Align(unittest.TestCase):
     def test_exact_match_uses_asr_times(self):
@@ -15,7 +15,19 @@ class Align(unittest.TestCase):
         out = align(["one", "two", "three"], [("one", 0.0, 0.4)])
         self.assertTrue(out[1][1] >= 0.4 and out[2][1] > out[1][1])
 
+    def test_trailing_words_clamped_to_audio(self):
+        out = align(["a", "b", "c", "d"], [("a", 0.0, 0.4)], audio_end=0.6)
+        self.assertTrue(all(e <= 0.6 + 1e-9 for _, _, e in out))
+
+    def test_match_ratio(self):
+        self.assertEqual(match_ratio(["Hello", "big", "world."], [("hello", 0, 1), ("world", 1, 2)]), 0.667)
+
+
 class Cues(unittest.TestCase):
+    def test_hold_extends_until_next_cue(self):
+        self.assertEqual(hold([("Hi.", 0.0, 0.1), ("There.", 2.0, 2.4)], 3.0),
+                         [("Hi.", 0.0, 0.8), ("There.", 2.0, 2.8)])
+
     def test_lines_respect_limits_and_sentence_breaks(self):
         words = [(w, i * 0.3, i * 0.3 + 0.25) for i, w in enumerate("This is a fairly long sentence that should be split. Next one.".split())]
         cs = cues(words)
