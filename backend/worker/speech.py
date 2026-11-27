@@ -92,7 +92,7 @@ def subtitles(payload):
         audio16 = np.interp(np.arange(0, len(audio), sr / 16000), np.arange(len(audio)), audio).astype("float32")
         model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=5, download_root=f"{MODELS}/hf")
         segs, info = model.transcribe(audio16, word_timestamps=True, vad_filter=False)
-        asr = [(w.word.strip(), w.start, w.end) for s in segs for w in s.words]
+        asr = [(w.word.strip(), float(w.start), float(w.end)) for s in segs for w in s.words]  # plain floats: numpy types break JSON
         script_words = script_text.split()
         timed = align(script_words, asr)  # keeps the script's own words and punctuation for display
         cs = cues(timed)
@@ -103,7 +103,7 @@ def subtitles(payload):
         qa = {"asr_words": len(asr), "script_words": len(script_words), "positional_match": matched,
               "max_chars_per_line": max(len(t) for t, _, _ in cs), "max_chars_per_second": round(cps, 1),
               "reading_speed_ok": cps <= 25, "line_length_ok": all(len(t) <= 42 for t, _, _ in cs),
-              "audio_s": round(info.duration, 2), "last_cue_end": cs[-1][2]}
+              "audio_s": round(float(info.duration), 2), "last_cue_end": cs[-1][2]}
         save_artifact(c, pid, "words", "subtitles/words-v{v}.json", [{"w": w, "s": s, "e": e} for w, s, e in timed])
         save_artifact(c, pid, "srt", "subtitles/captions-v{v}.srt", srt, qa)
         save_artifact(c, pid, "vtt", "subtitles/captions-v{v}.vtt", vtt)
