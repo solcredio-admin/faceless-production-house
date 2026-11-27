@@ -25,7 +25,7 @@ def t(sec):
 
 
 def clean(w):
-    return re.sub(r"[{}\\]", "", w)
+    return re.sub(r"[\u2014\u2013]", ",", re.sub(r"[{}\\]", "", w))  # no em/en dashes on screen
 
 
 def hook_events(words, end, accent, style):

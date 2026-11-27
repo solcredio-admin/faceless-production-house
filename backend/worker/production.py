@@ -111,7 +111,10 @@ def clean_script(text):
             lines.append(ln)
     if lines and re.match(r"^(okay|ok|sure|here'?s|here is)\b", lines[0], re.I) and lines[0].rstrip().endswith(":"):
         lines = lines[1:]
-    return " ".join(lines).strip()
+    text = " ".join(lines).strip()
+    # Owner rule: no em/en dashes anywhere (subtitles, hook text). A comma keeps the spoken pause.
+    text = re.sub(r"\s*[\u2014\u2013]\s*", ", ", text)
+    return re.sub(r",\s*([,.!?])", r"\1", text)
 
 
 def specificity(script):
@@ -189,7 +192,7 @@ def script(payload):
                       f"Hook: {HOOKS[hook]}\nStructure: {TEMPLATES[template]}\n"
                       "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
                       "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
-                      "Do not say 'in this video'. End with one memorable closing line." + lessons_txt + feedback)
+                      "Do not say 'in this video'. Never use em dashes or en dashes. End with one memorable closing line." + lessons_txt + feedback)
             system = "You write accurate, engaging narration for short educational videos."
             if persona:
                 system += f" Your voice: {persona['style']}."

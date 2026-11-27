@@ -208,7 +208,7 @@ def ass_subtitles(cues_words, brand, cfg):
         start, end = cue[0][1], max(cue[-1][2], cue[0][1] + 0.8)
         # \kf runs from the line start, so each word lasts until the next word begins (pauses included).
         nxt = [x[1] for x in cue[1:]] + [cue[-1][2]]
-        parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}}}{w.replace('{', '').replace('}', '')}" for (w, s, _), n in zip(cue, nxt)]
+        parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}}}{re.sub(r'[{}]', '', re.sub(r'[\u2014\u2013]', ', ', w))}" for (w, s, _), n in zip(cue, nxt)]
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{' '.join(parts)}")
     return head + "\n".join(lines) + "\n"
 

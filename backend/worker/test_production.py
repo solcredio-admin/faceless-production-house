@@ -9,6 +9,10 @@ class Clean(unittest.TestCase):
         raw = "Okay, here's a script:\n**(0-5 seconds) Hook:** Ever wondered why?\n**Closing:** That's it."
         self.assertEqual(clean_script(raw), "Ever wondered why? That's it.")
 
+    def test_no_em_or_en_dashes(self):
+        self.assertEqual(clean_script("It was fast\u2014really fast \u2013 and cheap."), "It was fast, really fast, and cheap.")
+
+
 class QA(unittest.TestCase):
     def test_untraceable_number_fails(self):
         ok, checks, stray = script_qa("Found in 1901 by divers, it has 37 gears and still puzzles us.", SHEET, CFG, 0.1)

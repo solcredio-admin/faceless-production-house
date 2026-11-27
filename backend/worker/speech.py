@@ -119,7 +119,8 @@ def cues(words, max_chars=42, max_s=3.2):
             out.append(cur); cur = []
     if cur:
         out.append(cur)
-    return [(" ".join(x[0] for x in c), c[0][1], c[-1][2]) for c in out]
+    nodash = lambda t: re.sub(r"\s*[\u2014\u2013]\s*", ", ", t)  # owner rule: never show em/en dashes
+    return [(nodash(" ".join(x[0] for x in c)), c[0][1], c[-1][2]) for c in out]
 
 
 def ts(t, sep):
