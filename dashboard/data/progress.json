@@ -1,7 +1,7 @@
 {
   "project": "Faceless Production House",
   "updated": "2026-11-28",
-  "currentPhase": 5,
+  "currentPhase": 6,
   "decisions": [
     {
       "title": "Review the first videos",
@@ -9,8 +9,8 @@
       "status": "todo"
     },
     {
-      "title": "Save the Pixabay key",
-      "detail": "Add PIXABAY_API_KEY to emeruth's .env; the next batch then uses licensed stock footage.",
+      "title": "Create the publishing accounts",
+      "detail": "Business Google account, 4 YouTube brand channels, Google Cloud project 'fphouse-publisher' with an OAuth desktop client. Steps and name ideas are in docs/ACCOUNTS.md.",
       "status": "todo"
     },
     {
@@ -21,11 +21,6 @@
     {
       "title": "Add a YouTube Data API key",
       "detail": "Unlocks competition scoring and competitor monitoring (WF-003). Add YOUTUBE_API_KEY to emeruth's .env.",
-      "status": "todo"
-    },
-    {
-      "title": "Create the Google Cloud project and YouTube channels",
-      "detail": "Needed for API keys and OAuth. Submit the YouTube API audit early: uploads stay private until it passes.",
       "status": "todo"
     }
   ],
@@ -269,8 +264,13 @@
         },
         {
           "title": "Licensed stock footage (Pixabay)",
-          "status": "doing",
-          "note": "Built with a licence ledger and per-channel fallbacks; switches on as soon as the API key is in .env."
+          "status": "done",
+          "note": "Pixabay per the API docs: 24-hour cache, rate limits respected, 1080p downloads stored on our server, credits in the description. The local LLM picks a concrete footage search per scene."
+        },
+        {
+          "title": "Animation worker",
+          "status": "done",
+          "note": "The hook builds word by word as it's spoken (no static headers), key names pop up when said, and numbers count up. Style varies per channel."
         },
         {
           "title": "Audio mix with loudness normalization",
@@ -281,6 +281,11 @@
           "title": "Word-highlight subtitles burned in",
           "status": "done",
           "note": "Each word fills with the channel's accent colour as it is spoken; placed above YouTube's controls."
+        },
+        {
+          "title": "Playback check before review",
+          "status": "done",
+          "note": "Each video is streamed back from TrueNAS and verified byte for byte before it enters your queue."
         },
         {
           "title": "Media QA report per video",
@@ -306,27 +311,32 @@
         {
           "title": "Human approval center",
           "status": "done",
-          "note": "fphouse.ts.solcredio.net/review: watch from TrueNAS, approve with what worked, revise or reject with what didn't. Approvals are locked to the exact video and metadata hashes."
+          "note": "fphouse.ts.solcredio.net/review: approvals are locked to the exact video and metadata hashes."
         },
         {
-          "title": "YouTube adapter with OAuth and upload",
-          "status": "todo"
+          "title": "Scheduler with publishing slots",
+          "status": "done",
+          "note": "Approved videos take the channel's next free slot (default one a day at 18:00 Manila)."
         },
         {
-          "title": "Scheduling engine with publishing slots",
-          "status": "todo"
+          "title": "Publish and verify workers",
+          "status": "done",
+          "note": "Hash check before upload (changed files go back to review), one publication per account, verification afterwards. Dry run is enabled on every channel."
         },
         {
-          "title": "Publication verification",
-          "status": "todo"
+          "title": "YouTube adapter",
+          "status": "blocked",
+          "note": "Built (resumable upload, privacy, synthetic-media flag, status check). Needs the Google Cloud OAuth client and a token per channel; see docs/ACCOUNTS.md."
         },
         {
-          "title": "Duplicate publishing prevention",
-          "status": "todo"
+          "title": "TikTok, Instagram and Facebook adapters",
+          "status": "blocked",
+          "note": "Wired in but switched off until accounts and platform app approvals exist."
         },
         {
-          "title": "TikTok and Meta adapters (prepared, inactive)",
-          "status": "todo"
+          "title": "YouTube API audit",
+          "status": "todo",
+          "note": "Until Google approves it, API uploads are forced to private."
         }
       ]
     },
@@ -535,12 +545,15 @@
     "WF-011": "done",
     "WF-013": "done",
     "WF-014": "done",
-    "WF-012": "doing",
+    "WF-012": "done",
     "WF-007": "done",
     "WF-015": "done",
     "WF-016": "done",
     "WF-017": "done",
-    "WF-008": "done"
+    "WF-008": "done",
+    "WF-018": "done",
+    "WF-019": "done",
+    "WF-020": "done"
   },
   "criteria": [
     "Multiple channels operate independently",
@@ -593,6 +606,15 @@
     "narratedDrafts": 16
   },
   "findings": [
+    {
+      "area": "Publishing and polish (Phase 6)",
+      "items": [
+        "Your first two rejections both used the question hook. Channels now learn from each other's reviews at half weight, so that lesson spreads.",
+        "Changes from your notes: no static headers, the hook replaces captions at the start, boxed subtitles on footage, a bigger hook, shorter pauses, no em dashes.",
+        "Publishing is ready end to end in dry run. Real uploads need the accounts listed below.",
+        "Suggested channel names: Signal & Circuit (AI), Ledger Lore (Business), Scale of Things (Science), Gears of the Past (History). Check availability first."
+      ]
+    },
     {
       "area": "Content generation (Phase 4)",
       "items": [
