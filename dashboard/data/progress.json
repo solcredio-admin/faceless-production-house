@@ -4,8 +4,13 @@
   "currentPhase": 5,
   "decisions": [
     {
-      "title": "Add Pexels and Pixabay API keys",
-      "detail": "Free keys for licensed stock footage and images. Add PEXELS_API_KEY and PIXABAY_API_KEY to emeruth's .env. Until then videos use generated graphics only.",
+      "title": "Review the first videos",
+      "detail": "fphouse.ts.solcredio.net/review. Early rejections are expected; every reason and comment trains the next batch.",
+      "status": "todo"
+    },
+    {
+      "title": "Save the Pixabay key",
+      "detail": "Add PIXABAY_API_KEY to emeruth's .env; the next batch then uses licensed stock footage.",
       "status": "todo"
     },
     {
@@ -253,31 +258,42 @@
       "goal": "Scene-based renders that pass automated media QA.",
       "tasks": [
         {
-          "title": "Reusable video templates (9:16 and 16:9)",
-          "status": "doing"
+          "title": "Reusable video templates (9:16)",
+          "status": "done",
+          "note": "Per-channel brand palette, kinetic typography cards, slow push-in / pull-out per scene. 16:9 comes with long-form."
         },
         {
           "title": "FFmpeg rendering worker",
-          "status": "todo"
+          "status": "done",
+          "note": "About 25 s per 60-second Short. Scene timing comes from real word timings."
         },
         {
-          "title": "Animated titles and motion graphics",
-          "status": "todo"
+          "title": "Licensed stock footage (Pixabay)",
+          "status": "doing",
+          "note": "Built with a licence ledger and per-channel fallbacks; switches on as soon as the API key is in .env."
         },
         {
-          "title": "Audio mix with normalization and ducking",
-          "status": "todo"
+          "title": "Audio mix with loudness normalization",
+          "status": "done",
+          "note": "Narration normalized to −14 LUFS, true peak ≤ −1.5 dB. Music waits for a licensed library."
         },
         {
-          "title": "Burned-in and sidecar subtitles",
-          "status": "todo"
-        },
-        {
-          "title": "Thumbnail generation",
-          "status": "todo"
+          "title": "Word-highlight subtitles burned in",
+          "status": "done",
+          "note": "Each word fills with the channel's accent colour as it is spoken; placed above YouTube's controls."
         },
         {
           "title": "Media QA report per video",
+          "status": "done",
+          "note": "Resolution, aspect, fps, duration, audio, loudness, true peak, black and frozen frames, size, subtitles. A failed video never reaches review."
+        },
+        {
+          "title": "Metadata and Telegram preview",
+          "status": "done",
+          "note": "Three title options, description with source attribution, hashtags; the video itself is sent to Telegram with a review link."
+        },
+        {
+          "title": "Thumbnail generation",
           "status": "todo"
         }
       ]
@@ -289,7 +305,8 @@
       "tasks": [
         {
           "title": "Human approval center",
-          "status": "todo"
+          "status": "done",
+          "note": "fphouse.ts.solcredio.net/review: watch from TrueNAS, approve with what worked, revise or reject with what didn't. Approvals are locked to the exact video and metadata hashes."
         },
         {
           "title": "YouTube adapter with OAuth and upload",
@@ -518,8 +535,12 @@
     "WF-011": "done",
     "WF-013": "done",
     "WF-014": "done",
-    "WF-012": "blocked",
-    "WF-007": "done"
+    "WF-012": "doing",
+    "WF-007": "done",
+    "WF-015": "done",
+    "WF-016": "done",
+    "WF-017": "done",
+    "WF-008": "done"
   },
   "criteria": [
     "Multiple channels operate independently",
@@ -566,10 +587,10 @@
     }
   ],
   "metrics": {
-    "videosProduced": 0,
+    "videosProduced": 8,
     "videosPublished": 0,
     "paidTokenSpendUsd": 0,
-    "narratedDrafts": 3
+    "narratedDrafts": 16
   },
   "findings": [
     {
@@ -580,6 +601,15 @@
         "QA caught real defects during testing: narration that seemed to drop a sentence (Whisper missing the last words of audio) and wrongly matched subtitles. Both are fixed and covered by tests.",
         "Your reviews feed the next batch: reasons and notes go into the writer's instructions, and the first test revision turned a weak opening into a sharp hook.",
         "Each channel has its own personas, voice speeds, templates, hooks and QA taste. They all learn per channel from your decisions, and later from views and revenue."
+      ]
+    },
+    {
+      "area": "Video editing and review (Phase 5)",
+      "items": [
+        "First complete videos rendered and passed media QA: 1080×1920, 30 fps, −14.5 LUFS, no black frames.",
+        "Review videos live on TrueNAS: review/ is capped at 100 GB; approved/ grows until the NAS is nearly full; rejected and published videos expire after 30 days while scripts and notes stay.",
+        "Stress test running: production pushes as fast as the CPU allows. The single heavy-job runner (script, voice, render) is the bottleneck, at about 3 minutes of CPU per Short.",
+        "A separate media server streams videos from the NAS, so a NAS outage can't take the dashboard down."
       ]
     },
     {
