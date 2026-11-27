@@ -37,8 +37,9 @@ def tokens(text):
 def align(script_words, asr_words):
     """Give every script word a (start, end) using ASR timings. Pure function, unit-tested.
     asr_words: [(word, start, end)]. Unmatched script words are interpolated between neighbours."""
-    a = [w.lower().strip("'") for w in script_words]
-    b = [re.sub(r"[^a-z0-9']", "", w.lower()).strip("'") for w, _, _ in asr_words]
+    key = lambda w: re.sub(r"[^a-z0-9']", "", w.lower()).strip("'")  # same normalization on both sides
+    a = [key(w) for w in script_words]
+    b = [key(w) for w, _, _ in asr_words]
     times = [None] * len(a)
     for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
         for k in range(blk.size):
@@ -93,8 +94,7 @@ def subtitles(payload):
         segs, info = model.transcribe(audio16, word_timestamps=True, vad_filter=False)
         asr = [(w.word.strip(), w.start, w.end) for s in segs for w in s.words]
         script_words = script_text.split()
-        timed = align([re.sub(r"[^A-Za-z0-9'.,]", "", w) or w for w in script_words], asr)
-        timed = [(orig, s, e) for orig, (_, s, e) in zip(script_words, timed)]  # keep original punctuation for display
+        timed = align(script_words, asr)  # keeps the script's own words and punctuation for display
         cs = cues(timed)
         srt = "\n".join(f"{i}\n{ts(s, ',')} --> {ts(e, ',')}\n{t}\n" for i, (t, s, e) in enumerate(cs, 1))
         vtt = "WEBVTT\n\n" + "\n".join(f"{ts(s, '.')} --> {ts(e, '.')}\n{t}\n" for t, s, e in cs)
