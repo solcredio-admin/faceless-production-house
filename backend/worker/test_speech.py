@@ -19,6 +19,13 @@ class Align(unittest.TestCase):
         out = align(["a", "b", "c", "d"], [("a", 0.0, 0.4)], audio_end=0.6)
         self.assertTrue(all(e <= 0.6 + 1e-9 for _, _, e in out))
 
+    def test_dashes_and_curly_apostrophes_match(self):
+        out = align(["Moon\u2019s", "eclipses\u2014long", "hand-powered."],
+                    [("moon's", 0.0, 0.3), ("eclipses", 0.4, 0.8), ("long", 0.9, 1.1), ("hand", 1.2, 1.4), ("-powered", 1.4, 1.8)])
+        self.assertEqual([w for w, _, _ in out], ["Moon\u2019s", "eclipses\u2014long", "hand-powered."])
+        self.assertEqual(out[1][1:], (0.4, 1.1)); self.assertEqual(out[2][1:], (1.2, 1.8))
+        self.assertEqual(match_ratio(["Moon\u2019s", "eclipses\u2014long"], [("moon's", 0, 1), ("eclipses", 1, 2), ("long", 2, 3)]), 1.0)
+
     def test_match_ratio(self):
         self.assertEqual(match_ratio(["Hello", "big", "world."], [("hello", 0, 1), ("world", 1, 2)]), 0.667)
 

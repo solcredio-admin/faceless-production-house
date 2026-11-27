@@ -40,12 +40,33 @@ def tokens(text):
     return re.findall(r"[A-Za-z0-9']+(?:[.,]\d+)?", text)
 
 
+def _key(w):
+    return re.sub(r"[^a-z0-9']", "", w.lower().replace("\u2019", "'").replace("\u2018", "'")).strip("'")
+
+
 def align(script_words, asr_words, audio_end=None):
+    """Display words keep their punctuation; matching uses sub-tokens split on dashes ("eclipses—long")."""
+    owner, subs = [], []
+    for i, w in enumerate(script_words):
+        for part in re.split(r"[\u2014\u2013\-]+", w):
+            if _key(part):
+                owner.append(i); subs.append(part)
+    timed = _align_tokens(subs, asr_words, audio_end)
+    spans = {}
+    for i, (_, s, e) in zip(owner, timed):
+        a, b = spans.get(i, (s, e)); spans[i] = (min(a, s), max(b, e))
+    out, last = [], 0.0
+    for i, w in enumerate(script_words):  # words with no letters (a lone dash) borrow the previous end
+        s, e = spans.get(i, (last, last))
+        out.append((w, s, e)); last = e
+    return out
+
+
+def _align_tokens(script_words, asr_words, audio_end=None):
     """Give every script word a (start, end) using ASR timings. Pure function, unit-tested.
     asr_words: [(word, start, end)]. Unmatched script words are interpolated between neighbours."""
-    key = lambda w: re.sub(r"[^a-z0-9']", "", w.lower()).strip("'")  # same normalization on both sides
-    a = [key(w) for w in script_words]
-    b = [key(w) for w, _, _ in asr_words]
+    a = [_key(w) for w in script_words]
+    b = [_key(w) for w, _, _ in asr_words]
     times = [None] * len(a)
     for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
         for k in range(blk.size):
@@ -72,9 +93,9 @@ def align(script_words, asr_words, audio_end=None):
 
 
 def match_ratio(script_words, asr_words):
-    key = lambda w: re.sub(r"[^a-z0-9']", "", w.lower())
-    m = difflib.SequenceMatcher(None, [key(w) for w in script_words], [key(w) for w, _, _ in asr_words], autojunk=False)
-    return round(sum(b.size for b in m.get_matching_blocks()) / max(len(script_words), 1), 3)
+    subs = [_key(p) for w in script_words for p in re.split(r"[\u2014\u2013\-]+", w) if _key(p)]
+    m = difflib.SequenceMatcher(None, subs, [_key(w) for w, _, _ in asr_words], autojunk=False)
+    return round(sum(b.size for b in m.get_matching_blocks()) / max(len(subs), 1), 3)
 
 
 def hold(cs, audio_end, min_s=0.8):
@@ -113,6 +134,7 @@ def subtitles(payload):
         wav, _ = latest(c, pid, "narration")
         audio, sr = sf.read(str(wav), dtype="float32")
         audio16 = np.interp(np.arange(0, len(audio), sr / 16000), np.arange(len(audio)), audio).astype("float32")
+        audio16 = np.concatenate([audio16, np.zeros(16000, dtype="float32")])  # Whisper drops the last words if audio ends abruptly
         model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=5, download_root=f"{MODELS}/hf")
         segs, info = model.transcribe(audio16, word_timestamps=True, vad_filter=False)
         asr = [(w.word.strip(), float(w.start), float(w.end)) for s in segs for w in s.words]  # plain floats: numpy types break JSON
