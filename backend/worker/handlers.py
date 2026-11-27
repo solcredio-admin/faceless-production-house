@@ -30,4 +30,12 @@ def topic_qa(payload):
     return q.run(payload)
 
 
-REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "topic_qa": topic_qa}
+def _lazy(module, fn):
+    def run(payload):
+        return getattr(__import__(module), fn)(payload)
+    return run
+
+
+REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "topic_qa": topic_qa,
+            "start_production": _lazy("production", "start_production"), "script": _lazy("production", "script"),
+            "storyboard": _lazy("production", "storyboard"), "tts": _lazy("speech", "tts"), "subtitles": _lazy("speech", "subtitles")}

@@ -1,0 +1,229 @@
+"""Production stages: start_production -> script (fact sheet + LLM + script QA) -> storyboard.
+
+Each stage moves productions.status forward; the feeder queues the next stage from that status.
+Files live under /work/projects/YYYY/MM/<production_id>/, rows in `artifacts` hold path + sha256.
+"""
+import hashlib, json, os, random, re
+from datetime import date
+from pathlib import Path
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+import llm
+from research import fetch, wiki, norm
+
+WORK = Path(os.environ.get("WORK_DIR", "/work"))
+NUM = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def db():
+    return psycopg.connect(os.environ["DATABASE_URL"])
+
+
+def save_artifact(c, pid, kind, rel, data, meta=None):
+    """Write a new version of an artifact file and record it."""
+    root = Path(c.execute("SELECT storage_path FROM productions WHERE id=%s", (pid,)).fetchone()[0])
+    v = c.execute("SELECT coalesce(max(version),0)+1 FROM artifacts WHERE production_id=%s AND kind=%s", (pid, kind)).fetchone()[0]
+    path = root / rel.format(v=v)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = data if isinstance(data, bytes) else (json.dumps(data, indent=2, ensure_ascii=False) if isinstance(data, (dict, list)) else data).encode()
+    path.write_bytes(raw)
+    c.execute("INSERT INTO artifacts (production_id, kind, version, path, sha256, meta) VALUES (%s,%s,%s,%s,%s,%s)",
+              (pid, kind, v, str(path), hashlib.sha256(raw).hexdigest(), Jsonb(meta or {})))
+    return path, v
+
+
+def latest(c, pid, kind):
+    r = c.execute("SELECT path, meta FROM artifacts WHERE production_id=%s AND kind=%s ORDER BY version DESC LIMIT 1", (pid, kind)).fetchone()
+    if not r:
+        raise RuntimeError(f"{pid}: no {kind} artifact yet")
+    return Path(r[0]), r[1]
+
+
+def set_status(c, pid, status, detail=None):
+    c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (status, pid))
+    c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('pipeline','production',%s,%s,%s)",
+              (pid, status, Jsonb(detail) if detail else None))
+
+
+# ---------- start ----------
+
+def least_used(c, ch, column, options):
+    used = dict(c.execute(f"SELECT {column}, count(*) FROM productions WHERE channel_id=%s GROUP BY 1", (ch,)).fetchall())
+    low = min(used.get(o, 0) for o in options)
+    return random.choice([o for o in options if used.get(o, 0) == low])  # rotate for variety (inauthentic-content rule)
+
+
+def start_production(payload):
+    with db() as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
+        if payload.get("topic_id"):
+            row = c.execute("SELECT id, channel_id FROM topics WHERE id=%s", (payload["topic_id"],)).fetchone()
+        else:
+            row = c.execute(
+                "SELECT id, channel_id FROM topics WHERE channel_id=%s AND status='candidate' AND (qa->>'passed')::boolean "
+                "AND score >= %s AND id NOT IN (SELECT topic_id FROM productions) ORDER BY score DESC LIMIT 1",
+                (payload["channel_id"], cfg["min_topic_score"])).fetchone()
+        if not row:
+            return {"started": None, "reason": "no eligible topic"}
+        tid, ch = row
+        today = date.today()
+        pid = f"P-{today:%Y-%m}-{c.execute('SELECT nextval(%s)', ('production_seq',)).fetchone()[0]:04d}"
+        path = WORK / "projects" / f"{today:%Y}" / f"{today:%m}" / pid
+        c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, status, storage_path) "
+                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,'scripting',%s)",
+                  (pid, ch, tid, least_used(c, ch, "template", cfg["templates"]), least_used(c, ch, "hook_type", cfg["hooks"]), str(path)))
+        c.execute("UPDATE topics SET status='used' WHERE id=%s", (tid,))
+        set_status(c, pid, "scripting", {"topic_id": tid})
+        return {"started": pid, "topic_id": tid}
+
+
+# ---------- script ----------
+
+def sentences(text):
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", text) if 20 <= len(s.strip()) <= 400]
+
+
+def fact_sheet(title, article):
+    """Facts come only from sources we fetched, never from the model's memory."""
+    d = wiki({"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "plain", "titles": article})
+    pages = d.get("query", {}).get("pages", [])
+    text = (pages[0].get("extract") or "") if pages else ""
+    facts = sentences(text[:8000])[:40]
+    if len(facts) < 5:
+        raise RuntimeError(f"not enough source material for {article!r} ({len(facts)} sentences)")
+    url = f"https://en.wikipedia.org/wiki/{article.replace(' ', '_')}"
+    return {"topic": title, "article": article, "source_url": url, "facts": facts,
+            "numbers": sorted({n.replace(",", "") for f in facts for n in NUM.findall(f)})}
+
+
+def clean_script(text):
+    """Small models add headings, timestamps and preambles; strip them deterministically."""
+    lines = []
+    for ln in text.strip().splitlines():
+        ln = re.sub(r"\*\*?\(?\d+\s*[-–]\s*\d+\s*s(ec(ond)?s?)?\)?:?\*?\*?", "", ln)   # (0-5 seconds)
+        ln = re.sub(r"^\s*(#+|\*\*[^*]+\*\*:?|\[[^\]]+\]|(hook|context|closing|main idea|explanation|cta)\s*:)\s*", "", ln, flags=re.I)
+        ln = ln.replace("**", "").replace("*", "").strip()
+        if ln:
+            lines.append(ln)
+    if lines and re.match(r"^(okay|ok|sure|here'?s|here is)\b", lines[0], re.I) and lines[0].rstrip().endswith(":"):
+        lines = lines[1:]
+    return " ".join(lines).strip()
+
+
+def script_qa(script, sheet, cfg, max_similarity_found):
+    words = script.split()
+    nums_in_script = {n.replace(",", "") for n in NUM.findall(script)}
+    first = re.split(r"(?<=[.!?])\s", script, maxsplit=1)[0]
+    checks = {
+        "length": cfg["short"]["min_words"] <= len(words) <= cfg["short"]["max_words"],
+        "numbers_traceable": nums_in_script <= set(sheet["numbers"]),
+        "no_markup": not re.search(r"[#*\[\]]|\b\d+\s*-\s*\d+\s*seconds?\b", script, re.I),
+        "no_banned_phrases": not any(p in script.lower() for p in cfg["banned_phrases"]),
+        "short_hook": len(first.split()) <= 25,
+        "not_repetitive": max_similarity_found < cfg["max_script_similarity"],
+    }
+    return all(checks.values()), checks, sorted(nums_in_script - set(sheet["numbers"]))
+
+
+HOOKS = {
+    "question": "Open with a short, genuinely intriguing question.",
+    "surprising_fact": "Open with the single most surprising fact from the fact sheet.",
+    "myth_vs_reality": "Open by naming a common assumption, then show what the facts say instead.",
+    "imagine": "Open with one vivid 'imagine...' sentence that puts the viewer in the scene.",
+    "countdown": "Open by promising three things the viewer will learn, then deliver them in order.",
+}
+TEMPLATES = {
+    "explainer": "Explain what it is and why it matters.",
+    "story": "Tell it as a story with a clear beginning, turning point and outcome.",
+    "how_it_works": "Walk through how it works, step by step, with one everyday analogy.",
+    "what_if": "Frame it around one 'what if' that the facts can actually answer.",
+}
+
+
+def script(payload):
+    pid = payload["production_id"]
+    with db() as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
+        ch, title, bd, template, hook, status = c.execute(
+            "SELECT p.channel_id, t.title, t.score_breakdown, p.template, p.hook_type, p.status FROM productions p "
+            "JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()
+        if status != "scripting":
+            return {"skipped": f"status is {status}"}
+        article = bd.get("article") or title
+        sheet = fact_sheet(title, article)
+        save_artifact(c, pid, "factsheet", "script/factsheet-v{v}.json", sheet)
+        c.execute("DELETE FROM claims WHERE production_id=%s", (pid,))
+        src = c.execute("INSERT INTO sources (url, publisher) VALUES (%s,'en.wikipedia.org') ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id", (sheet["source_url"],)).fetchone()[0]
+        for f in sheet["facts"]:
+            if NUM.search(f):  # numeric claims get a ledger row; shown to the reviewer as single-source
+                c.execute("INSERT INTO claims (topic_id, production_id, text, status, source_ids) SELECT topic_id, id, %s, 'unverified', %s FROM productions WHERE id=%s",
+                          (f, [src], pid))
+        c.commit()
+
+        facts = "\n".join(f"- {f}" for f in sheet["facts"])
+        feedback, attempts = "", []
+        for attempt in range(cfg["script_attempts"]):
+            prompt = (f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
+                      f"Write narration for a 60-second vertical video, {cfg['short']['target_words']} words "
+                      f"(between {cfg['short']['min_words']} and {cfg['short']['max_words']}).\n"
+                      f"Hook: {HOOKS[hook]}\nStructure: {TEMPLATES[template]}\n"
+                      "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
+                      "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
+                      "Do not say 'in this video'. End with one memorable closing line." + feedback)
+            text, usage = llm.complete(c, "writer", [
+                {"role": "system", "content": "You write accurate, engaging narration for short educational videos."},
+                {"role": "user", "content": prompt}], max_tokens=450, production_id=pid, task="script")
+            text = clean_script(text)
+            sim = c.execute("SELECT coalesce(max(similarity(%s, a.meta->>'text')), 0) FROM artifacts a JOIN productions p ON p.id=a.production_id "
+                            "WHERE a.kind='script' AND p.channel_id=%s AND p.id<>%s", (text, ch, pid)).fetchone()[0]
+            ok, checks, stray = script_qa(text, sheet, cfg, sim)
+            attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()), **usage})
+            if ok:
+                save_artifact(c, pid, "script", "script/script-v{v}.txt", text,
+                              {"text": text, "words": len(text.split()), "hook": hook, "template": template, "qa": checks, "attempts": attempts})
+                set_status(c, pid, "storyboard", {"attempts": len(attempts)})
+                return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
+            failed = [k for k, v in checks.items() if not v]
+            feedback = f"\n\nYour previous draft failed these checks: {', '.join(failed)}."
+            if stray:
+                feedback += f" It used numbers not in the fact sheet: {', '.join(stray)}. Remove them."
+            c.commit()  # keep ai_usage rows from failed attempts
+        raise RuntimeError(f"script QA failed after {len(attempts)} attempts: {[a['checks'] for a in attempts][-1]}")
+
+
+# ---------- storyboard (deterministic) ----------
+
+def storyboard(payload):
+    pid = payload["production_id"]
+    with db() as c:
+        path, meta = latest(c, pid, "script")
+        sents = re.split(r"(?<=[.!?])\s+", path.read_text().strip())
+        scenes, cur = [], []
+        for s in sents:
+            cur.append(s)
+            if len(" ".join(cur).split()) >= 22:
+                scenes.append(" ".join(cur)); cur = []
+        if cur:
+            scenes.append(" ".join(cur))
+        board = []
+        for i, text in enumerate(scenes, 1):
+            words = re.findall(r"[A-Za-z][A-Za-z\-']+", text)
+            proper = [w for w in words if w[0].isupper() and w.lower() not in ("the", "a", "an", "it", "this", "that", "and", "but", "so", "imagine")]
+            keywords = list(dict.fromkeys(proper + sorted(words, key=len, reverse=True)))[:4]
+            board.append({
+                "scene": i, "narration": text,
+                "est_duration_s": round(len(text.split()) / 2.6, 1),          # replaced by real TTS timing at render
+                "visual": f"Footage or illustration of: {', '.join(keywords)}",
+                "asset_query": " ".join(keywords[:2]),
+                "asset_type": "diagram" if re.search(r"\b(how|works|step|because|inside)\b", text, re.I) else "stock_footage",
+                "animation": "slow push-in" if i % 2 else "slow pan",
+                "on_screen_text": " ".join(text.split()[:6]).rstrip(",.;:") if i == 1 else None,
+                "highlight_words": keywords[:2],
+                "transition": "cut" if i % 3 else "crossfade",
+                "sfx": "whoosh" if i == 1 else None,
+            })
+        save_artifact(c, pid, "storyboard", "storyboard/storyboard-v{v}.json", {"production_id": pid, "scenes": board})
+        set_status(c, pid, "tts", {"scenes": len(board)})
+        return {"production_id": pid, "scenes": len(board)}

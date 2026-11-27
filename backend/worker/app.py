@@ -21,7 +21,9 @@ DB_URL = os.environ["DATABASE_URL"]
 TOKEN = os.environ["WORKER_TOKEN"]
 HOST = os.environ.get("WORKER_HOST", socket.gethostname())
 # "kind:concurrency,..." CPU-heavy kinds stay at 1 so they never fight over the 5 cores.
+# "a+b:1" is one runner that claims either kind: CPU-heavy stages share it so they never run at the same time.
 KINDS = dict((k, int(n)) for k, n in (p.split(":") for p in os.environ.get("WORKER_KINDS", "noop:1,sleep:1,fail:1").split(",")))
+ENABLED = {k for group in KINDS for k in group.split("+")}
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
@@ -119,9 +121,9 @@ def claim(name, kind):
     with pool.connection() as c:
         row = c.execute(
             "UPDATE jobs SET status='running', attempts=attempts+1, worker=%s, heartbeat_at=now(), started_at=now() "
-            "WHERE id=(SELECT id FROM jobs WHERE status='queued' AND kind=%s AND run_after<=now() "
+            "WHERE id=(SELECT id FROM jobs WHERE status='queued' AND kind = ANY(%s) AND run_after<=now() "
             "ORDER BY priority, id FOR UPDATE SKIP LOCKED LIMIT 1) "
-            "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind)).fetchone()
+            "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"))).fetchone()
         if row:
             job = dict(zip(["id", "kind", "payload", "attempts", "max_attempts", "timeout_s"], row))
             set_worker(c, name, kind, "working", job["id"])
@@ -194,21 +196,32 @@ STAGES = [
      "  AND (j.status IN ('queued','running') OR j.created_at > now() - make_interval(hours => (s.value->>'research_min_interval_h')::int)))"),
     ("topic_qa",  # QA anything scored but not yet checked
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
-]
+    ("start_production",  # active channels only, capped in-flight so review keeps up with production
+     "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
+     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.status NOT IN ('published','rejected','failed','approved','scheduled')) "
+     "    < (s.value->>'max_in_flight_per_channel')::int "
+     "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status='candidate' AND (t.qa->>'passed')::boolean "
+     "    AND t.score >= (s.value->>'min_topic_score')::numeric AND t.id NOT IN (SELECT topic_id FROM productions))"),
+] + [(stage, f"SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='{status}'")
+     for stage, status in [("script", "scripting"), ("storyboard", "storyboard"), ("tts", "tts"), ("subtitles", "subtitles")]]
+
+PRIORITY = {"subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 def feed_once():
     queued = []
     with pool.connection() as c:
         for kind, sql in STAGES:
-            if kind not in KINDS:
+            if kind not in ENABLED:
                 continue  # stage not enabled on this worker
             for (payload,) in c.execute(sql).fetchall():
-                busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND status IN ('queued','running')",
-                                 (kind, Jsonb(payload))).fetchone()
+                # A production stage that dead-lettered waits for a human (retry from the dead-letter queue),
+                # instead of being re-queued forever.
+                busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND (status IN ('queued','running') "
+                                 "OR (status='dead' AND payload ? 'production_id'))", (kind, Jsonb(payload))).fetchone()
                 if not busy:
                     jid = c.execute("INSERT INTO jobs (kind, payload, priority) VALUES (%s,%s,%s) RETURNING id",
-                                    (kind, Jsonb(payload), 200)).fetchone()[0]
+                                    (kind, Jsonb(payload), PRIORITY.get(kind, 200))).fetchone()[0]
                     event(c, "feeder", "job", jid, "create", {"kind": kind, "payload": payload})
                     queued.append((kind, payload))
     return queued
@@ -237,11 +250,12 @@ stop = threading.Event()
 def startup():
     pool.open(wait=True, timeout=60)
     migrate()
+    unknown = ENABLED - set(handlers.REGISTRY)
+    if unknown:
+        raise RuntimeError(f"WORKER_KINDS names unknown job kinds {sorted(unknown)}")
     for kind, n in KINDS.items():
-        if kind not in handlers.REGISTRY:
-            raise RuntimeError(f"WORKER_KINDS names unknown job kind {kind!r}")
         for i in range(n):
-            threading.Thread(target=runner, args=(f"{HOST}-{kind}-{i}", kind, stop), daemon=True).start()
+            threading.Thread(target=runner, args=(f"{HOST}-{kind.replace('+', '-')}-{i}", kind, stop), daemon=True).start()
     threading.Thread(target=reaper, args=(stop,), daemon=True).start()
     threading.Thread(target=feeder, args=(stop,), daemon=True).start()
 
@@ -278,6 +292,12 @@ def health():
     with pool.connection() as c:
         c.execute("SELECT 1")
     return {"ok": True, "kinds": KINDS}
+
+
+@app.post("/productions", dependencies=[Depends(auth)], status_code=201)
+def start_production_now(topic_id: int):
+    """Start a production for a specific topic (manual override; the feeder does this for active channels)."""
+    return create_job(JobIn(kind="start_production", payload={"topic_id": topic_id}, idempotency_key=f"start-topic-{topic_id}"))
 
 
 @app.post("/jobs", dependencies=[Depends(auth)], status_code=201)
