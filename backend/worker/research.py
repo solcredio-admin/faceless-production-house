@@ -47,6 +47,11 @@ def fetch(url, wiki=True):
                 time.sleep(int(e.headers.get("Retry-After") or 0) or 5 * 3 ** attempt)
                 continue
             raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):  # network blip: back off, retry
+            if attempt < 3:
+                time.sleep(5 * 3 ** attempt)
+                continue
+            raise
     return None
 
 
@@ -169,16 +174,29 @@ def run(payload):
     stats = {"channel": ch_id, "candidates": len(cands), "inserted": 0, "duplicates": 0, "excluded": 0, "no_data": 0, "by_class": {}}
 
     with psycopg.connect(os.environ["DATABASE_URL"]) as c:
-        for title, kind, article, src, pub in cands:
+        for cand in cands:
+            try:
+                _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats)
+            except Exception as e:  # one bad candidate must not sink the run; the rest still get scored
+                c.rollback()
+                stats["errors"] = stats.get("errors", 0) + 1
+                stats["last_error"] = f"{type(e).__name__}: {e}"[:200]
+    if stats.get("errors", 0) >= max(5, len(cands) // 2):  # mostly failing: let the queue retry and alert
+        raise RuntimeError(f"{stats['errors']} of {len(cands)} candidates failed; last: {stats['last_error']}")
+    return stats
+
+
+def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats):
+            title, kind, article, src, pub = cand
             n = norm(title)
             hit = next((w for w in excluded if w in title.lower()), None)
             if hit:
                 stats["excluded"] += 1
-                continue
+                return
             sim = c.execute("SELECT coalesce(max(similarity(normalized, %s)), 0) FROM topics WHERE channel_id=%s", (n, ch_id)).fetchone()[0]
             if sim >= cfg["duplicate_similarity"]:
                 stats["duplicates"] += 1
-                continue
+                return
             if kind == "rss":
                 article = search_article(title)
                 if article and article not in lengths:
@@ -186,7 +204,7 @@ def run(payload):
             views = pageviews(article) if article else []
             if not views:
                 stats["no_data"] += 1
-                continue
+                return
             comps = {
                 "demand": {"score": demand_score(sum(views)), "evidence": f"{sum(views):,} Wikipedia views in 60 days ({article})", "measured": True},
                 "trend": {"score": trend_score(views), "evidence": f"last 14 days avg {sum(views[-14:]) / 14:.0f}/day vs prior {sum(views[:-14]) / max(len(views) - 14, 1):.0f}/day", "measured": True},
@@ -207,7 +225,7 @@ def run(payload):
                 (ch_id, title, n, st, score, Jsonb({"class": cls, "components": comps, "source": kind, "article": article}))).fetchone()
             if not tid:
                 stats["duplicates"] += 1
-                continue
+                return
             urls = [(src, pub)] + ([(f"https://en.wikipedia.org/wiki/{urllib.parse.quote(article.replace(' ', '_'))}", None)] if kind == "rss" else [])
             for u, p in urls:
                 sid = c.execute("INSERT INTO sources (url, published_at, publisher) VALUES (%s,%s,%s) ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id",
@@ -216,4 +234,3 @@ def run(payload):
             c.commit()  # keep progress if a later request fails
             stats["inserted"] += 1
             stats["by_class"][cls] = stats["by_class"].get(cls, 0) + 1
-    return stats

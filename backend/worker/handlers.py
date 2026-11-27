@@ -25,4 +25,9 @@ def research(payload):
     return r.run(payload)
 
 
-REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research}
+def topic_qa(payload):
+    import topic_qa as q
+    return q.run(payload)
+
+
+REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "topic_qa": topic_qa}

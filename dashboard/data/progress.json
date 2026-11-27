@@ -155,20 +155,29 @@
       "goal": "Topics discovered, scored and fact-checked automatically.",
       "tasks": [
         {
-          "title": "Source collectors (YouTube, Trends, RSS, Reddit)",
-          "status": "todo"
+          "title": "Source collectors (Wikipedia, RSS)",
+          "status": "done",
+          "note": "Keyless sources first: Wikipedia categories for evergreen subjects, curated RSS for timely ones. Demand and momentum come from real pageviews."
         },
         {
-          "title": "Competitor monitoring",
-          "status": "todo"
+          "title": "YouTube search and competitor data",
+          "status": "blocked",
+          "note": "Waiting on a YouTube Data API key. Competition is scored as 'not measured' (neutral) until then."
         },
         {
           "title": "Deterministic topic scoring with configurable weights",
-          "status": "todo"
+          "status": "done",
+          "note": "The brief's weights and thresholds, stored in the settings table. Each topic keeps its evidence for every criterion. Unit-tested."
         },
         {
           "title": "Duplicate and similarity detection",
-          "status": "todo"
+          "status": "done",
+          "note": "Postgres trigram similarity; near-duplicates (≥ 0.6) never enter the queue."
+        },
+        {
+          "title": "Daily research schedule in n8n (WF-001)",
+          "status": "done",
+          "note": "Runs at 06:00 Manila time; verified end to end through n8n. One job per channel per day."
         },
         {
           "title": "Topic QA and fact checking",
@@ -469,7 +478,15 @@
       "Weekly report"
     ]
   ],
-  "workflowStatus": {},
+  "workflowStatus": {
+    "WF-001": "done",
+    "WF-002": "done",
+    "WF-004": "done",
+    "WF-005": "done",
+    "WF-006": "done",
+    "WF-003": "blocked",
+    "WF-024": "done"
+  },
   "criteria": [
     "Multiple channels operate independently",
     "Runs without Claude Code open",

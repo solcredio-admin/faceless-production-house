@@ -181,6 +181,52 @@ def reaper(stop):
         stop.wait(30)
 
 
+# ---------- feeder: pull-based pipeline ----------
+# Each stage says when its input pool has work. The feeder queues one job per (kind, payload) at a time,
+# so stages run continuously in the background and each one fills the pool the next stage pulls from.
+# Add a stage here when its handler exists (script, tts, render...).
+STAGES = [
+    ("research",  # keep each channel's QA-passed topic pool at target; politely rate-limited per channel
+     "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='pipeline' "
+     "AND ch.status NOT IN ('retired','paused') "
+     "AND (SELECT count(*) FROM topics t WHERE t.channel_id=ch.id AND t.status='candidate' AND (t.qa->>'passed')::boolean) < (s.value->>'topic_pool_target')::int "
+     "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='research' AND j.payload->>'channel_id'=ch.id "
+     "  AND (j.status IN ('queued','running') OR j.created_at > now() - make_interval(hours => (s.value->>'research_min_interval_h')::int)))"),
+    ("topic_qa",  # QA anything scored but not yet checked
+     "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
+]
+
+
+def feed_once():
+    queued = []
+    with pool.connection() as c:
+        for kind, sql in STAGES:
+            if kind not in KINDS:
+                continue  # stage not enabled on this worker
+            for (payload,) in c.execute(sql).fetchall():
+                busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND status IN ('queued','running')",
+                                 (kind, Jsonb(payload))).fetchone()
+                if not busy:
+                    jid = c.execute("INSERT INTO jobs (kind, payload, priority) VALUES (%s,%s,%s) RETURNING id",
+                                    (kind, Jsonb(payload), 200)).fetchone()[0]
+                    event(c, "feeder", "job", jid, "create", {"kind": kind, "payload": payload})
+                    queued.append((kind, payload))
+    return queued
+
+
+def feeder(stop):
+    while not stop.is_set():
+        interval = 300
+        try:
+            with pool.connection() as c:
+                interval = int(c.execute("SELECT value->>'feeder_interval_s' FROM settings WHERE key='pipeline'").fetchone()[0])
+            for kind, payload in feed_once():
+                log.info("feeder queued %s %s", kind, payload)
+        except Exception:
+            log.exception("feeder error")
+        stop.wait(interval)
+
+
 # ---------- API ----------
 
 app = FastAPI(title="fphouse-worker")
@@ -197,6 +243,7 @@ def startup():
         for i in range(n):
             threading.Thread(target=runner, args=(f"{HOST}-{kind}-{i}", kind, stop), daemon=True).start()
     threading.Thread(target=reaper, args=(stop,), daemon=True).start()
+    threading.Thread(target=feeder, args=(stop,), daemon=True).start()
 
 
 @app.on_event("shutdown")
@@ -283,6 +330,22 @@ def research_run_all():
     with pool.connection() as c:
         chans = [r[0] for r in c.execute("SELECT id FROM channels WHERE status <> 'retired' ORDER BY id")]
     return [create_job(JobIn(kind="research", payload={"channel_id": ch}, timeout_s=1800, idempotency_key=f"research-{ch}-{today}")) for ch in chans]
+
+
+@app.post("/pipeline/feed", dependencies=[Depends(auth)])
+def pipeline_feed():
+    """Run the feeder now instead of waiting for its next tick."""
+    return [{"kind": k, "payload": p} for k, p in feed_once()]
+
+
+@app.get("/pipeline", dependencies=[Depends(auth)])
+def pipeline_status():
+    """Pool sizes per stage, for the dashboard."""
+    with pool.connection() as c:
+        topics = c.execute("SELECT channel_id, status, (qa->>'passed')::boolean, count(*) FROM topics GROUP BY 1,2,3 ORDER BY 1,2").fetchall()
+        jobs = c.execute("SELECT kind, status, count(*) FROM jobs GROUP BY 1,2 ORDER BY 1,2").fetchall()
+    return {"topics": [dict(zip(["channel_id", "status", "qa_passed", "n"], r)) for r in topics],
+            "jobs": [dict(zip(["kind", "status", "n"], r)) for r in jobs]}
 
 
 @app.get("/topics", dependencies=[Depends(auth)])
