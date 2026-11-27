@@ -1,0 +1,167 @@
+{
+  "project": "Faceless Production House",
+  "updated": "2026-11-28",
+  "currentPhase": 1,
+  "decisions": [
+    { "title": "Approve the architecture proposal", "detail": "Required before any infrastructure is installed or changed. Comes at the end of Phase 1.", "status": "todo" },
+    { "title": "Approve the initial channels", "detail": "Pick which of the four channel hypotheses launch first, after the niche research report.", "status": "todo" },
+    { "title": "Create the YouTube channels and Google Cloud project", "detail": "Needed for YouTube Data API OAuth and upload quota. Uploads from an unaudited API project are forced private until Google approves an audit.", "status": "todo" }
+  ],
+  "phases": [
+    {
+      "id": 1,
+      "name": "Discovery and architecture",
+      "goal": "Know every machine, its limits, and the platform rules before building anything.",
+      "tasks": [
+        { "title": "Build and deploy this progress dashboard", "status": "done", "note": "fphouse.ts.solcredio.net on emeruth, Tailscale only." },
+        { "title": "Inspect emeruth", "status": "doing", "note": "5 vCPU, 17 GiB RAM (7.7 GiB free), 22 GB disk free (79% used), Docker 29.10.1, Compose 5.8.1. Runs n8n and Traefik v3.7 with ~60 other containers. Not benchmarked yet." },
+        { "title": "Inspect the other tailnet hosts", "status": "todo", "note": "averion, calveron (Windows/Hyper-V), debruth, kkeb, lumerion, solcredio. stravex and veldora are offline." },
+        { "title": "Inspect TrueNAS storage and network throughput", "status": "todo" },
+        { "title": "Benchmark FFmpeg encoding per candidate render host", "status": "todo" },
+        { "title": "Benchmark 1B–3B CPU models (Ollama, llama.cpp, Q4)", "status": "todo" },
+        { "title": "Benchmark Kokoro, Piper and faster-whisper on CPU", "status": "todo" },
+        { "title": "Research current YouTube, TikTok and Meta publishing APIs", "status": "todo" },
+        { "title": "Research the four channel niches", "status": "todo" },
+        { "title": "Write infrastructure inventory", "status": "todo" },
+        { "title": "Write architecture, technology selection and security plan", "status": "todo" },
+        { "title": "Propose database schema", "status": "todo" },
+        { "title": "Estimate operating cost per 30 videos", "status": "todo" },
+        { "title": "Get architecture approval", "status": "todo" }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Core foundation",
+      "goal": "Database, n8n integration, storage, worker API and job queue in place.",
+      "tasks": [
+        { "title": "PostgreSQL with initial schema and channel registry", "status": "todo" },
+        { "title": "Connect the existing n8n", "status": "todo" },
+        { "title": "Redis queue, if benchmarks justify it", "status": "todo" },
+        { "title": "Project storage layout and NAS mount", "status": "todo" },
+        { "title": "Worker API and job queue with retries and dead-letter", "status": "todo" },
+        { "title": "Logging and Telegram notifications", "status": "todo" }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Research engine",
+      "goal": "Topics discovered, scored and fact-checked automatically.",
+      "tasks": [
+        { "title": "Source collectors (YouTube, Trends, RSS, Reddit)", "status": "todo" },
+        { "title": "Competitor monitoring", "status": "todo" },
+        { "title": "Deterministic topic scoring with configurable weights", "status": "todo" },
+        { "title": "Duplicate and similarity detection", "status": "todo" },
+        { "title": "Topic QA and fact checking", "status": "todo" },
+        { "title": "Topic approval screen", "status": "todo" }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Content generation",
+      "goal": "Approved topics become scripts, storyboards, narration and subtitles.",
+      "tasks": [
+        { "title": "Script generation with storytelling templates", "status": "todo" },
+        { "title": "Storyboard generation", "status": "todo" },
+        { "title": "Local LLM behind a provider abstraction", "status": "todo" },
+        { "title": "Local TTS with per-channel voices", "status": "todo" },
+        { "title": "Subtitles from speech recognition", "status": "todo" },
+        { "title": "Licensed asset collection with attribution records", "status": "todo" }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Video editing",
+      "goal": "Scene-based renders that pass automated media QA.",
+      "tasks": [
+        { "title": "Reusable video templates (9:16 and 16:9)", "status": "todo" },
+        { "title": "FFmpeg rendering worker", "status": "todo" },
+        { "title": "Animated titles and motion graphics", "status": "todo" },
+        { "title": "Audio mix with normalization and ducking", "status": "todo" },
+        { "title": "Burned-in and sidecar subtitles", "status": "todo" },
+        { "title": "Thumbnail generation", "status": "todo" },
+        { "title": "Media QA report per video", "status": "todo" }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Publishing",
+      "goal": "Approved videos go out on schedule, once, to the right channel.",
+      "tasks": [
+        { "title": "Human approval center", "status": "todo" },
+        { "title": "YouTube adapter with OAuth and upload", "status": "todo" },
+        { "title": "Scheduling engine with publishing slots", "status": "todo" },
+        { "title": "Publication verification", "status": "todo" },
+        { "title": "Duplicate publishing prevention", "status": "todo" },
+        { "title": "TikTok and Meta adapters (prepared, inactive)", "status": "todo" }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Analytics",
+      "goal": "Real performance data feeds the next topic choices.",
+      "tasks": [
+        { "title": "YouTube Analytics collection", "status": "todo" },
+        { "title": "Reporting tables at 24h, 48h, 7d and 28d", "status": "todo" },
+        { "title": "Main management dashboard", "status": "todo" },
+        { "title": "Animated worker office", "status": "todo", "note": "2D sprite bot per worker in its own cubicle. Busy jobs animate at the desk; idle or failing workers walk to the sleeping quarters and return when work arrives. Driven by worker heartbeats and queue state, no AI tokens." },
+        { "title": "Content performance scoring", "status": "todo" },
+        { "title": "Channel portfolio classification (grow, optimize, pause)", "status": "todo" },
+        { "title": "Strategy feedback loop", "status": "todo" }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Autonomous operation",
+      "goal": "Daily production across channels without Claude Code open.",
+      "tasks": [
+        { "title": "Daily scheduling across channels", "status": "todo" },
+        { "title": "Automatic topic selection within approved rules", "status": "todo" },
+        { "title": "Automatic production and QA rejection", "status": "todo" },
+        { "title": "Monitoring, heartbeats and reboot recovery", "status": "todo" },
+        { "title": "Daily and weekly reports", "status": "todo" }
+      ]
+    }
+  ],
+  "channels": [
+    { "id": "CH01", "name": "Applied AI and technology", "status": "hypothesis" },
+    { "id": "CH02", "name": "Business and financial education", "status": "hypothesis" },
+    { "id": "CH03", "name": "Science and engineering", "status": "hypothesis" },
+    { "id": "CH04", "name": "History and documentaries", "status": "hypothesis" }
+  ],
+  "workflows": [
+    ["WF-001", "Research scheduler"], ["WF-002", "Trend collector"], ["WF-003", "Competitor monitoring"],
+    ["WF-004", "Topic discovery"], ["WF-005", "Topic scoring"], ["WF-006", "Duplicate detection"],
+    ["WF-007", "Topic QA"], ["WF-008", "Topic approval"], ["WF-009", "Script generation"],
+    ["WF-010", "Script QA"], ["WF-011", "Storyboard generation"], ["WF-012", "Asset collection"],
+    ["WF-013", "TTS generation"], ["WF-014", "Subtitle generation"], ["WF-015", "Video rendering"],
+    ["WF-016", "Video QA"], ["WF-017", "Metadata generation"], ["WF-018", "Publishing queue"],
+    ["WF-019", "Platform publishing"], ["WF-020", "Publication verification"], ["WF-021", "Analytics collection"],
+    ["WF-022", "Performance analysis"], ["WF-023", "Strategy optimization"], ["WF-024", "Error recovery"],
+    ["WF-025", "Daily summary"], ["WF-026", "Weekly report"]
+  ],
+  "workflowStatus": {},
+  "criteria": [
+    "Multiple channels operate independently",
+    "Runs without Claude Code open",
+    "All routine AI processing is CPU-compatible",
+    "Paid LLM usage is zero by default",
+    "Research is evidence-based",
+    "Videos are original and meaningfully different",
+    "Every video passes automated QA",
+    "Every video has a recorded human approval",
+    "Approved videos are scheduled automatically",
+    "Publishing status is verified",
+    "Analytics are collected and stored",
+    "Channel performance can be compared",
+    "Channels can be paused without losing data",
+    "New channels need no redesign",
+    "New platforms plug in as independent adapters"
+  ],
+  "criteriaMet": [],
+  "targets": [
+    { "label": "30–45 days", "items": ["4 channels configured", "80 published videos across the portfolio", "Human approval on every video", "Cost and performance tracked per video"] },
+    { "label": "60 days", "items": ["50+ cumulative videos, first cohort analyzed", "Three repeatable content patterns, if the data supports it"] },
+    { "label": "90 days", "items": ["Repeatable daily production", "Working analytics feedback loop", "Monetization strategy based on real eligibility"] }
+  ],
+  "metrics": { "videosProduced": 0, "videosPublished": 0, "paidTokenSpendUsd": 0 }
+}

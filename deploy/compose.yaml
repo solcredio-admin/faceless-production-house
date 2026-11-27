@@ -1,0 +1,16 @@
+# emeruth: ~/compose/fphouse/compose.yaml. Traefik (host network) proxies fphouse.ts.solcredio.net to 127.0.0.1:3022.
+services:
+  dashboard:
+    image: ghcr.io/solcredio-admin/fphouse-dashboard:latest
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:3022:3000
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
