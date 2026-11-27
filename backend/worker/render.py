@@ -273,6 +273,7 @@ def render(payload):
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-i", str(wav),
              "-filter_complex", f"{vf};[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,aresample=48000,apad[a]",
              "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
+             "-maxrate", cfg.get("maxrate", "8M"), "-bufsize", cfg.get("bufsize", "16M"),  # stock footage blew up to 16 Mbit/s uncapped
              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],
             timeout=1800)
         data = out.read_bytes()

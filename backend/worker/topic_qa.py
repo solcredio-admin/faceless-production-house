@@ -25,6 +25,7 @@ def check(title, breakdown, n_sources, rules):
         "not_sensitive": not hit(rules["sensitive"]),
         "advertiser_friendly": not hit(rules["not_advertiser_friendly"]),
         "not_duplicate": comps.get("originality", {}).get("score", 100) >= 40,
+        "explainable": not re.match(r"^(list|lists|index|outline|timeline|glossary) of\b", t),  # list articles have no prose to script from
     }
     reasons = [k for k, ok in checks.items() if not ok]
     if not checks["not_sensitive"] or not checks["advertiser_friendly"]:

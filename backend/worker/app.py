@@ -270,6 +270,9 @@ stop = threading.Event()
 def startup():
     pool.open(wait=True, timeout=60)
     migrate()
+    with pool.connection() as c:  # forget runner rows from older WORKER_KINDS layouts (keeps the office floor honest)
+        names = [f"{HOST}-{k.replace('+', '-')}-{i}" for k, n in KINDS.items() for i in range(n)]
+        c.execute("DELETE FROM workers WHERE host=%s AND name <> ALL(%s) AND kind <> 'archive'", (HOST, names))
     unknown = ENABLED - set(handlers.REGISTRY)
     if unknown:
         raise RuntimeError(f"WORKER_KINDS names unknown job kinds {sorted(unknown)}")

@@ -28,6 +28,10 @@ class TopicQA(unittest.TestCase):
         self.assertFalse(check("New probe launched", bd(source="rss"), 1, RULES)[0])
         self.assertTrue(check("New probe launched", bd(source="rss"), 2, RULES)[0])
 
+    def test_list_articles_are_not_explainable(self):
+        ok, st, reasons, _ = check("List of building and structure collapses", bd(), 1, RULES)
+        self.assertFalse(ok); self.assertIn("explainable", reasons)
+
     def test_low_demand_fails_audience(self):
         self.assertIn("clear_audience", check("Nobody searches this", bd(demand=5), 1, RULES)[2])
 

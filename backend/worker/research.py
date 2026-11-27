@@ -62,7 +62,8 @@ def wiki(params):
 
 def category_pages(cat):
     d = wiki({"action": "query", "list": "categorymembers", "cmtitle": f"Category:{cat}", "cmtype": "page", "cmlimit": 500})
-    return [m["title"] for m in d.get("query", {}).get("categorymembers", []) if m.get("ns") == 0]
+    return [m["title"] for m in d.get("query", {}).get("categorymembers", [])
+            if m.get("ns") == 0 and not re.match(r"^(List|Lists|Index|Outline|Timeline|Glossary) of\b", m["title"])]
 
 
 def page_lengths(titles):
