@@ -1,13 +1,8 @@
 {
   "project": "Faceless Production House",
   "updated": "2026-11-28",
-  "currentPhase": 2,
+  "currentPhase": 3,
   "decisions": [
-    {
-      "title": "Fix the TrueNAS dataset owner",
-      "detail": "Datasets → FPHouse → Permissions: set the owner to the Mapall user (e.g. fphouse, UID 1000) with read/write. It's still root, mode 755.",
-      "status": "todo"
-    },
     {
       "title": "Approve the launch channels",
       "detail": "Recommended: Science & engineering and History first, Business & finance third (education only), AI & tech on hold.",
@@ -139,13 +134,13 @@
         },
         {
           "title": "Project storage on emeruth, archive to TrueNAS",
-          "status": "blocked",
-          "note": "Share mounted and the archiver deployed (verified copies, heartbeat). Waiting on TrueNAS dataset permissions: owner must be the mapped user."
+          "status": "done",
+          "note": "TrueNAS share mounted by the archiver only. Copies are sha256-verified; 102 MB/s write, 112 MB/s read (full gigabit). Backups also go to the NAS, kept 90 days."
         },
         {
           "title": "Connect the existing n8n to the worker API",
           "status": "doing",
-          "note": "n8n reaches the worker. Workflows come with the first real jobs in Phase 3."
+          "note": "n8n reaches the worker API. Its workflows get built with the first real jobs in Phase 3."
         },
         {
           "title": "Error notifications to Telegram (WF-024)",
@@ -530,7 +525,7 @@
       "items": [
         "All real compute is one Intel i5-8400 (6 cores, AVX2, no AVX-512). emeruth has 5 of its cores, so a new VM would add isolation, not speed.",
         "After cleanup emeruth has 14 GiB RAM free (was 7.7) and 29 GB disk free (was 17). Disk writes run at 79 MB/s.",
-        "TrueNAS is on the same gigabit LAN as emeruth at 0.5 ms. SMB is on, NFS is off.",
+        "TrueNAS is on the same gigabit LAN as emeruth: the share writes at 102 MB/s and reads at 112 MB/s.",
         "The VPS hosts are too small for workers: 1 vCPU and 1 GB each."
       ]
     },
