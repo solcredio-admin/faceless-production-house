@@ -92,6 +92,7 @@ export default function Page() {
             <h2>Output so far</h2>
             <dl className="metrics">
               <div><dt>Videos produced</dt><dd>{data.metrics.videosProduced}</dd></div>
+              <div><dt>Narrated drafts</dt><dd>{data.metrics.narratedDrafts ?? 0}</dd></div>
               <div><dt>Videos published</dt><dd>{data.metrics.videosPublished}</dd></div>
               <div><dt>Paid AI spend</dt><dd>${data.metrics.paidTokenSpendUsd.toFixed(2)}</dd></div>
             </dl>
@@ -113,7 +114,7 @@ export default function Page() {
 
       {data.findings?.length > 0 && (
         <section>
-          <h2>What Phase 1 found</h2>
+          <h2>What we've found so far</h2>
           <div className="findings">
             {data.findings.map((f) => (
               <div key={f.area}>
@@ -128,7 +129,8 @@ export default function Page() {
       )}
 
       <section>
-        <h2>n8n workflows</h2>
+        <h2>Pipeline stages</h2>
+        <p className="note">The brief's workflow list. Most stages run as background worker jobs fed by the pipeline feeder; n8n handles schedules.</p>
         <ul className="wf">
           {data.workflows.map(([id, name]) => {
             const s = data.workflowStatus[id] ?? "todo";

@@ -1,8 +1,13 @@
 {
   "project": "Faceless Production House",
   "updated": "2026-11-28",
-  "currentPhase": 4,
+  "currentPhase": 5,
   "decisions": [
+    {
+      "title": "Add Pexels and Pixabay API keys",
+      "detail": "Free keys for licensed stock footage and images. Add PEXELS_API_KEY and PIXABAY_API_KEY to emeruth's .env. Until then videos use generated graphics only.",
+      "status": "todo"
+    },
     {
       "title": "Allow a contact in research requests?",
       "detail": "Wikipedia throttles bots without a contact. Options: the public GitHub repo URL or a dedicated email. Your personal address is never used.",
@@ -11,21 +16,6 @@
     {
       "title": "Add a YouTube Data API key",
       "detail": "Unlocks competition scoring and competitor monitoring (WF-003). Add YOUTUBE_API_KEY to emeruth's .env.",
-      "status": "todo"
-    },
-    {
-      "title": "Approve the launch channels",
-      "detail": "Recommended: Science & engineering and History first, Business & finance third (education only), AI & tech on hold.",
-      "status": "todo"
-    },
-    {
-      "title": "Pick a narration voice",
-      "detail": "Kokoro sounds natural; Piper is instant but robotic. Samples are in benchmarks/.",
-      "status": "todo"
-    },
-    {
-      "title": "Delete the old Wazuh queue volume?",
-      "detail": "12.4 GB on emeruth. Deleting it can't be undone.",
       "status": "todo"
     },
     {
@@ -48,12 +38,12 @@
         {
           "title": "Inspect emeruth",
           "status": "done",
-          "note": "i5-8400, 5 vCPU, AVX2 (no AVX-512), 17 GiB RAM, now 14 GiB free; 29 GB disk free; writes 79 MB/s. n8n on SQLite, Traefik v3.7."
+          "note": "i5-8400, 5 vCPU, AVX2 (no AVX-512), 17 GiB RAM, 107 GB disk; writes 79 MB/s. Runs n8n (SQLite) and Traefik v3.7. Now 36 GB free and 9 GiB RAM available with the FPHouse stack and LLM running."
         },
         {
           "title": "Free resources on emeruth",
           "status": "done",
-          "note": "Wazuh removed (images freed 13 GB). 26 unused stacks stopped; restore list in ~/compose/fphouse/stopped-2026-11-28.txt."
+          "note": "Wazuh fully removed including its volumes (about 26 GB freed in total). 26 unused stacks stopped; restore list in ~/compose/fphouse/stopped-2026-11-28.txt."
         },
         {
           "title": "Inspect the other tailnet hosts",
@@ -213,26 +203,46 @@
       "tasks": [
         {
           "title": "Script generation with storytelling templates",
-          "status": "doing"
+          "status": "done",
+          "note": "Fact sheet → local LLM (Qwen3 4B) → cleanup → script QA, up to 3 attempts with feedback. 5 templates and hooks per channel."
         },
         {
           "title": "Storyboard generation",
-          "status": "todo"
+          "status": "done",
+          "note": "Deterministic scenes with visual queries, animation, on-screen text, transitions."
         },
         {
           "title": "Local LLM behind a provider abstraction",
-          "status": "todo"
+          "status": "done",
+          "note": "llama.cpp on the private network. Switching to a paid model is a settings change; every call is logged with tokens and cost."
         },
         {
           "title": "Local TTS with per-channel voices",
-          "status": "todo"
+          "status": "done",
+          "note": "Kokoro: am_adam (AI), bm_george (Business), am_michael (Science), bm_lewis (History); voice speed is a learned arm."
         },
         {
           "title": "Subtitles from speech recognition",
-          "status": "todo"
+          "status": "done",
+          "note": "faster-whisper timings aligned to the script text; SRT + VTT; sync, reading speed and length checks."
+        },
+        {
+          "title": "Reviewer feedback loop",
+          "status": "done",
+          "note": "Approve / revise / reject with reasons and notes. Lessons go into the next scripts, a bandit learns templates, hooks, personas and voice speeds, and rejected topic types sink."
+        },
+        {
+          "title": "Per-channel personas and QA tastes",
+          "status": "done",
+          "note": "Each channel's writer and QA start different and calibrate themselves from your reviews (later from analytics)."
         },
         {
           "title": "Licensed asset collection with attribution records",
+          "status": "blocked",
+          "note": "Needs Pexels and Pixabay API keys. Moves into Phase 5."
+        },
+        {
+          "title": "Long-form 16:9 script format",
           "status": "todo"
         }
       ]
@@ -244,7 +254,7 @@
       "tasks": [
         {
           "title": "Reusable video templates (9:16 and 16:9)",
-          "status": "todo"
+          "status": "doing"
         },
         {
           "title": "FFmpeg rendering worker",
@@ -502,7 +512,14 @@
     "WF-005": "done",
     "WF-006": "done",
     "WF-003": "blocked",
-    "WF-024": "done"
+    "WF-024": "done",
+    "WF-009": "done",
+    "WF-010": "done",
+    "WF-011": "done",
+    "WF-013": "done",
+    "WF-014": "done",
+    "WF-012": "blocked",
+    "WF-007": "done"
   },
   "criteria": [
     "Multiple channels operate independently",
@@ -551,24 +568,35 @@
   "metrics": {
     "videosProduced": 0,
     "videosPublished": 0,
-    "paidTokenSpendUsd": 0
+    "paidTokenSpendUsd": 0,
+    "narratedDrafts": 3
   },
   "findings": [
     {
+      "area": "Content generation (Phase 4)",
+      "items": [
+        "End to end works: topic → fact sheet → script → storyboard → narration → subtitles, all on CPU with no paid AI.",
+        "Scripts come only from facts fetched from the topic's sources. Script QA blocks any number not in the fact sheet.",
+        "QA caught real defects during testing: narration that seemed to drop a sentence (Whisper missing the last words of audio) and wrongly matched subtitles. Both are fixed and covered by tests.",
+        "Your reviews feed the next batch: reasons and notes go into the writer's instructions, and the first test revision turned a weak opening into a sharp hook.",
+        "Each channel has its own personas, voice speeds, templates, hooks and QA taste. They all learn per channel from your decisions, and later from views and revenue."
+      ]
+    },
+    {
       "area": "Research engine (Phase 3)",
       "items": [
-        "First run researched 224 topics across 4 channels with real Wikipedia pageview data. It now runs by itself.",
-        "Measured median demand: Science 27, History 18, Business 10, AI & tech 7. That backs Science as the first channel.",
-        "Best evergreen topics found: FTX, Tulip mania, Voyager 1, the Antikythera mechanism.",
-        "Few topics reach 70 yet because competition isn't measured. The YouTube API key unlocks that.",
+        "286 topics researched with real Wikipedia pageview data; 62 passed QA. Research tops itself up in the background.",
+        "Measured median demand: Science 27, History 18, Business 10, AI & tech 7.",
+        "Wikipedia categories give strong evergreen topics (FTX, Tulip mania, Voyager 1, the Antikythera mechanism). RSS headlines often matched the wrong article, so RSS is now strict.",
+        "Few topics reach 70 while competition is unmeasured, so production temporarily accepts 62+. It goes back to 70 once the YouTube key arrives.",
         "Wikipedia throttles anonymous bots. A contact address in the request header would lift that."
       ]
     },
     {
       "area": "Hardware",
       "items": [
-        "All real compute is one Intel i5-8400 (6 cores, AVX2, no AVX-512). emeruth has 5 of its cores, so a new VM would add isolation, not speed.",
-        "After cleanup emeruth has 14 GiB RAM free (was 7.7) and 29 GB disk free (was 17). Disk writes run at 79 MB/s.",
+        "All real compute is one Intel i5-8400 (6 cores, AVX2, no AVX-512). emeruth has 5 of its cores, so more vCPUs would help more than RAM.",
+        "After cleanup emeruth has 36 GB disk free and 9 GiB RAM available, with the local LLM resident at 4 GiB.",
         "TrueNAS is on the same gigabit LAN as emeruth: the share writes at 102 MB/s and reads at 112 MB/s.",
         "The VPS hosts are too small for workers: 1 vCPU and 1 GB each."
       ]
@@ -576,11 +604,11 @@
     {
       "area": "Benchmarks",
       "items": [
-        "Rendering: a 60-second 1080×1920 video encodes in about 20 seconds.",
-        "Script writing (4B models, CPU): 35–52 seconds per Short. Every model made a factual slip, so scripts are written only from verified fact sheets and checked before review.",
-        "Voice: Kokoro makes 50 seconds of narration in 18 seconds; Piper in under 2.",
-        "Subtitles: faster-whisper matched 146 of 146 words in 10 seconds, with word timings.",
-        "Capacity: about 10 Shorts and 3 long-form videos a day. The limit is review time, not compute."
+        "Rendering: a 60-second 1080×1920 video encodes in about 20 seconds (synthetic test; Phase 5 measures real renders).",
+        "Script writing in the live pipeline: 66–168 seconds per Short (95 s average), fact sheet included.",
+        "Voice: about 25 seconds per 60-second narration (Kokoro, one sentence at a time).",
+        "Subtitles: about 7 seconds, with 98–99% of script words aligned to the audio.",
+        "Paid AI spend so far: $0.00. Every LLM call is logged with its token count and time."
       ]
     },
     {
@@ -595,8 +623,8 @@
     {
       "area": "Strategy",
       "items": [
-        "Launch 2–3 channels, not 4: Science & engineering and History first, Business & finance third, AI & tech on hold.",
-        "Make long-form 16:9 from the start and cut Shorts from the same research.",
+        "All four channels are active, each capped at 2 videos in flight so review keeps up.",
+        "Make long-form 16:9 from the start and cut Shorts from the same research (long-form format still to build).",
         "Cost per 30 videos: about $0 in cash and under $1 of electricity."
       ]
     }
