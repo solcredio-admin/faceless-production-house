@@ -50,8 +50,10 @@ def run(payload):
             (batch,)).fetchall()
         for tid, title, bd, status, n_src in rows:
             passed, new_status, reasons, checks = check(title, bd or {}, n_src, rules)
-            if status == "archived":  # low score: keep archived, just record the QA result
-                new_status = "archived"
+            # QA can hold a topic back but never promote it past its score class.
+            base = {"reject": "archived", "research_further": "research"}.get((bd or {}).get("class"), "candidate")
+            if passed or base == "archived":
+                new_status = base if new_status != "rejected" else "rejected"
             c.execute("UPDATE topics SET qa=%s, status=%s WHERE id=%s",
                       (Jsonb({"passed": passed, "reasons": reasons, "checks": checks, "version": 1}), new_status, tid))
             out["checked"] += 1
