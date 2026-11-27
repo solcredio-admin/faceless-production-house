@@ -50,6 +50,7 @@ services:
       WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1}
       WORKER_HOST: emeruth
       HF_HOME: /models/hf                         # model cache must be writable; the rest of the FS is read-only
+      XDG_CACHE_HOME: /tmp                        # fontconfig cache
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}

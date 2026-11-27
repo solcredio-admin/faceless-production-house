@@ -200,6 +200,10 @@ STAGES = [
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.status NOT IN ('published','rejected','failed','approved','scheduled')) "
      "    < (s.value->>'max_in_flight_per_channel')::int "
+     # storage guard: unreviewed videos on the NAS stay under the cap, and the NAS keeps a free margin
+     "AND coalesce((SELECT (u.value->>'review_gb')::numeric < (g.value->>'review_cap_gb')::numeric "
+     "     AND (u.value->>'free_pct')::numeric > (g.value->>'min_free_pct')::numeric "
+     "     FROM settings u, settings g WHERE u.key='nas_usage' AND g.key='storage'), true) "
      "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status IN ('candidate','research') AND (t.qa->>'passed')::boolean "
      "    AND t.score >= (s.value->>'min_topic_score')::numeric AND t.id NOT IN (SELECT topic_id FROM productions))"),
 ] + [(stage, f"SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='{status}'")
