@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from learning import choose, lessons, tighten, relax
+from learning import choose, lessons, tighten, relax, blend
 
 TAGS = {"weak_hook": {"guidance": "Sharper hook."}, "too_generic": {"guidance": "Be specific."},
         "voice": {"guidance": None}, "boring_topic": {"guidance": None},
@@ -31,6 +31,12 @@ class Bandit(unittest.TestCase):
         picks = [choose(["story", "explainer", "what_if"], stats, rng) for _ in range(2000)]
         self.assertGreater(picks.count("story"), picks.count("explainer") * 5)
         self.assertGreater(picks.count("what_if"), 100)  # untried arm keeps getting tested
+
+
+class CrossChannel(unittest.TestCase):
+    def test_other_channels_count_half(self):
+        self.assertEqual(blend({"question": (0, 1)}, {"question": (0, 2), "story": (2, 0)}),
+                         {"question": (0, 2.0), "story": (1.0, 0.0)})
 
 
 class QACalibration(unittest.TestCase):

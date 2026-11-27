@@ -25,7 +25,7 @@ def tts(payload):
         for sent in re.split(r"(?<=[.!?])\s+", path.read_text().strip()):
             if sent.strip():
                 audio, sr = k.create(sent, voice=voice.get("voice", "am_michael"), speed=float(voice.get("speed", 1.0)), lang="en-us")
-                parts += [audio, np.zeros(int(0.22 * sr), dtype=audio.dtype)]  # natural pause between sentences
+                parts += [audio, np.zeros(int(0.15 * sr), dtype=audio.dtype)]  # short pause between sentences (owner: opening felt slow)
         samples = np.concatenate(parts[:-1])
         peak = float(np.max(np.abs(samples))) or 1.0
         samples = samples / peak * 0.89  # -1 dBFS peak; loudness (LUFS) normalization happens in the Phase 5 mix

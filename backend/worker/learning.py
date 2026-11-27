@@ -36,13 +36,24 @@ def choose(options, stats, rng=random):
     return best
 
 
+def blend(own, others, weight=0.5):
+    """Channel's own results count fully; other channels' results count at `weight`. Pure, unit-tested."""
+    keys = set(own) | set(others)
+    return {k: (own.get(k, (0, 0))[0] + weight * others.get(k, (0, 0))[0],
+                own.get(k, (0, 0))[1] + weight * others.get(k, (0, 0))[1]) for k in keys}
+
+
 def arm_stats(conn, channel_id, column):
-    """Approvals vs revise/reject per template or hook for one channel (column is a fixed identifier)."""
+    """Approvals vs revise/reject per arm: this channel fully, other channels at half weight
+    (template/hook lessons transfer; personas are channel-specific so they don't)."""
     assert column in ("template", "hook_type", "persona", "voice_speed")
     rows = conn.execute(
-        f"SELECT {column}, count(*) FILTER (WHERE decision='approve'), count(*) FILTER (WHERE decision<>'approve') "
-        f"FROM feedback WHERE channel_id=%s AND {column} IS NOT NULL GROUP BY 1", (channel_id,)).fetchall()
-    return {(float(r[0]) if column == "voice_speed" else r[0]): (r[1], r[2]) for r in rows}
+        f"SELECT channel_id = %s, {column}, count(*) FILTER (WHERE decision='approve'), count(*) FILTER (WHERE decision<>'approve') "
+        f"FROM feedback WHERE {column} IS NOT NULL GROUP BY 1, 2", (channel_id,)).fetchall()
+    key = (lambda v: float(v)) if column == "voice_speed" else (lambda v: v)
+    own = {key(r[1]): (r[2], r[3]) for r in rows if r[0]}
+    others = {key(r[1]): (r[2], r[3]) for r in rows if not r[0]}
+    return own if column == "persona" else blend(own, others)
 
 
 def channel_lessons(conn, channel_id):

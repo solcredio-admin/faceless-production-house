@@ -201,7 +201,7 @@ def ass_subtitles(cues_words, brand, cfg):
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {cfg['width']}\nPlayResY: {cfg['height']}\nWrapStyle: 0\n\n"
             "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
             "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Sub,DejaVu Sans,66,{acc},&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,5,2,2,80,80,{cfg['subtitle_margin_v']},1\n\n"
+            f"Style: Sub,DejaVu Sans,64,{acc},&H00FFFFFF,&H70000000,&H70000000,-1,0,0,0,100,100,0,0,3,12,0,2,80,80,{cfg['subtitle_margin_v']},1\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     lines = []
     for cue in cues_words:
@@ -238,7 +238,7 @@ def render(payload):
             if clip:  # stock footage: cover-crop to 9:16, loop if short, slightly darker so subtitles stay readable
                 seg = work / f"seg{sc['scene']:02d}.mp4"
                 run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness=-0.06:saturation=1.05,format=yuv420p",
+                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness=-0.09:saturation=1.05,format=yuv420p",
                      "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
                 segs.append(seg)
                 continue
@@ -260,6 +260,8 @@ def render(payload):
                 grouped.append(cur); cur = []
         if cur:
             grouped.append(cur)
+        hook_end = next((e for w, _, e in timed if re.search(r"[.!?][\"'\u201d]?$", w)), 0.0)
+        grouped = [g for g in grouped if g[0][1] >= hook_end - 0.05]  # owner feedback: the hook is the caption at the start
         ass = work / "subs.ass"
         ass.write_text(ass_subtitles(grouped, brand, cfg))
         try:

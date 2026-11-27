@@ -100,7 +100,7 @@ def ass(events, brand, W, H):
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 2\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
             "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Hook,Anton,118,{txt},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,5,80,80,0,1\n"
+            f"Style: Hook,Anton,156,{txt},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,5,80,80,0,1\n"
             f"Style: Callout,Anton,104,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,8,80,80,300,1\n"
             f"Style: Counter,Anton,190,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,8,5,8,80,80,260,1\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
