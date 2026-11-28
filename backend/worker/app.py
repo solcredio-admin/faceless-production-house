@@ -532,11 +532,17 @@ def workers():
     with pool.connection() as c:
         rows = c.execute(
             "SELECT w.name, w.kind, w.host, CASE WHEN w.heartbeat_at < now() - interval '90 seconds' THEN 'down' ELSE w.state END, "
-            "w.current_job, w.heartbeat_at, j.kind, coalesce(j.payload->>'production_id', j.payload->>'channel_id', j.payload->>'publication_id') "
-            "FROM workers w LEFT JOIN jobs j ON j.id=w.current_job AND w.state='working' ORDER BY w.name").fetchall()
+            "w.current_job, w.heartbeat_at, j.kind, coalesce(j.payload->>'production_id', j.payload->>'channel_id', j.payload->>'publication_id'), "
+            # emotion signals: how long the current job has run, how the last one ended and when, and the queue for this worker's kinds
+            "extract(epoch FROM now() - j.started_at)::int, lj.status, extract(epoch FROM now() - lj.finished_at)::int, "
+            "(SELECT count(*) FROM jobs q WHERE q.status='queued' AND q.kind = ANY(string_to_array(w.kind, '+'))) "
+            "FROM workers w LEFT JOIN jobs j ON j.id=w.current_job AND w.state='working' "
+            "LEFT JOIN LATERAL (SELECT status, finished_at FROM jobs x WHERE x.worker=w.name AND x.status IN ('done','dead','failed','queued') "
+            "  AND x.finished_at IS NOT NULL ORDER BY x.finished_at DESC LIMIT 1) lj ON true ORDER BY w.name").fetchall()
         q = dict(c.execute("SELECT status, count(*) FROM jobs GROUP BY status").fetchall())
         queued = dict(c.execute("SELECT kind, count(*) FROM jobs WHERE status='queued' GROUP BY kind").fetchall())
-    return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at", "job_kind", "job_target"], r)) for r in rows],
+    return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at", "job_kind", "job_target",
+                                  "job_seconds", "last_status", "last_ago_s", "queued"], r)) for r in rows],
             "jobs": q, "queued_by_kind": queued}
 
 

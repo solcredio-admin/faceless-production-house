@@ -195,7 +195,38 @@ aside section { margin-top: 0; }
 @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
 @keyframes typing { from { transform: translateY(0); } to { transform: translateY(-3px); } }
 @keyframes float { from { opacity: 0.2; translate: 0 4px; } to { opacity: 1; translate: 0 -6px; } }
+/* ---------- 2.5D office ---------- */
+.floor2 { margin-top: 1rem; background: radial-gradient(ellipse at 50% 40%, #2b3846, #1b242e); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.floor2 svg { width: 100%; height: auto; display: block; }
+.zlabel { fill: var(--mute); font-size: 13px; font-weight: 600; text-anchor: middle; }
+.dlabel { fill: #9fb0c0; font-size: 12px; font-weight: 600; }
+.bot2 { transition: transform 1.8s ease-in-out; }
+.bot2 .sprite { transform-box: fill-box; transform-origin: 50% 100%; }
+.m-focused .sprite, .m-intense .sprite { animation: bob 1.4s ease-in-out infinite; }
+.m-focused .arm, .m-intense .arm, .m-stressed .arm { animation: type 0.28s ease-in-out infinite alternate; }
+.m-focused .arm.r, .m-intense .arm.r, .m-stressed .arm.r { animation-delay: 0.14s; }
+.m-stressed .sprite { animation: shake 0.35s linear infinite; }
+.m-happy .sprite { animation: hop 0.9s ease-out infinite; }
+.m-upset .sprite { animation: stomp 0.6s ease-in-out infinite; }
+.m-sleepy .sprite { transform: rotate(-78deg) translate(10px, 6px); }
+.m-broken .sprite { transform: rotate(14deg); animation: twitch 2.2s infinite; }
+.led { animation: led 1.6s infinite; }
+.sweat { animation: drip 1.1s ease-in infinite; }
+.steam, .spark, .stars, .zzz2 { animation: puff 1.4s ease-out infinite; }
+.screen.on { animation: glow 2s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-2px); } }
+@keyframes type { to { transform: translateY(-4px); } }
+@keyframes shake { 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
+@keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-12px); } }
+@keyframes stomp { 50% { transform: translateY(-3px) rotate(-3deg); } }
+@keyframes twitch { 0%, 90%, 100% { transform: rotate(14deg); } 93% { transform: rotate(8deg); } 96% { transform: rotate(18deg); } }
+@keyframes led { 50% { opacity: 0.25; } }
+@keyframes drip { from { transform: translateY(0); opacity: 1; } to { transform: translateY(14px); opacity: 0; } }
+@keyframes puff { from { opacity: 0.2; transform: translateY(4px); } to { opacity: 1; transform: translateY(-8px); } }
+@keyframes glow { 50% { opacity: 0.6; } }
+
 @media (prefers-reduced-motion: reduce) {
+  .bot2, .bot2 *, .screen { animation: none !important; transition: none !important; }
   .bot, .bot .body, .bot .head i, .zzz, .spark { animation: none !important; transition: none !important; }
 }
 
