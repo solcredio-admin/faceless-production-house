@@ -45,7 +45,8 @@ class Karaoke(unittest.TestCase):
         ass = ass_subtitles([[("Hi", 1.0, 1.2), ("there.", 1.5, 1.9)]], {"accent": "#38bdf8"}, CFG)
         self.assertIn("{\\kf50}Hi {\\kf40}there.", ass)        # 1.0->1.5 and 1.5->1.9
         self.assertIn("&H00F8BD38", ass)                      # accent converted to BGR
-        self.assertIn("Dialogue: 0,0:00:01.00,0:00:01.90", ass)
+        self.assertIn("Dialogue: 1,0:00:01.00,0:00:01.90,Sub", ass)
+        self.assertIn("Dialogue: 0,0:00:01.00,0:00:01.90,Box", ass)   # one background box per line
 
 
 class Stock(unittest.TestCase):
