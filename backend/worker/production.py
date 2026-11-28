@@ -233,13 +233,18 @@ def storyboard(payload):
     with db() as c:
         path, meta = latest(c, pid, "script")
         sents = re.split(r"(?<=[.!?])\s+", path.read_text().strip())
+        # Owner feedback: footage must follow what is being said. One scene per sentence (very short ones merge
+        # with the next), so each clip cuts in exactly when its sentence starts.
         scenes, cur = [], []
         for s in sents:
             cur.append(s)
-            if len(" ".join(cur).split()) >= 22:
+            if len(" ".join(cur).split()) >= 7:
                 scenes.append(" ".join(cur)); cur = []
         if cur:
-            scenes.append(" ".join(cur))
+            if scenes and len(" ".join(cur).split()) < 7:
+                scenes[-1] += " " + " ".join(cur)
+            else:
+                scenes.append(" ".join(cur))
         board = []
         for i, text in enumerate(scenes, 1):
             words = re.findall(r"[A-Za-z][A-Za-z\-']+", text)
@@ -266,7 +271,7 @@ def storyboard(payload):
                 {"role": "user", "content": f"Topic: {meta.get('text', '')[:80]}\n\nScenes:\n{listing}\n\nFor each scene, give a 2 to 4 word stock-video "
                  "search phrase for something concrete and visible that matches what is being said (objects, places, actions; no names of people, "
                  "no abstract ideas). One line per scene, same order, format: <number>. <phrase>"}],
-                max_tokens=200, production_id=pid, task="visual_queries", temperature=0.3)
+                max_tokens=400, production_id=pid, task="visual_queries", temperature=0.3)
             found = dict((int(m.group(1)), m.group(2).strip().strip('"')) for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", text, re.M))
             for b in board:
                 if found.get(b["scene"]):

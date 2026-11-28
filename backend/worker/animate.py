@@ -28,19 +28,39 @@ def clean(w):
     return re.sub(r"[\u2014\u2013]", ",", re.sub(r"[{}\\]", "", w))  # no em/en dashes on screen
 
 
+HOOK_LINE_CHARS = 14   # Anton (condensed) at 140 px: 14 chars ≈ 880 px, inside the 1080 px frame with margins
+
+
+def wrap_lines(words, max_chars=HOOK_LINE_CHARS):
+    """Greedy wrap by length (owner: header was clipping at the sides). Returns line index per word. Pure."""
+    line, used, out = 0, 0, []
+    for w in words:
+        n = len(w)
+        if used and used + 1 + n > max_chars:
+            line, used = line + 1, 0
+        used += n + (1 if used else 0)
+        out.append(line)
+    return out
+
+
 def hook_events(words, end, accent, style):
     """words: [(w, s, e)] of the first sentence. One event per spoken word; text grows, newest word pops. Pure."""
     ev = []
+    texts = [clean(x.upper()) for x, _, _ in words]
+    lines = wrap_lines(texts)
     for k, (w, s, _) in enumerate(words):
         until = words[k + 1][1] if k + 1 < len(words) else end
-        parts = []
-        for i, (x, _, _) in enumerate(words[:k + 1]):
-            x = clean(x.upper())
+        out = ""
+        for i in range(k + 1):
+            x = texts[i]
+            if len(x) > HOOK_LINE_CHARS:  # a single very long word: squeeze it to fit
+                x = r"{\fscx%d}" % int(100 * HOOK_LINE_CHARS / len(x)) + x + r"{\fscx100}"
             if i == k:
                 pop = r"{\fscx135\fscy135\t(0,140,\fscx100\fscy100)}" if style == "pop" else r"{\alpha&HFF&\t(0,120,\alpha&H00&)}"
                 x = pop + x
-            parts.append(x + ("\\N" if (i + 1) % 3 == 0 and i < k else ""))
-        ev.append(("Hook", s, until, " ".join(parts).replace("\\N ", "\\N")))
+            sep = "" if i == 0 else ("\\N" if lines[i] != lines[i - 1] else " ")
+            out += sep + x
+        ev.append(("Hook", s, until, out))
     return ev
 
 
@@ -100,7 +120,7 @@ def ass(events, brand, W, H):
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 2\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
             "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Hook,Anton,156,{txt},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,5,80,80,0,1\n"
+            f"Style: Hook,Anton,140,{txt},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,5,80,80,0,1\n"
             f"Style: Callout,Anton,104,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,8,80,80,300,1\n"
             f"Style: Counter,Anton,190,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,8,5,8,80,80,260,1\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")

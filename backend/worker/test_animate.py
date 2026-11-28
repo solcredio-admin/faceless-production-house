@@ -1,5 +1,5 @@
 import unittest
-from animate import hook_events, number_value, counter_events, build
+from animate import hook_events, number_value, counter_events, build, wrap_lines
 
 BRAND = {"accent": "#facc15", "text": "#ffffff"}
 
@@ -10,7 +10,15 @@ class Hook(unittest.TestCase):
         self.assertEqual([round(e[1], 1) for e in ev], [0.0, 0.3, 0.5, 0.9])     # each word appears when spoken
         self.assertEqual(ev[-1][2], 3.0)                                          # last state holds to scene end
         self.assertTrue(ev[-1][3].endswith("FALL?"))
-        self.assertIn("\\N", ev[-1][3])                                           # wrapped every 3 words
+        self.assertIn("\\N", ev[-1][3])                                           # wrapped by width
+
+    def test_no_line_wider_than_the_frame(self):
+        words = "HOW DID A SINGLE EXPLOIT SPREAD TO OVER 300,000 COMPUTERS".split()
+        lines = wrap_lines(words)
+        for n in set(lines):
+            self.assertLessEqual(len(" ".join(w for w, l in zip(words, lines) if l == n)), 14)
+        ev = hook_events([("Electroencephalography", 0, 1)], 2, "#fff", "pop")
+        self.assertIn("\\fscx63", ev[0][3])   # a too-long single word is squeezed to fit
 
 
 class Numbers(unittest.TestCase):
