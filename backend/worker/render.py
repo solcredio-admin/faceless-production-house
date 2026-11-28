@@ -177,8 +177,9 @@ def assets(payload):
         used, stock = set(), 0
         made = []
         for sc in board["scenes"]:
-            # Scene 1 stays a branded typography card (the hook); the rest try licensed stock footage first.
-            if sc["scene"] > 1 and stock_clip(c, pid, sc, used, fallbacks, sc.get("est_duration_s", 5), strat.get("pixabay_category")):
+            # Owner feedback: "start the video with graphics and footage immediately": every scene, the hook
+            # included, tries matching footage first; the animated hook text plays on top of it.
+            if stock_clip(c, pid, sc, used, fallbacks, sc.get("est_duration_s", 5), strat.get("pixabay_category")):
                 stock += 1
             words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", sc["narration"])
             text = sc.get("on_screen_text") or " ".join(sc["highlight_words"]) or " ".join(words[:4])
@@ -251,8 +252,9 @@ def render(payload):
             clip = clips.get(f"scene{sc['scene']:02d}_video")
             if clip:  # stock footage: cover-crop to 9:16, loop if short, slightly darker so subtitles stay readable
                 seg = work / f"seg{sc['scene']:02d}.mp4"
+                dim = -0.17 if sc["scene"] == 1 else -0.09  # darker under the big animated hook text
                 run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness=-0.09:saturation=1.05,setsar=1,format=yuv420p",
+                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness={dim}:saturation=1.05,setsar=1,format=yuv420p",
                      "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
                 segs.append(seg)
                 continue
