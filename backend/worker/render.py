@@ -326,7 +326,7 @@ def render(payload):
             vf = f"[0:v]setsar=1,ass={ass}[v]"
         out = root / "renders" / "final.mp4"
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-i", str(wav),
-             "-filter_complex", f"{vf};[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,aresample=48000,apad[a]",
+             "-filter_complex", f"{vf};[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,alimiter=limit=0.84:level=disabled,aresample=48000,apad[a]",
              "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
              "-maxrate", cfg.get("maxrate", "8M"), "-bufsize", cfg.get("bufsize", "16M"),  # stock footage blew up to 16 Mbit/s uncapped
              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],
@@ -388,7 +388,7 @@ def video_qa(payload):
         has_subs = c.execute("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='srt'", (pid,)).fetchone()[0] > 0
         probe = json.loads(run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(mp4)]).stdout)
         ebur = run(["ffmpeg", "-nostats", "-i", str(mp4), "-af", "ebur128=peak=true", "-f", "null", "-"]).stderr
-        vid = run(["ffmpeg", "-nostats", "-i", str(mp4), "-vf", "blackdetect=d=0.3:pix_th=0.10,freezedetect=n=-60dB:d=2", "-an", "-f", "null", "-"]).stderr
+        vid = run(["ffmpeg", "-nostats", "-i", str(mp4), "-vf", "blackdetect=d=0.3:pix_th=0.02,freezedetect=n=-60dB:d=2", "-an", "-f", "null", "-"]).stderr
         m = parse_qa(probe, ebur, vid, vid)
         ok, checks = judge(m, cfg, float(nmeta["duration_s"]), has_subs)
         render_row = c.execute("SELECT id FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]

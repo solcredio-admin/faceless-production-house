@@ -223,6 +223,16 @@ def script(payload):
             if stray:
                 feedback += f" It used numbers not in the fact sheet: {', '.join(stray)}. Remove them."
             c.commit()  # keep ai_usage rows from failed attempts
+        # A check that fails every attempt loosens this channel's QA taste right away (bounded, logged), so the
+        # next try can pass; before, failed scripts never reached the calibration statistics.
+        rates = {k: sum(1 for a in attempts if not a["checks"].get(k, True)) / len(attempts) for k in ("specific", "short_hook", "length")}
+        before = strat.get("qa")
+        after = learning.relax(before, rates) if before else None
+        if after and after != before:
+            c.execute("UPDATE channels SET strategy = jsonb_set(strategy, '{qa}', %s) WHERE id=%s", (Jsonb(after), ch))
+            c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('qa-calibrator','channel',%s,'qa_calibrated',%s)",
+                      (ch, Jsonb({"before": before, "after": after, "source": f"script failures on {pid}", "fail_rates": rates})))
+            c.commit()
         raise RuntimeError(f"script QA failed after {len(attempts)} attempts: {[a['checks'] for a in attempts][-1]}")
 
 

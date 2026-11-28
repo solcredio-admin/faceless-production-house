@@ -75,6 +75,9 @@ def watchdog(payload):
             c.execute("INSERT INTO alerts (key, state, message) VALUES (%s,'open',%s) ON CONFLICT (key) DO UPDATE SET state='open', message=EXCLUDED.message, "
                       "opened_at=now(), updated_at=now()", (k, m))
             telegram(f"FPHouse alert: {m}\n{DASH}/office")
+        for k, m in now.items():  # keep an open alert's text current (no new Telegram message)
+            if m and k in opened:
+                c.execute("UPDATE alerts SET message=%s, updated_at=now() WHERE key=%s AND message<>%s", (m, k, m))
         for k in to_resolve:
             c.execute("UPDATE alerts SET state='resolved', updated_at=now() WHERE key=%s", (k,))
             telegram(f"FPHouse resolved: {k.replace('_', ' ')} is back to normal")
@@ -139,6 +142,9 @@ def report(payload):
             extra = "Channel verdicts: " + (", ".join(f"{ch} {cl.replace('_', ' ').lower()}" for ch, cl in verdicts) or "none yet")
             s["verdicts"] = verdicts
         body = render_text(kind, period, s, extra)
+        if kind == "daily":  # job retention: finished jobs leave after N days; dead jobs and the audit log stay
+            c.execute("DELETE FROM jobs WHERE status IN ('done','failed') AND finished_at < now() - make_interval(days => %s)",
+                      (int(cfg.get("job_retention_days", 30)),))
         c.execute("INSERT INTO reports (kind, period, body, data) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                   (kind, period, body, json.dumps(s, default=str)))
         c.commit()

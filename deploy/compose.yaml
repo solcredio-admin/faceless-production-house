@@ -75,6 +75,11 @@ services:
     cap_drop:
       - ALL
     stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
   media:
     # Review videos from the TrueNAS share, read-only. Traefik: fphouse.ts.solcredio.net/media/* -> 127.0.0.1:3024.
@@ -85,6 +90,10 @@ services:
       - ./media.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - 127.0.0.1:3024:8080
+    healthcheck:
+      test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:8080/media/none 2>&1 | grep -q '404'"]
+      interval: 60s
+      retries: 3
     networks: [fphouse]
     read_only: true
     tmpfs:
@@ -123,8 +132,10 @@ services:
       PGDATABASE: fphouse
       PGPASSWORD: ${POSTGRES_PASSWORD}
     # Nightly custom-format dump, keep 14. shortcut: local disk until the TrueNAS share exists, then mount it here.
-    entrypoint: ["/bin/sh", "-c", "while true; do f=/backups/fphouse-$$(date +%F-%H%M).dump; pg_dump -Fc -f $$f.tmp && mv $$f.tmp $$f && echo backup $$f; find /backups -name 'fphouse-*.dump' -mtime +14 -delete; sleep 86400; done"]
+    # Hourly check: dump when the newest backup is older than 23 h, so restarts never reset or skip the schedule.
+    entrypoint: ["/bin/sh", "/backup.sh"]
     volumes:
+      - ./backup.sh:/backup.sh:ro
       - /home/don/fphouse-data/backups:/backups
     networks: [fphouse]
     mem_limit: 256m

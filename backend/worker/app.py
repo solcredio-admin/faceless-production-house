@@ -235,6 +235,9 @@ STAGES += [
                "AND NOT EXISTS (SELECT 1 FROM reports WHERE kind='weekly' AND period = to_char(now() AT TIME ZONE (o.value->>'timezone'), 'IYYY-\"W\"IW'))"),
 ]
 
+# Deterministic checks give the same answer on retry; don't burn CPU repeating them.
+MAX_ATTEMPTS = {"video_qa": 1, "render": 2}
+
 PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
@@ -250,8 +253,8 @@ def feed_once():
                 busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND (status IN ('queued','running') "
                                  "OR (status='dead' AND (payload ? 'production_id' OR payload ? 'publication_id')))", (kind, Jsonb(payload))).fetchone()
                 if not busy:
-                    jid = c.execute("INSERT INTO jobs (kind, payload, priority) VALUES (%s,%s,%s) RETURNING id",
-                                    (kind, Jsonb(payload), PRIORITY.get(kind, 200))).fetchone()[0]
+                    jid = c.execute("INSERT INTO jobs (kind, payload, priority, max_attempts) VALUES (%s,%s,%s,%s) RETURNING id",
+                                    (kind, Jsonb(payload), PRIORITY.get(kind, 200), MAX_ATTEMPTS.get(kind, 3))).fetchone()[0]
                     event(c, "feeder", "job", jid, "create", {"kind": kind, "payload": payload})
                     queued.append((kind, payload))
     return queued
