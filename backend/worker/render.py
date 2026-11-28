@@ -79,15 +79,29 @@ PIXABAY = "https://pixabay.com/api/videos/"
 UA = {"User-Agent": "FPHouse/1.0 (+video research)"}  # Pixabay's Cloudflare blocks Python's default agent (error 1010)
 
 
-def pick_clip(hits, used, min_s):
-    """Prefer tall clips (less cropping to 9:16), long enough for the scene, not used yet. Pure, unit-tested."""
-    ok = [h for h in hits if h["id"] not in used and h.get("duration", 0) >= min_s * 0.6]
+STOPWORDS = {"a", "an", "the", "of", "and", "in", "on", "with", "for", "to", "at", "old", "new"}
+
+
+def relevance(query, tags):
+    """Share of meaningful query words found in the clip's Pixabay tags (prefix match handles plurals). Pure."""
+    q = [w for w in re.findall(r"[a-z]+", query.lower()) if w not in STOPWORDS and len(w) > 2]
+    t = re.findall(r"[a-z]+", (tags or "").lower())
+    if not q:
+        return 0.0
+    return sum(1 for w in q if any(x.startswith(w[:5]) or w.startswith(x[:5]) for x in t if len(x) > 2)) / len(q)
+
+
+def pick_clip(hits, used, min_s, query="", min_relevance=0.5):
+    """Only clips whose tags match the scene's search (owner: visuals must match the context; no footage beats
+    wrong footage). Then prefer tall clips, long enough, not used yet. Pure, unit-tested."""
+    ok = [h for h in hits if h["id"] not in used and h.get("duration", 0) >= min_s * 0.6
+          and (not query or relevance(query, h.get("tags", "")) >= min_relevance)]
     if not ok:
         return None
     def size(h):
         v = h["videos"].get("medium") or {}
         return v.get("width") or 1, v.get("height") or 1
-    return max(ok, key=lambda h: (size(h)[1] / size(h)[0], min(size(h)[1], 1920)))
+    return max(ok, key=lambda h: (relevance(query, h.get("tags", "")) if query else 0, size(h)[1] / size(h)[0], min(size(h)[1], 1920)))
 
 
 _rate = {"remaining": 100, "reset_at": 0.0}
@@ -130,13 +144,13 @@ def stock_clip(c, pid, sc, used, fallbacks, dur, category=None):
     if not key:
         return None
     import hashlib, urllib.request
-    queries = [sc.get("asset_query", "")] + sc.get("highlight_words", [])[:2] + fallbacks
+    queries = [sc.get("asset_query", ""), sc.get("keyword_query", "")]  # no generic fallbacks: wrong footage is worse than a branded card
     for q in [x for x in dict.fromkeys(queries) if x and len(x) > 2]:
         try:
             hits = pixabay_search(c, key, q, category).get("hits", [])
         except Exception:
             continue
-        h = pick_clip(hits, used, dur)
+        h = pick_clip(hits, used, dur, q)
         if not h:
             continue
         v = h["videos"]["medium"]  # 1920x1080 (or 1080x1920 for vertical clips); "large" is usually 4K: too big for 1080p output

@@ -22,6 +22,10 @@ class QA(unittest.TestCase):
         ok, checks, _ = script_qa("Divers found it in 1901. Two thousand years old, it still puzzles everyone.", SHEET, CFG, 0.1)
         self.assertTrue(ok, checks)
 
+    def test_meta_narration_fails(self):
+        self.assertFalse(script_qa("You'd learn how feedback loops work in 1901.", SHEET, CFG, 0.1)[1]["no_meta_narration"])
+        self.assertTrue(script_qa("Feedback loops ran water clocks in 1901.", SHEET, CFG, 0.1)[1]["no_meta_narration"])
+
     def test_banned_phrase_and_repetition_fail(self):
         self.assertFalse(script_qa("In this video we look at a very old machine.", SHEET, CFG, 0.1)[1]["no_banned_phrases"])
         self.assertFalse(script_qa("A very old machine found by divers long ago.", SHEET, CFG, 0.9)[1]["not_repetitive"])

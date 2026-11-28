@@ -135,6 +135,8 @@ def script_qa(script, sheet, cfg, max_similarity_found, profile=None):
         "numbers_traceable": nums_in_script <= set(sheet["numbers"]),
         "no_markup": not re.search(r"[#*\[\]]|\b\d+\s*-\s*\d+\s*seconds?\b", script, re.I),
         "no_banned_phrases": not any(p in script.lower() for p in cfg["banned_phrases"]),
+        # owner feedback (weak hook, slow opening): tell the story, don't describe the video
+        "no_meta_narration": not re.search(r"\byou(?:'ll|\u2019ll|'d|\u2019d| will| would) (?:learn|see|discover|find out|know)\b|\btoday,? we\b|\bin this (?:video|short|clip)\b|\blet me (?:tell|show) you\b", script, re.I),
         "short_hook": len(first.split()) <= prof["max_hook_words"],
         "specific": specificity(script) >= prof["min_specificity"],
         "not_repetitive": max_similarity_found < cfg["max_script_similarity"],
@@ -192,7 +194,8 @@ def script(payload):
                       f"Hook: {HOOKS[hook]}\nStructure: {TEMPLATES[template]}\n"
                       "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
                       "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
-                      "Do not say 'in this video'. Never use em dashes or en dashes. End with one memorable closing line." + lessons_txt + feedback)
+                      "Tell the story itself: never describe the video or what the viewer will learn (no 'you'll learn', 'you'd see', 'today we'). "
+                      "Never use em dashes or en dashes. End with one memorable closing line." + lessons_txt + feedback)
             system = "You write accurate, engaging narration for short educational videos."
             if persona:
                 system += f" Your voice: {persona['style']}."
@@ -212,7 +215,8 @@ def script(payload):
                 set_status(c, pid, "storyboard", {"attempts": len(attempts)})
                 return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
             failed = [k for k, v in checks.items() if not v]
-            hints = {"specific": "name more concrete facts (names, places, numbers) from the fact sheet",
+            hints = {"no_meta_narration": "stop describing what the viewer will learn; state the facts directly as a story",
+                     "specific": "name more concrete facts (names, places, numbers) from the fact sheet",
                      "short_hook": f"make the first sentence at most {(strat.get('qa') or {}).get('max_hook_words', 25)} words",
                      "length": "stay inside the word range"}
             feedback = f"\n\nYour previous draft failed these checks: {', '.join(hints.get(k, k) for k in failed)}."

@@ -1,5 +1,5 @@
 import unittest
-from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip
+from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip, relevance
 
 CFG = {"width": 1080, "height": 1920, "fps": 30, "subtitle_margin_v": 420,
        "qa": {"lufs_min": -16.5, "lufs_max": -11.5, "true_peak_max": -1.0, "max_black_s": 0.5, "max_freeze_s": 4.0,
@@ -57,6 +57,13 @@ class Stock(unittest.TestCase):
         self.assertEqual(pick_clip(hits, set(), 5)["id"], 2)
         self.assertEqual(pick_clip(hits, {2}, 5)["id"], 4)
         self.assertIsNone(pick_clip([self.hit(1, 1920, 1080, dur=1)], set(), 5))
+
+    def test_wrong_footage_is_refused(self):
+        waterfall = {**self.hit(1, 1080, 1920), "tags": "waterfall, river, autumn"}
+        engine = {**self.hit(2, 1920, 1080), "tags": "steam engine, locomotive, machine"}
+        self.assertEqual(pick_clip([waterfall, engine], set(), 5, "old steam engine")["id"], 2)
+        self.assertIsNone(pick_clip([waterfall], set(), 5, "ancient Egyptian water clock"))
+        self.assertEqual(relevance("steam engines", "steam engine, train"), 1.0)
 
 
 if __name__ == "__main__":
