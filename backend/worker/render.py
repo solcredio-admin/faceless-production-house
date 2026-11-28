@@ -195,6 +195,24 @@ def assets(payload):
 
 # ---------- render ----------
 
+def letterbox_crop(clip):
+    """Detect black bars baked into a stock clip; returns an FFmpeg crop filter or ''."""
+    try:
+        p = subprocess.run(["ffmpeg", "-hide_banner", "-t", "4", "-i", str(clip), "-vf", "cropdetect=24:2:0", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=60)
+        found = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", p.stderr)
+        if not found:
+            return ""
+        w, h, x, y = map(int, found[-1])
+        probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                                           "-of", "json", str(clip)], capture_output=True, text=True, timeout=30).stdout)["streams"][0]
+        if w >= probe["width"] - 8 and h >= probe["height"] - 8:
+            return ""  # no meaningful bars
+        return f"crop={w}:{h}:{x}:{y},"
+    except Exception:
+        return ""
+
+
 def scene_times(scenes, words, audio_s):
     """Each scene runs from its first word's start to the next scene's first word. Pure, unit-tested."""
     starts, k = [], 0
@@ -250,11 +268,13 @@ def render(payload):
             img, _ = latest(c, pid, f"scene{sc['scene']:02d}")
             n = max(1, int(round((e - s) * fps)))
             clip = clips.get(f"scene{sc['scene']:02d}_video")
+            if not clip and sc["scene"] == 1 and clips:
+                clip = sorted(clips.items())[-1][1]  # owner: open on footage immediately; borrow a non-adjacent clip
             if clip:  # stock footage: cover-crop to 9:16, loop if short, slightly darker so subtitles stay readable
                 seg = work / f"seg{sc['scene']:02d}.mp4"
                 dim = -0.17 if sc["scene"] == 1 else -0.09  # darker under the big animated hook text
                 run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                     "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness={dim}:saturation=1.05,setsar=1,format=yuv420p",
+                     "-vf", f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness={dim}:saturation=1.05,setsar=1,format=yuv420p",
                      "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
                 segs.append(seg)
                 continue

@@ -70,7 +70,7 @@ def build(words, scenes, scene_bounds, brand, style):
     """Pure: returns ASS event tuples (style, start, end, text)."""
     first_end = next((i for i, (w, _, _) in enumerate(words) if re.search(r"[.!?]$", w)), min(len(words) - 1, 12))
     hook = words[:first_end + 1]
-    ev = hook_events(hook, scene_bounds[0][1], brand["accent"], style)
+    ev = hook_events(hook, min(scene_bounds[0][1], hook[-1][2] + 0.8), brand["accent"], style)  # clear before captions start
     k, used_until = 0, 0.0
     for sc, (a, b) in zip(scenes, scene_bounds):
         n = len(sc["narration"].split())

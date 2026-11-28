@@ -37,6 +37,7 @@ class Build(unittest.TestCase):
         ev = build(words, scenes, [(0, 2), (2, 5)], BRAND, "pop")
         styles = [e[0] for e in ev]
         self.assertEqual(styles[:2], ["Hook", "Hook"])
+        self.assertLessEqual(max(e[2] for e in ev if e[0] == "Hook"), 0.8 + 0.8)  # hook clears 0.8 s after it's spoken
         self.assertIn("Callout", styles)
         self.assertNotIn("Counter", styles)  # 37 comes 1.3 s after the callout: one graphic at a time
 
