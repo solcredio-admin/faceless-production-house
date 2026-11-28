@@ -24,10 +24,12 @@ async function sessionUser(token) {
 }
 
 // Absolute URL on the host the visitor actually used (Traefik and Caddy both send X-Forwarded-*).
+const KNOWN_HOSTS = new Set([PUBLIC_HOST, "fphouse.ts.solcredio.net"]);
+
 function here(req, path) {
-  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
-  const proto = req.headers.get("x-forwarded-proto") || "https";
-  return new URL(path, `${proto}://${host}`);
+  const fwd = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+  const host = KNOWN_HOSTS.has(fwd) ? fwd : "fphouse.ts.solcredio.net";   // never redirect to an arbitrary host
+  return new URL(path, `https://${host}`);
 }
 
 export async function proxy(req) {
