@@ -198,7 +198,7 @@ aside section { margin-top: 0; }
 /* ---------- 2.5D office ---------- */
 .floor2 { margin-top: 1rem; background: radial-gradient(ellipse at 50% 35%, #3b2554, #1c1230 70%); border: 1px solid #3b2554; border-radius: 12px; overflow: hidden; }
 .floor2 polygon { shape-rendering: crispEdges; }
-.corelabel { fill: #7c2d12; font-size: 13px; font-weight: 800; text-anchor: middle; letter-spacing: 0.04em; }
+.corelabel { fill: #fff7d6; font-size: 13px; font-weight: 800; text-anchor: middle; letter-spacing: 0.04em; paint-order: stroke; stroke: #7c2d12; stroke-width: 4px; }
 .core { animation: corepulse 3s ease-in-out infinite; }
 @keyframes corepulse { 50% { filter: brightness(1.15); } }
 .floor2 svg { width: 100%; height: auto; display: block; }

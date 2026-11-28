@@ -363,7 +363,7 @@
         {
           "title": "Animated worker office",
           "status": "done",
-          "note": "Each bot is a real worker: it works at its desk, naps in the sleeping quarters when idle, and goes to repair when it stops checking in. Live heartbeats, no AI tokens."
+          "note": "2.5D isometric office (sandstone platform, teal corridors, glowing render core). Sprite bots show emotions from live signals: focused, stressed when the queue backs up, happy after finishing, upset after a failure, asleep when idle, in repair when down."
         },
         {
           "title": "Content performance scoring",

@@ -198,14 +198,11 @@ export default function Office() {
           {/* lounge rug and repair hazard pad */}
           <polygon points={zone(9.3, 0.3, 15.8, 3.4)} fill="rgba(124,58,237,.28)" stroke="#a78bfa" strokeWidth="2" />
           <polygon points={zone(9.4, 3.6, 11.9, 5.0)} fill="rgba(232,106,95,.25)" stroke="#e86a5f" strokeWidth="2" strokeDasharray="8 5" />
-          <text x={iso(12.6, 0.3)[0]} y={iso(12.6, 0.3)[1] - 6} className="zlabel">Lounge</text>
-          <text x={iso(10.6, 3.6)[0]} y={iso(10.6, 3.6)[1] - 10} className="zlabel">Repair bay</text>
           {/* glowing render core pit with zigzag rim */}
           <polygon points={poly([p0, p1, p2, p3])} fill="url(#core)" className="core" />
           <polygon points={poly([p0, p1, [p1[0], p1[1] + 14], [p0[0], p0[1] + 14]])} fill="#e4572e" opacity=".9" />
           <polygon points={poly([p3, p0, [p0[0], p0[1] + 14], [p3[0], p3[1] + 14]])} fill="#c2410c" opacity=".9" />
           <polyline points={zig(p0, p1)} stroke="#7c2d12" strokeWidth="2" fill="none" /><polyline points={zig(p3, p0)} stroke="#7c2d12" strokeWidth="2" fill="none" />
-          <text x={iso((PIT[0] + PIT[2]) / 2, (PIT[1] + PIT[3]) / 2)[0]} y={iso((PIT[0] + PIT[2]) / 2, (PIT[1] + PIT[3]) / 2)[1] + 4} className="corelabel">Render core</text>
           {BEDS.map(([x, y], i) => (
             <g key={`b${i}`}><Box x={x} y={y} w={1.3} d={1.0} h={10} top="#f1e4d0" side="#8b5e3c" front="#a8754b" />
               <Box x={x} y={y} w={0.35} d={1.0} h={14} top="#c4b5fd" side="#7c3aed" front="#8b5cf6" /></g>))}
@@ -223,6 +220,9 @@ export default function Office() {
             ...PROPS.map(([k, x, y]) => ({ d: x + y, el: <Prop key={`p${k}${x}-${y}`} kind={k} x={x} y={y} /> })),
             ...bots.map((b) => ({ d: b.spot[0] + b.spot[1] + 0.01, el: <Bot key={b.name} b={b} /> }))]
             .sort((a, b) => a.d - b.d).map((o) => o.el)}
+          <text x={iso((PIT[0] + PIT[2]) / 2, (PIT[1] + PIT[3]) / 2)[0]} y={iso((PIT[0] + PIT[2]) / 2, (PIT[1] + PIT[3]) / 2)[1] + 30} className="corelabel">Render core</text>
+          <text x={iso(10.6, 3.6)[0]} y={iso(10.6, 3.6)[1] + 34} className="zlabel">Repair bay</text>
+          <text x={iso(12.6, 0.3)[0]} y={iso(12.6, 0.3)[1] - 6} className="zlabel">Lounge</text>
           {ROLES.map((r) => {
             const [lx, ly] = iso(r.desk[0] + 0.8, r.desk[1] + 1);
             const w = r.role.length * 7 + 16;
