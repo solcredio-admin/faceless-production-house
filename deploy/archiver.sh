@@ -50,6 +50,15 @@ while true; do
       done
       [ $new -gt 0 ] && echo "archived $pid -> $dest ($new files)"
       [ $fail = 0 ] || ok=0
+      # housekeeping: rejected/published projects leave emeruth N days after every file is verified on the NAS
+      # (approved ones stay: the publisher uploads from the local copy)
+      keep=$(q "SELECT value->>'local_keep_days_after_archive' FROM settings WHERE key='ops'"); keep=${keep:-3}
+      if [ $fail = 0 ] && { [ "$st" = rejected ] || [ "$st" = published ]; } && [ -n "$upd" ] \
+         && [ "$(date -d "$upd" +%s 2>/dev/null || echo 9999999999)" -lt "$(( $(date +%s) - keep * 86400 ))" ]; then
+        missing=0
+        for f in $(find "$src" -type f); do [ -f "$NAS/$dest/$pid${f#$src}" ] || missing=1; done
+        [ $missing = 0 ] && rm -rf "$src" && echo "local copy of $pid removed (safe on NAS: $dest/)"
+      fi
     fi
   done
   # 2) retention: drop the video files only; scripts, subtitles, metadata and notes stay

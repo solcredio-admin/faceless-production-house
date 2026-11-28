@@ -16,6 +16,7 @@ export default function RootLayout({ children }) {
           <Link href="/review">Review videos</Link>
           <Link href="/portfolio">Portfolio</Link>
           <Link href="/office">Worker office</Link>
+          <Link href="/reports">Reports</Link>
         </nav>
         {children}
       </body>

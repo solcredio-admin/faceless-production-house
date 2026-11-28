@@ -144,7 +144,7 @@ services:
     entrypoint: ["/bin/sh", "/archiver.sh"]
     volumes:
       - ./archiver.sh:/archiver.sh:ro
-      - /home/don/fphouse-data:/local:ro
+      - /home/don/fphouse-data:/local           # rw: removes local copies only after they are verified on the NAS
       - nas:/nas
     networks: [fphouse]
     mem_limit: 128m

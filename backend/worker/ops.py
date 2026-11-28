@@ -1,0 +1,146 @@
+"""Phase 8: autonomous operation. Watchdog + daily/weekly reports, all delivered to Telegram.
+
+watchdog: database, local LLM, NAS media server, emeruth disk, review storage cap, dead-lettered jobs, stalled
+          pipeline. Each problem alerts once when it opens and once when it resolves (alerts table), never spams.
+reports:  daily (production, decisions, reasons, learning, storage, cost) and weekly (adds channel verdicts,
+          best arms, throughput). Saved in `reports`, shown on the dashboard, sent to Telegram.
+"""
+import json, os, shutil, urllib.request
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from production import db
+
+DASH = os.environ.get("DASHBOARD_URL", "https://fphouse.ts.solcredio.net")
+
+
+def telegram(text):
+    import app  # reuse the worker's sender (never logs the token)
+    return app.telegram(text)
+
+
+def _probe(url, timeout=8):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status < 500
+    except urllib.error.HTTPError as e:
+        return e.code < 500
+    except Exception:
+        return False
+
+
+# ---------- watchdog ----------
+
+def checks(c, cfg):
+    """Return {key: message or None}. None = healthy. Pure apart from the probes it reads."""
+    out = {}
+    free_gb = shutil.disk_usage(os.environ.get("WORK_DIR", "/work")).free / 1e9
+    out["disk_local"] = None if free_gb >= cfg["local_min_free_gb"] else f"emeruth disk low: {free_gb:.1f} GB free (minimum {cfg['local_min_free_gb']} GB)"
+    out["llm"] = None if _probe("http://llm:8080/health") else "local LLM (llama.cpp) is not answering: scripts and titles are stalled"
+    out["media"] = None if _probe("http://media:8080/media/none") else "media server is down: review videos can't play"
+    nas = (c.execute("SELECT value FROM settings WHERE key='nas_usage'").fetchone() or [None])[0]
+    cap = c.execute("SELECT value FROM settings WHERE key='storage'").fetchone()[0]
+    if nas:
+        age = c.execute("SELECT extract(epoch FROM now() - updated_at) FROM settings WHERE key='nas_usage'").fetchone()[0]
+        out["nas_archiver"] = None if age < 900 else "archiver hasn't reported for 15+ minutes: TrueNAS may be unreachable"
+        out["review_cap"] = (f"review storage at {float(nas['review_gb']):.0f} of {cap['review_cap_gb']} GB: new productions are paused until you review"
+                             if float(nas["review_gb"]) >= 0.95 * cap["review_cap_gb"] else None)
+        out["nas_free"] = None if float(nas.get("free_pct", 100)) > cap["min_free_pct"] else f"TrueNAS share below {cap['min_free_pct']}% free"
+    dead = c.execute("SELECT count(*) FROM jobs WHERE status='dead'").fetchone()[0]
+    out["dead_jobs"] = None if dead == 0 else f"{dead} job(s) failed for good and need a human (retry from the dead-letter queue)"
+    active = c.execute("SELECT count(*) FROM channels WHERE status='active'").fetchone()[0]
+    last = c.execute("SELECT extract(epoch FROM now() - max(at)) / 3600 FROM events WHERE action='awaiting_review'").fetchone()[0]
+    stalled = active and last is not None and last > cfg["stall_hours"]
+    out["pipeline_stall"] = f"no new video reached review in {last:.1f} h" if stalled else None
+    down = [r[0] for r in c.execute("SELECT name FROM workers WHERE heartbeat_at < now() - interval '3 minutes' AND name NOT LIKE '%%-noop-%%' "
+                                    "AND name NOT LIKE '%%-sleep-%%' AND name NOT LIKE '%%-fail-%%'")]
+    out["workers_down"] = f"workers not checking in: {', '.join(down)}" if down else None
+    return out
+
+
+def transitions(current, opened):
+    """current: {key: msg|None}; opened: set of keys already open. Returns (to_open {key: msg}, to_resolve [keys]). Pure."""
+    to_open = {k: m for k, m in current.items() if m and k not in opened}
+    to_resolve = [k for k in opened if not current.get(k)]
+    return to_open, to_resolve
+
+
+def watchdog(payload):
+    with db() as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='ops'").fetchone()[0]
+        now = checks(c, cfg)
+        opened = {r[0] for r in c.execute("SELECT key FROM alerts WHERE state='open'")}
+        to_open, to_resolve = transitions(now, opened)
+        for k, m in to_open.items():
+            c.execute("INSERT INTO alerts (key, state, message) VALUES (%s,'open',%s) ON CONFLICT (key) DO UPDATE SET state='open', message=EXCLUDED.message, "
+                      "opened_at=now(), updated_at=now()", (k, m))
+            telegram(f"FPHouse alert: {m}\n{DASH}/office")
+        for k in to_resolve:
+            c.execute("UPDATE alerts SET state='resolved', updated_at=now() WHERE key=%s", (k,))
+            telegram(f"FPHouse resolved: {k.replace('_', ' ')} is back to normal")
+        return {"problems": [k for k, m in now.items() if m], "opened": list(to_open), "resolved": to_resolve}
+
+
+# ---------- reports ----------
+
+def _stats(c, since):
+    q = lambda sql, *a: c.execute(sql, a).fetchone()[0]
+    reasons = c.execute("SELECT unnest(reasons), count(*) FROM feedback WHERE created_at > %s GROUP BY 1 ORDER BY 2 DESC LIMIT 5", (since,)).fetchall()
+    return {
+        "videos_ready": q("SELECT count(*) FROM events WHERE action='awaiting_review' AND at > %s", since),
+        "approved": q("SELECT count(*) FROM feedback WHERE decision='approve' AND created_at > %s", since),
+        "revise": q("SELECT count(*) FROM feedback WHERE decision='revise' AND created_at > %s", since),
+        "rejected": q("SELECT count(*) FROM feedback WHERE decision='reject' AND created_at > %s", since),
+        "reasons": [[r, n] for r, n in reasons],
+        "waiting": q("SELECT count(*) FROM productions WHERE status='awaiting_review'"),
+        "in_production": q("SELECT count(*) FROM productions WHERE status NOT IN ('awaiting_review','approved','scheduled','published','rejected','failed')"),
+        "published": q("SELECT count(*) FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.platform<>'dryrun' AND pu.published_at > %s", since),
+        "qa_failed": q("SELECT count(*) FROM jobs WHERE kind IN ('video_qa','script') AND status IN ('dead','queued') AND error IS NOT NULL AND created_at > %s", since),
+        "topics_added": q("SELECT count(*) FROM topics WHERE created_at > %s", since),
+        "paid_ai_usd": float(q("SELECT coalesce(sum(cost_usd),0) FROM ai_usage WHERE at > %s", since)),
+        "qa_calibrations": q("SELECT count(*) FROM events WHERE action='qa_calibrated' AND at > %s", since),
+        "nas": (c.execute("SELECT value FROM settings WHERE key='nas_usage'").fetchone() or [{}])[0],
+    }
+
+
+def render_text(kind, period, s, extra=""):
+    """Plain-text report for Telegram. Pure, unit-tested."""
+    reasons = ", ".join(f"{r.replace('_', ' ')} x{n}" for r, n in s["reasons"]) or "none"
+    nas = s.get("nas") or {}
+    lines = [
+        f"FPHouse {kind} report: {period}",
+        f"Ready for review: {s['videos_ready']} (waiting now: {s['waiting']}, in production: {s['in_production']})",
+        f"Your decisions: {s['approved']} approved, {s['revise']} revise, {s['rejected']} rejected",
+        f"Top reasons: {reasons}",
+        f"Learning: {s['qa_calibrations']} QA calibration(s); {s['topics_added']} new topics researched",
+        f"Published: {s['published']}",
+        f"Storage: review {float(nas.get('review_gb', 0)):.1f} GB, approved {float(nas.get('approved_gb', 0)):.1f} GB",
+        f"Paid AI spend: ${s['paid_ai_usd']:.2f}",
+    ]
+    if extra:
+        lines.append(extra)
+    lines.append(f"Review: {DASH}/review")
+    return "\n".join(lines)
+
+
+def report(payload):
+    kind = payload["kind"]
+    with db() as c:
+        cfg = c.execute("SELECT value FROM settings WHERE key='ops'").fetchone()[0]
+        local = datetime.now(ZoneInfo(cfg["timezone"]))
+        period = local.strftime("%Y-%m-%d") if kind == "daily" else local.strftime("%G-W%V")
+        if c.execute("SELECT 1 FROM reports WHERE kind=%s AND period=%s", (kind, period)).fetchone():
+            return {"skipped": "already sent"}
+        since = c.execute("SELECT now() - %s::interval", ("1 day" if kind == "daily" else "7 days",)).fetchone()[0]
+        s = _stats(c, since)
+        extra = ""
+        if kind == "weekly":
+            verdicts = c.execute("SELECT DISTINCT ON (channel_id) channel_id, class FROM channel_reviews ORDER BY channel_id, created_at DESC").fetchall()
+            extra = "Channel verdicts: " + (", ".join(f"{ch} {cl.replace('_', ' ').lower()}" for ch, cl in verdicts) or "none yet")
+            s["verdicts"] = verdicts
+        body = render_text(kind, period, s, extra)
+        c.execute("INSERT INTO reports (kind, period, body, data) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                  (kind, period, body, json.dumps(s, default=str)))
+        c.commit()
+        telegram(body)
+        return {"kind": kind, "period": period}

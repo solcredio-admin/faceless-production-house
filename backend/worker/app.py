@@ -223,9 +223,19 @@ STAGES += [
                   "AND pu.published_at + make_interval(days => b.value::int) <= now() "
                   "AND NOT EXISTS (SELECT 1 FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket=b.key)"),
     ("portfolio", "SELECT '{}'::jsonb WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind='portfolio' AND created_at > now() - interval '24 hours')"),
+    # Phase 8: watchdog every N minutes; daily and weekly reports at local time, once per period
+    ("watchdog", "SELECT '{}'::jsonb FROM settings o WHERE o.key='ops' AND NOT EXISTS (SELECT 1 FROM jobs WHERE kind='watchdog' "
+                 "AND created_at > now() - make_interval(mins => (o.value->>'watchdog_minutes')::int))"),
+    ("report", "SELECT '{\"kind\": \"daily\"}'::jsonb FROM settings o WHERE o.key='ops' "
+               "AND extract(hour FROM now() AT TIME ZONE (o.value->>'timezone')) >= (o.value->>'daily_report_hour')::int "
+               "AND NOT EXISTS (SELECT 1 FROM reports WHERE kind='daily' AND period = to_char(now() AT TIME ZONE (o.value->>'timezone'), 'YYYY-MM-DD'))"),
+    ("report", "SELECT '{\"kind\": \"weekly\"}'::jsonb FROM settings o WHERE o.key='ops' "
+               "AND extract(isodow FROM now() AT TIME ZONE (o.value->>'timezone')) = (o.value->>'weekly_report_weekday')::int + 1 "
+               "AND extract(hour FROM now() AT TIME ZONE (o.value->>'timezone')) >= (o.value->>'weekly_report_hour')::int "
+               "AND NOT EXISTS (SELECT 1 FROM reports WHERE kind='weekly' AND period = to_char(now() AT TIME ZONE (o.value->>'timezone'), 'IYYY-\"W\"IW'))"),
 ]
 
-PRIORITY = {"analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 def feed_once():
@@ -544,6 +554,22 @@ def workers():
     return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at", "job_kind", "job_target",
                                   "job_seconds", "last_status", "last_ago_s", "queued"], r)) for r in rows],
             "jobs": q, "queued_by_kind": queued}
+
+
+@app.get("/reports", dependencies=[Depends(auth)])
+def reports(limit: int = 30):
+    with pool.connection() as c:
+        rows = c.execute("SELECT kind, period, body, created_at FROM reports ORDER BY created_at DESC LIMIT %s", (min(limit, 200),)).fetchall()
+        alerts = c.execute("SELECT key, state, message, opened_at, updated_at FROM alerts ORDER BY updated_at DESC LIMIT 20").fetchall()
+    return {"reports": [dict(zip(["kind", "period", "body", "created_at"], r)) for r in rows],
+            "alerts": [dict(zip(["key", "state", "message", "opened_at", "updated_at"], a)) for a in alerts]}
+
+
+@app.post("/reports/{kind}", dependencies=[Depends(auth)], status_code=201)
+def report_now(kind: str):
+    if kind not in ("daily", "weekly"):
+        raise HTTPException(422, "kind must be daily or weekly")
+    return create_job(JobIn(kind="report", payload={"kind": kind}))
 
 
 @app.get("/portfolio", dependencies=[Depends(auth)])

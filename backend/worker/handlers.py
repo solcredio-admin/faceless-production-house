@@ -43,4 +43,5 @@ REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "t
             "video_qa": _lazy("render", "video_qa"), "metadata": _lazy("render", "metadata"),
             "playback_check": _lazy("render", "playback_check"), "animate": _lazy("animate", "animate"),
             "schedule": _lazy("publishing", "schedule"), "publish": _lazy("publishing", "publish"), "verify": _lazy("publishing", "verify"),
-            "analytics": _lazy("analytics", "collect"), "portfolio": _lazy("analytics", "portfolio")}
+            "analytics": _lazy("analytics", "collect"), "portfolio": _lazy("analytics", "portfolio"),
+            "watchdog": _lazy("ops", "watchdog"), "report": _lazy("ops", "report")}
