@@ -203,6 +203,11 @@
           "title": "Topic approval screen",
           "status": "todo",
           "note": "Moves into the approval center (Phase 6). Until then the pipeline only uses topics scoring 70+ that passed QA, and every finished video still needs your approval."
+        },
+        {
+          "title": "Refine Phase 3 against the built system",
+          "status": "done",
+          "note": "Topic supply had run dry for 3 of 4 channels. Research now ranks fresh articles by real demand (batched pageviews) across broader, cached categories; History went from ~70 to 1,469 candidate articles."
         }
       ]
     },

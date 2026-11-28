@@ -92,3 +92,11 @@ $0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Ma
 - **Healthchecks** on the worker (`/health`) and media server, visible in Docker, Dockge and Dozzle; the watchdog remains the alerting path.
 - **No silent dead ends:** media QA runs once (deterministic), render twice; a script that fails a check on every attempt relaxes that channel's QA taste right away. The refinement found 10 videos stuck behind dead QA jobs (dark footage read as black frames, one peak overshoot, specificity on abstract topics); all were released.
 - **Acceptance test re-run under full load:** 10/10.
+
+## Research refinements (2026-11-28)
+
+- **Supply had run dry** for 3 of 4 channels: random sampling of category members picked long-tail pages that failed the audience check, and History's seeds held ~70 articles.
+- **Now:** broader seeds plus one subcategory level, category membership cached 7 days (`wiki_category_cache`), and candidates **ranked by real 60-day demand** from batched pageviews (50 articles per request). History went from ~70 to 1,469 fresh articles; a run checks 600 in ~12 requests.
+- **Pool rule fixed:** research tops up based on the same pool production draws from (QA-passed, unused, at or above the production threshold).
+- **Verified:** n8n's 06:00 run succeeded; History run scored 14 above-the-bar topics (for example Costa Concordia, 81k views).
+- **Open:** Wikipedia throttles anonymous bots; a contact in the User-Agent would lift it. Disaster topics are now common in History; consider routing them to human review for advertiser suitability.
