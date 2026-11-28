@@ -1,35 +1,41 @@
-import { Barlow_Condensed, IBM_Plex_Sans } from "next/font/google";
+import { Geist } from "next/font/google";
 import Link from "next/link";
 import { currentUser, isPublicHost } from "../lib/session";
+import NavLink from "./NavLink";
 import SignOut from "./SignOut";
 import "./globals.css";
 
-const display = Barlow_Condensed({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-display" });
-const body = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body" });
+const sans = Geist({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-sans" });
 
-export const metadata = { title: "Production House build progress" };
+export const metadata = { title: { default: "Faceless Production House", template: "%s, Faceless Production House" } };
 
 export default async function RootLayout({ children }) {
   const user = await currentUser();
   const admin = user?.role === "admin" && !(await isPublicHost());
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
+    <html lang="en" className={sans.variable}>
       <body>
-        {user && (
-          <nav className="site-nav" aria-label="Sections">
-            {admin && <Link href="/">Build progress</Link>}
-            <Link href="/review">Review videos</Link>
-            {admin && <Link href="/portfolio">Portfolio</Link>}
-            {admin && <Link href="/office">Worker office</Link>}
-            {admin && <Link href="/reports">Reports</Link>}
-            {admin && <Link href="/users">Users</Link>}
-            <span className="nav-user">
-              <Link href="/account">{user.username}</Link>
-              <SignOut />
-            </span>
+        <a className="skip" href="#content">Skip to content</a>
+        <header className="top">
+          <nav className="corner left" aria-label="Sections">
+            {user && <NavLink href="/review">Review</NavLink>}
+            {admin && <NavLink href="/portfolio">Portfolio</NavLink>}
+            {admin && <NavLink href="/accounts">Accounts</NavLink>}
+            {admin && <NavLink href="/reports">Reports</NavLink>}
           </nav>
-        )}
-        {children}
+          <Link href={admin ? "/" : "/review"} className="mark">The<br />Faceless<br />Production House</Link>
+          <nav className="corner right" aria-label="Account">
+            {admin && <NavLink href="/build">Build</NavLink>}
+            {admin && <NavLink href="/users">Users</NavLink>}
+            {user && <NavLink href="/account">{user.username}</NavLink>}
+            {user && <SignOut />}
+          </nav>
+        </header>
+        <div id="content">{children}</div>
+        <footer className="foot">
+          <span>Faceless video studio, run by bots</span>
+          <span>Self-hosted, CPU only</span>
+        </footer>
       </body>
     </html>
   );

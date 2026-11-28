@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 const DECISIONS = {
@@ -36,14 +37,14 @@ function StatusPanel({ status, statusLabel, last, labels, nextId }) {
     <section className="panel" aria-live="polite">
       <h2>{title}</h2>
       {body && <p className="note">{body}</p>}
-      {nextId ? <a className="btn" href={`/review/${nextId}`}>Review the next video</a> : <a className="btn" href="/review">Back to the queue</a>}
+      {nextId ? <Link className="btn" href={`/review/${nextId}?autoplay=1`}>Review the next video</Link> : <Link className="btn" href="/review">Back to the queue</Link>}
     </section>
   );
 }
 
 export default function ReviewForm({ id, status, statusLabel, tags, labels, nextId, last }) {
   const router = useRouter();
-  const [decision, setDecision] = useState("approve");
+  const [decision, setDecision] = useState("reject");
   const [picked, setPicked] = useState([]);
   const [notes, setNotes] = useState("");
   const [state, setState] = useState({ busy: false, error: null, done: null });
@@ -61,6 +62,8 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
     });
     const body = await res.json();
     if (!res.ok) return setState({ busy: false, error: body.error || "Couldn't save the decision.", done: null });
+    // A reject moves straight on to the next video, which starts playing by itself.
+    if (decision === "reject") return router.push(nextId ? `/review/${nextId}?autoplay=1` : "/review");
     setState({ busy: false, error: null, done: DECISIONS[decision].done });
     router.refresh();
   }
@@ -73,7 +76,7 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
       <section className="panel waiting" aria-live="polite">
         <h2>{state.done}</h2>
         <p className="note">Saved. The next batch will apply your feedback.</p>
-        {nextId ? <a className="btn" href={`/review/${nextId}`}>Next video</a> : <a className="btn" href="/review">Back to the queue</a>}
+        {nextId ? <Link className="btn" href={`/review/${nextId}?autoplay=1`}>Next video</Link> : <Link className="btn" href="/review">Back to the queue</Link>}
       </section>
     );
   }

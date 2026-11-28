@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { worker, TAG_LABELS, STATUS_LABELS } from "../../../lib/worker";
+import Player from "./Player";
 import ReviewForm from "./ReviewForm";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +11,9 @@ export async function generateMetadata({ params }) {
   return { title: `Review ${id}` };
 }
 
-export default async function ReviewPage({ params }) {
+export default async function ReviewPage({ params, searchParams }) {
   const { id } = await params;
+  const autoplay = (await searchParams)?.autoplay === "1";
   let p;
   try {
     p = await worker(`/productions/${encodeURIComponent(id)}/detail`);
@@ -35,9 +37,7 @@ export default async function ReviewPage({ params }) {
       <div className="review-grid">
         <section className="player">
           {p.video ? (
-            <video controls playsInline preload="metadata" src={`/media/${p.id}/${p.video}`}>
-              Your browser can't play this video. <a href={`/media/${p.id}/${p.video}`}>Download it</a>.
-            </video>
+            <Player src={`/media/${p.id}/${p.video}`} autoplay={autoplay} />
           ) : (
             <p className="note">No render yet.</p>
           )}
@@ -45,7 +45,7 @@ export default async function ReviewPage({ params }) {
         </section>
 
         <aside className="decide">
-          <ReviewForm id={p.id} status={p.status} statusLabel={STATUS_LABELS[p.status] || p.status} tags={p.tags} labels={TAG_LABELS}
+          <ReviewForm key={p.id} id={p.id} status={p.status} statusLabel={STATUS_LABELS[p.status] || p.status} tags={p.tags} labels={TAG_LABELS}
                       nextId={next} last={p.feedback?.[p.feedback.length - 1] || null} />
           {p.feedback?.length > 0 && (
             <section className="panel">

@@ -70,7 +70,7 @@ services:
     volumes:
       - /home/don/fphouse-data/work:/work
       - /home/don/fphouse-data/models:/models      # Kokoro + faster-whisper models (whisper caches into /models/hf)
-      - ./secrets:/secrets:ro                       # per-channel YouTube refresh tokens (chmod 600, never in git)
+      - ./secrets:/secrets                          # app keys + per-account refresh tokens, written by the Accounts page (chmod 600, never in git)
     networks: [fphouse]
     read_only: true
     tmpfs:

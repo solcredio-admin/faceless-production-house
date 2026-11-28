@@ -1,4 +1,6 @@
-import data from "../data/progress.json";
+import data from "../../data/progress.json";
+
+export const metadata = { title: "Build progress" };
 
 const LABEL = { done: "Done", doing: "In progress", todo: "To do", blocked: "Blocked", hypothesis: "Hypothesis", recommended: "Launch first", third: "Launch third", hold: "On hold", active: "Active", paused: "Paused" };
 

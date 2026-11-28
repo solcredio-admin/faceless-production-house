@@ -464,6 +464,102 @@ def users_update(uid: int, b: UserPatch, actor: str = "admin"):
     return out
 
 
+# ---------- publishing accounts (Accounts page) ----------
+import accounts as acc
+
+
+class AccountIn(BaseModel):
+    channel_id: str = Field(max_length=16)
+    platform: str = Field(max_length=16)
+    label: str | None = Field(default=None, max_length=60)
+
+
+class AccountPatch(BaseModel):
+    enabled: bool | None = None
+    privacy: str | None = None
+    label: str | None = Field(default=None, max_length=60)
+
+
+class AppKeysIn(BaseModel):
+    client_id: str = Field(min_length=4, max_length=300)
+    client_secret: str = Field(min_length=4, max_length=300)
+
+
+class OAuthIn(BaseModel):
+    state: str = Field(max_length=100)
+    code: str = Field(max_length=2000)
+
+
+def _acc(fn, *a, **k):
+    try:
+        with pool.connection() as c:
+            return fn(c, *a, **k)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/accounts", dependencies=[Depends(auth)])
+def accounts_list():
+    return _acc(acc.overview)
+
+
+@app.post("/accounts", dependencies=[Depends(auth)], status_code=201)
+def accounts_add(b: AccountIn, actor: str = "admin"):
+    def go(c):
+        aid = acc.add(c, b.channel_id, b.platform, b.label)
+        event(c, actor, "platform_account", aid, "account_added", {"channel": b.channel_id, "platform": b.platform})
+        return {"id": aid}
+    return _acc(go)
+
+
+@app.patch("/accounts/{aid}", dependencies=[Depends(auth)])
+def accounts_update(aid: int, b: AccountPatch, actor: str = "admin"):
+    def go(c):
+        acc.update(c, aid, b.enabled, b.privacy, b.label)
+        event(c, actor, "platform_account", aid, "account_updated", b.model_dump(exclude_none=True))
+        return {"ok": True}
+    return _acc(go)
+
+
+@app.delete("/accounts/{aid}", dependencies=[Depends(auth)])
+def accounts_remove(aid: int, actor: str = "admin"):
+    def go(c):
+        acc.remove(c, aid)
+        event(c, actor, "platform_account", aid, "account_removed")
+        return {"ok": True}
+    return _acc(go)
+
+
+@app.put("/accounts/apps/{platform}", dependencies=[Depends(auth)])
+def accounts_app_keys(platform: str, b: AppKeysIn, actor: str = "admin"):
+    def go(c):
+        acc.save_app_keys(platform, b.client_id, b.client_secret)
+        event(c, actor, "platform_app", platform, "app_keys_saved")
+        return {"ok": True}
+    return _acc(go)
+
+
+@app.post("/accounts/{aid}/connect", dependencies=[Depends(auth)])
+def accounts_connect(aid: int):
+    return {"url": _acc(acc.start_connect, aid)}
+
+
+@app.post("/accounts/oauth/callback", dependencies=[Depends(auth)])
+def accounts_callback(b: OAuthIn, actor: str = "admin"):
+    def go(c):
+        out = acc.finish_connect(c, b.state, b.code)
+        event(c, actor, "platform_account", out["id"], "account_connected", {"title": out["title"]})
+        return out
+    try:
+        return _acc(go)
+    except HTTPException:
+        raise
+    except Exception as e:                      # network/token errors from the platform: say so, keep the worker up
+        raise HTTPException(502, f"The platform refused the sign-in: {str(e)[:200]}")
+
+
 STAGE_ORDER = ["scripting", "storyboard", "tts", "subtitles", "assets", "animating", "rendering"]
 
 
@@ -685,8 +781,13 @@ def workers():
             "ORDER BY w.name").fetchall()
         q = dict(c.execute("SELECT status, count(*) FROM jobs GROUP BY status").fetchall())
         queued = dict(c.execute("SELECT kind, count(*) FROM jobs WHERE status='queued' GROUP BY kind").fetchall())
-    return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at", "job_kind", "job_target",
-                                  "job_seconds", "last_status", "last_ago_s", "queued", "done_kind", "done_target"], r)) for r in rows],
+        # how much each bot has finished (it dreams about this while it rests)
+        done = {w: (t, a) for w, t, a in c.execute(
+            "SELECT worker, count(*) FILTER (WHERE finished_at > now() - interval '24 hours'), count(*) FROM jobs "
+            "WHERE status='done' AND worker IS NOT NULL GROUP BY worker").fetchall()}
+    return {"workers": [{**dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at", "job_kind", "job_target",
+                                     "job_seconds", "last_status", "last_ago_s", "queued", "done_kind", "done_target"], r)),
+                         "done_today": done.get(r[0], (0, 0))[0], "done_total": done.get(r[0], (0, 0))[1]} for r in rows],
             "jobs": q, "queued_by_kind": queued}
 
 

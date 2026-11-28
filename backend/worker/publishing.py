@@ -97,11 +97,13 @@ class YouTube:
     name = "youtube"
 
     def token(self, account):
-        path = f"{SECRETS}/{account['credential_ref']}.json"  # {"refresh_token": "..."}; client id/secret come from env
-        if not (os.path.exists(path) and os.environ.get("YOUTUBE_CLIENT_ID")):
-            raise NotConfigured(f"missing {path} or YOUTUBE_CLIENT_ID/YOUTUBE_CLIENT_SECRET: run scripts/youtube_auth.py for this channel")
+        from accounts import app_keys
+        path = f"{SECRETS}/{account['credential_ref']}.json"  # {"refresh_token": "..."}; app keys come from the Accounts page (or .env)
+        keys = app_keys("youtube")
+        if not (os.path.exists(path) and keys):
+            raise NotConfigured(f"missing {path} or YouTube app keys: connect this account on the Accounts page")
         rt = json.load(open(path))["refresh_token"]
-        body = urllib.parse.urlencode({"client_id": os.environ["YOUTUBE_CLIENT_ID"], "client_secret": os.environ["YOUTUBE_CLIENT_SECRET"],
+        body = urllib.parse.urlencode({"client_id": keys["client_id"], "client_secret": keys["client_secret"],
                                        "refresh_token": rt, "grant_type": "refresh_token"}).encode()
         return _json(urllib.request.Request("https://oauth2.googleapis.com/token", body))[0]["access_token"]
 
