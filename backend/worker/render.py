@@ -82,13 +82,19 @@ UA = {"User-Agent": "FPHouse/1.0 (+video research)"}  # Pixabay's Cloudflare blo
 STOPWORDS = {"a", "an", "the", "of", "and", "in", "on", "with", "for", "to", "at", "old", "new"}
 
 
+def stem(w):
+    for suf in ("ing", "ed", "es", "s"):
+        if len(w) > len(suf) + 3 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
 def relevance(query, tags):
-    """Share of meaningful query words found in the clip's Pixabay tags (prefix match handles plurals). Pure."""
+    """Share of meaningful query words whose stem appears among the clip's Pixabay tag stems. Pure, unit-tested."""
     q = [w for w in re.findall(r"[a-z]+", query.lower()) if w not in STOPWORDS and len(w) > 2]
-    t = re.findall(r"[a-z]+", (tags or "").lower())
-    if not q:
-        return 0.0
-    return sum(1 for w in q if any(x.startswith(w[:5]) or w.startswith(x[:5]) for x in t if len(x) > 2)) / len(q)
+    t = [x for x in re.findall(r"[a-z]+", (tags or "").lower()) if len(x) > 2]
+    same = lambda a, b: a == b or stem(a) == stem(b) or (min(len(a), len(b)) >= 4 and abs(len(a) - len(b)) <= 2 and (a.startswith(b) or b.startswith(a)))
+    return sum(1 for w in q if any(same(w, x) for x in t)) / len(q) if q else 0.0
 
 
 def pick_clip(hits, used, min_s, query="", min_relevance=0.5):
@@ -144,7 +150,7 @@ def stock_clip(c, pid, sc, used, fallbacks, dur, category=None):
     if not key:
         return None
     import hashlib, urllib.request
-    queries = [sc.get("asset_query", ""), sc.get("keyword_query", "")]  # no generic fallbacks: wrong footage is worse than a branded card
+    queries = [sc.get("asset_query", "")]  # the LLM's concrete footage search only: wrong footage is worse than a branded card
     for q in [x for x in dict.fromkeys(queries) if x and len(x) > 2]:
         try:
             hits = pixabay_search(c, key, q, category).get("hits", [])
@@ -246,7 +252,7 @@ def ass_subtitles(cues_words, brand, cfg):
     for cue in cues_words:
         start, end = cue[0][1], max(cue[-1][2], cue[0][1] + 0.8)
         text = " ".join(w for w, _, _ in cue)
-        bw, bh = int(len(text) * SUB_SIZE * 0.6) + 56, int(SUB_SIZE * 1.5)  # DejaVu Bold averages ~0.6 em per char
+        bw, bh = int(len(text) * SUB_SIZE * 0.53) + 48, int(SUB_SIZE * 1.5)  # DejaVu Sans Bold averages ~0.53 em per char
         x0, y0, r = (W - bw) // 2, H - mv - bh + 12, 22
         box = (f"{{\\p1}}m {x0 + r} {y0} l {x0 + bw - r} {y0} b {x0 + bw} {y0} {x0 + bw} {y0} {x0 + bw} {y0 + r} "
                f"l {x0 + bw} {y0 + bh - r} b {x0 + bw} {y0 + bh} {x0 + bw} {y0 + bh} {x0 + bw - r} {y0 + bh} "

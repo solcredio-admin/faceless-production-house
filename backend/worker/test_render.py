@@ -65,6 +65,8 @@ class Stock(unittest.TestCase):
         self.assertEqual(pick_clip([waterfall, engine], set(), 5, "old steam engine")["id"], 2)
         self.assertIsNone(pick_clip([waterfall], set(), 5, "ancient Egyptian water clock"))
         self.assertEqual(relevance("steam engines", "steam engine, train"), 1.0)
+        self.assertEqual(relevance("kill switch stopped", "flower, stop, nature"), 0.0)   # loose prefixes don't count
+
 
 
 if __name__ == "__main__":
