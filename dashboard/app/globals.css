@@ -196,10 +196,14 @@ aside section { margin-top: 0; }
 @keyframes typing { from { transform: translateY(0); } to { transform: translateY(-3px); } }
 @keyframes float { from { opacity: 0.2; translate: 0 4px; } to { opacity: 1; translate: 0 -6px; } }
 /* ---------- 2.5D office ---------- */
-.floor2 { margin-top: 1rem; background: radial-gradient(ellipse at 50% 40%, #2b3846, #1b242e); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.floor2 { margin-top: 1rem; background: radial-gradient(ellipse at 50% 35%, #3b2554, #1c1230 70%); border: 1px solid #3b2554; border-radius: 12px; overflow: hidden; }
+.floor2 polygon { shape-rendering: crispEdges; }
+.corelabel { fill: #7c2d12; font-size: 13px; font-weight: 800; text-anchor: middle; letter-spacing: 0.04em; }
+.core { animation: corepulse 3s ease-in-out infinite; }
+@keyframes corepulse { 50% { filter: brightness(1.15); } }
 .floor2 svg { width: 100%; height: auto; display: block; }
-.zlabel { fill: var(--mute); font-size: 13px; font-weight: 600; text-anchor: middle; }
-.dlabel { fill: #9fb0c0; font-size: 12px; font-weight: 600; }
+.zlabel { fill: #f6e7ff; font-size: 13px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #3b2554; stroke-width: 3px; }
+.dlabel { fill: #4a2a44; font-size: 12px; font-weight: 700; }
 .bot2 { transition: transform 1.8s ease-in-out; }
 .bot2 .sprite { transform-box: fill-box; transform-origin: 50% 100%; }
 .m-focused .sprite, .m-intense .sprite { animation: bob 1.4s ease-in-out infinite; }
