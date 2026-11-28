@@ -621,6 +621,17 @@
   },
   "findings": [
     {
+      "area": "Quality changes from your reviews",
+      "items": [
+        "\"Opening is slow, header titles wrong, header only at the start then animate from the script\" (P-0001): the hook now builds word by word as it's spoken, there are no static headers, pauses are shorter, and the hook is bigger.",
+        "\"Header not aligned with the text; visuals must match the topic\" (P-0008): the local LLM writes a concrete footage search per scene, and clips are used only when their tags match. Otherwise a branded card, never random footage.",
+        "\"Start the video with graphics and footage immediately\" (P-0012, boring topic): the first frame is matching footage with the animated hook on top, and similar topics now rank lower in that channel.",
+        "\"No em dashes in subtitles\": removed from scripts, subtitles, karaoke and animations.",
+        "From my own quality pass: banned meta narration (\"you'll learn…\"), boxed subtitles over footage, no duplicate captions during the hook, bitrate capped at 8 Mbit/s (119 MB → 40 MB), list articles never scripted.",
+        "Every unreviewed video was re-made with these changes before reaching your queue."
+      ]
+    },
+    {
       "area": "Analytics and portfolio (Phase 7)",
       "items": [
         "The analytics pipeline is built and tested, but has no data yet because nothing is published. The Portfolio page says so instead of guessing.",
