@@ -203,7 +203,7 @@ aside section { margin-top: 0; }
 @keyframes corepulse { 50% { filter: brightness(1.15); } }
 .floor2 svg { width: 100%; height: auto; display: block; }
 .zlabel { fill: #f6e7ff; font-size: 13px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #3b2554; stroke-width: 3px; }
-.dlabel { fill: #4a2a44; font-size: 12px; font-weight: 700; }
+.dlabel { fill: #f6e7ff; font-size: 11px; font-weight: 700; text-anchor: middle; }
 .bot2 { transition: transform 1.8s ease-in-out; }
 .bot2 .sprite { transform-box: fill-box; transform-origin: 50% 100%; }
 .m-focused .sprite, .m-intense .sprite { animation: bob 1.4s ease-in-out infinite; }
@@ -212,7 +212,7 @@ aside section { margin-top: 0; }
 .m-stressed .sprite { animation: shake 0.35s linear infinite; }
 .m-happy .sprite { animation: hop 0.9s ease-out infinite; }
 .m-upset .sprite { animation: stomp 0.6s ease-in-out infinite; }
-.m-sleepy .sprite { transform: rotate(-78deg) translate(10px, 6px); }
+.m-sleepy .sprite { transform-origin: 50% 70%; transform: rotate(-72deg) scale(.82); }
 .m-broken .sprite { transform: rotate(14deg); animation: twitch 2.2s infinite; }
 .led { animation: led 1.6s infinite; }
 .sweat { animation: drip 1.1s ease-in infinite; }

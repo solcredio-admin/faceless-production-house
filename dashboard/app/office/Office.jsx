@@ -126,11 +126,14 @@ function Bot({ b }) {
         {b.mood === "broken" && <g className="spark" stroke="#facc15" strokeWidth="2"><path d="M20,-70 l6,-6 M22,-60 l8,0 M20,-50 l6,6" /></g>}
         {b.mood === "happy" && <g className="stars" fill="#fde047"><path d="M-24,-74 l2,5 5,0 -4,3 2,5 -5,-3 -5,3 2,-5 -4,-3 5,0z" /><path d="M22,-82 l1.5,4 4,0 -3,2.4 1.5,4 -4,-2.4 -4,2.4 1.5,-4 -3,-2.4 4,0z" /></g>}
       </g>
-      <g className="bubble" transform="translate(22,-96)">
-        <rect x="-4" y="-18" width="30" height="24" rx="10" fill="#f8fafc" />
-        <text x="11" y="0" textAnchor="middle" fontSize="15">{b.face}</text>
-        {b.mood === "sleepy" && <text className="zzz2" x="34" y="-10" fill="#c4b5fd" fontSize="14" fontWeight="700">z z</text>}
-      </g>
+      {b.mood === "sleepy" ? (
+        <text className="zzz2" x="14" y="-34" fill="#e9d5ff" fontSize="13" fontWeight="800">z z</text>
+      ) : (
+        <g className="bubble" transform="translate(22,-96)">
+          <rect x="-4" y="-18" width="30" height="24" rx="10" fill="#f8fafc" />
+          <text x="11" y="0" textAnchor="middle" fontSize="15">{b.face}</text>
+        </g>
+      )}
     </g>
   );
 }
@@ -155,7 +158,7 @@ export default function Office() {
     const m = mood(w);
     const spot = m.mood === "broken" ? REPAIR[fix++ % REPAIR.length]
       : w.state === "working" || m.mood === "happy" || m.mood === "upset" ? [r.desk[0] + 0.8, r.desk[1] + 1.25]
-      : BEDS[bed++ % BEDS.length];
+      : (([bx, by]) => [bx + 0.65, by + 0.5])(BEDS[bed++ % BEDS.length]);
     return { ...w, ...r, ...m, spot };
   }).filter(Boolean).sort((a, b) => (a.spot[0] + a.spot[1]) - (b.spot[0] + b.spot[1]));
 
@@ -196,7 +199,7 @@ export default function Office() {
           <polygon points={zone(9.3, 0.3, 15.8, 3.4)} fill="rgba(124,58,237,.28)" stroke="#a78bfa" strokeWidth="2" />
           <polygon points={zone(9.4, 3.6, 11.9, 5.0)} fill="rgba(232,106,95,.25)" stroke="#e86a5f" strokeWidth="2" strokeDasharray="8 5" />
           <text x={iso(12.6, 0.3)[0]} y={iso(12.6, 0.3)[1] - 6} className="zlabel">Lounge</text>
-          <text x={iso(10.6, 3.6)[0] - 34} y={iso(10.6, 3.6)[1] + 4} className="zlabel">Repair</text>
+          <text x={iso(10.6, 3.6)[0]} y={iso(10.6, 3.6)[1] - 10} className="zlabel">Repair bay</text>
           {/* glowing render core pit with zigzag rim */}
           <polygon points={poly([p0, p1, p2, p3])} fill="url(#core)" className="core" />
           <polygon points={poly([p0, p1, [p1[0], p1[1] + 14], [p0[0], p0[1] + 14]])} fill="#e4572e" opacity=".9" />
@@ -213,7 +216,6 @@ export default function Office() {
               <g key={r.role}>
                 <Box x={r.desk[0]} y={r.desk[1]} top="#b97a45" side="#6e4222" front="#8a552c" />
                 <rect x={mx - 16} y={my - 38} width="32" height="22" rx="3" fill={busy ? r.color : "#0f172a"} opacity={busy ? 0.9 : 1} stroke="#64748b" className={busy ? "screen on" : "screen"} />
-                <text x={iso(r.desk[0], r.desk[1] + 1)[0] - 10} y={iso(r.desk[0], r.desk[1] + 1)[1] + 38} className="dlabel">{r.role}</text>
               </g>
             );
           })}
@@ -221,6 +223,16 @@ export default function Office() {
             ...PROPS.map(([k, x, y]) => ({ d: x + y, el: <Prop key={`p${k}${x}-${y}`} kind={k} x={x} y={y} /> })),
             ...bots.map((b) => ({ d: b.spot[0] + b.spot[1] + 0.01, el: <Bot key={b.name} b={b} /> }))]
             .sort((a, b) => a.d - b.d).map((o) => o.el)}
+          {ROLES.map((r) => {
+            const [lx, ly] = iso(r.desk[0] + 0.8, r.desk[1] + 1);
+            const w = r.role.length * 7 + 16;
+            return (
+              <g key={`l${r.role}`} transform={`translate(${lx},${ly + 26})`}>
+                <rect x={-w / 2} y="-12" width={w} height="18" rx="6" fill="#2a1a3e" opacity=".85" />
+                <text x="0" y="1" className="dlabel">{r.role}</text>
+              </g>
+            );
+          })}
         </svg>
       </div>
       <ul className="legend">
