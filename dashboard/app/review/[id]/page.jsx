@@ -41,7 +41,7 @@ export default async function ReviewPage({ params }) {
           ) : (
             <p className="note">No render yet.</p>
           )}
-          <p className="note">Playback from TrueNAS was verified before this video entered the queue.</p>
+          {p.status === "awaiting_review" && <p className="note">Playback from TrueNAS was verified before this video entered the queue.</p>}
         </section>
 
         <aside className="decide">

@@ -118,6 +118,9 @@ aside section { margin-top: 0; }
 .site-nav { max-width: 76rem; margin: 0 auto; padding: 0.5rem 1.5rem 0; display: flex; gap: 1.5rem; font-weight: 600;
   overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }   /* scrolls on its own; never widens the page */
 .site-nav::-webkit-scrollbar { display: none; }
+@media (max-width: 720px) {   /* fade the edge so it's clear the tabs continue */
+  .site-nav { mask-image: linear-gradient(to right, #000 85%, transparent); -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); }
+}
 .site-nav a { flex: none; white-space: nowrap; padding: 0.6rem 0; }
 .site-nav a { text-decoration: none; color: var(--mute); }
 .site-nav a:hover { color: var(--chalk); }
