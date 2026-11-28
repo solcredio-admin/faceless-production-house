@@ -38,3 +38,14 @@
 
 - Worker API: token auth (`Authorization: Bearer`), plus Traefik rate-limit middleware if it is ever routed.
 - n8n webhook nodes: header auth.
+
+## As built (refined 2026-11-28)
+
+- **Browser-facing:** only the dashboard (`127.0.0.1:3022`) and the media server (`127.0.0.1:3024`), both behind Traefik with `tailnet-only`. Nothing FPHouse is on the public Caddy.
+- **Worker API:** bound to emeruth's tailnet address only, bearer token compared in constant time. The dashboard calls it server-side, so the token never reaches the browser.
+- **Media server:** nginx-unprivileged, read-only root and NAS mount, regex allowlist (`P-YYYY-MM-NNNN/(renders|subtitles|assets)/*.mp4|vtt|png`); everything else returns 404, and traversal was tested.
+- **Containers:** read-only root filesystems, `cap_drop: ALL`, `no-new-privileges`, memory caps; the worker's `/tmp` allows exec only because Kokoro's espeak loader needs it.
+- **Secrets:** emeruth `~/compose/fphouse/.env` (chmod 600) holds DB, worker, Telegram, n8n API, Pixabay and (later) YouTube client secrets; per-channel YouTube refresh tokens go in `secrets/` (chmod 700, mounted read-only). Never in git (`.gitignore` covers `.env*`, `secrets/`, `.n8n-state.json`) and never in the vault.
+- **Integrity:** approvals store the sha256 of the exact render and metadata; the publisher refuses changed files. `publications` is unique per (production, account).
+- **Telegram:** outbound only; the bot token is never logged (errors log the exception type only).
+- **Public repo caveat:** the repo is public, so `docs/INFRASTRUCTURE.md` (internal IPs and host roles) is kept out of git.

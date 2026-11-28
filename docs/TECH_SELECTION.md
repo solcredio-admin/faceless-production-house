@@ -1,4 +1,8 @@
-# Technology selection (measured on emeruth, 5 vCPU i5-8400, 2026-11-28)
+# Technology selection
+
+> Refined 2026-11-28 after building everything: see **As built** at the end for what changed and the real production numbers. The benchmark sections below are the original Phase 1 evidence.
+
+## Phase 1 benchmarks (emeruth, 5 vCPU i5-8400)
 
 All numbers are single runs on a shared host. They're good enough to size the system, not to split hairs.
 
@@ -68,3 +72,41 @@ Because we know the script, the subtitle step aligns ASR word timings to the **s
 | **Total** | **~6 min of CPU** |
 
 A long-form 8-minute video is roughly 20–30 min of CPU. **Practical daily capacity while leaving headroom for other services: ~10 Shorts + 3 long-form**, more than the 4-channel experiment needs. The limit is human review time, not compute.
+
+## As built (refined 2026-11-28)
+
+### Decisions that changed
+
+| Phase 1 plan | As built | Why |
+|---|---|---|
+| A/B Qwen3 4B vs Gemma 3 4B for scripts | **Qwen3 4B** only, plus a persona per channel (style + temperature) | Better instruction following; personas provide variety. A writer A/B is still open (see below). |
+| Scenes of ~22 words | **One scene per sentence** | Owner feedback: footage must follow the speech. |
+| Generated visuals; stock "later" | **Pixabay clips when their tags match the LLM's footage search**, otherwise a branded card | Owner feedback: visuals must match the context; wrong footage is worse than none. |
+| Whisper `base.en` as is | base.en + **1 s silence padding** + dash/apostrophe-aware alignment | Whisper dropped the last words of abrupt audio. |
+| Kokoro whole script | **Per sentence**, 0.15 s pauses | Long inputs truncate; the opening felt slow. |
+| x264 CRF only | CRF 21 + **8 Mbit/s cap** | Stock footage reached 16 Mbit/s (119 MB per Short). |
+| Remotion for motion graphics | **ASS animation layer** in the same FFmpeg pass (word-synced hook, callouts, counters) | Zero extra CPU; no headless Chromium. |
+| Redis "if needed" | Not needed | Postgres `SKIP LOCKED` handles hundreds of jobs per hour. |
+
+### Measured in production (last 6 hours of the stress test)
+
+| Stage | Avg | p90 |
+|---|---|---|
+| Script (fact sheet + LLM + QA) | 96 s | 140 s |
+| Render | 40 s | 54 s |
+| Voice (Kokoro) | 27 s | 31 s |
+| Footage (Pixabay, cached) | 14 s | 18 s |
+| Storyboard (incl. LLM footage queries) | 13 s | 21 s |
+| Playback check from TrueNAS | 13 s | 21 s |
+| Titles | 10 s | 14 s |
+| Subtitles | 6 s | 7 s |
+| Media QA | 6 s | 8 s |
+| Research (per channel) | 6 min | 10 min |
+
+Average finished Short: **13 MB**, 55–60 s. LLM memory peaks at ~6 GiB (cap raised to 7.5 GiB on 2026-11-28 after it hit the old 6 GiB limit).
+
+### Still open
+
+- **Writer A/B** (Qwen3 4B vs Gemma 3 4B) on real fact sheets, judged by your review outcomes: needs ~20 reviewed videos per arm.
+- **Music:** no licensed library yet; videos are narration only.
+- **Long-form 16:9** format: research and scripts support it; templates are not built.

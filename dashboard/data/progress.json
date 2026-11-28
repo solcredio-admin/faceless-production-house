@@ -38,7 +38,7 @@
         {
           "title": "Inspect emeruth",
           "status": "done",
-          "note": "i5-8400, 5 vCPU, AVX2 (no AVX-512), 17 GiB RAM, 107 GB disk; writes 79 MB/s. Runs n8n (SQLite) and Traefik v3.7. Now 36 GB free and 9 GiB RAM available with the FPHouse stack and LLM running."
+          "note": "i5-8400, 5 vCPU, AVX2 (no AVX-512), 17 GiB RAM, 107 GB disk. With the full FPHouse stack: ~30 GB free, ~8 GiB RAM available; load 6–8 under the stress test."
         },
         {
           "title": "Free resources on emeruth",
@@ -52,8 +52,8 @@
         },
         {
           "title": "Inspect TrueNAS storage and network throughput",
-          "status": "doing",
-          "note": "Found at 10.10.1.29: gigabit, 0.5 ms. SMB open, NFS off. A share is needed before the throughput test."
+          "status": "done",
+          "note": "NFS share for emeruth only: 102 MB/s write, 112 MB/s read (full gigabit)."
         },
         {
           "title": "Benchmark FFmpeg encoding per candidate render host",
@@ -88,7 +88,7 @@
         {
           "title": "Write architecture, technology selection and security plan",
           "status": "done",
-          "note": "docs/ARCHITECTURE.md, TECH_SELECTION.md, SECURITY.md"
+          "note": "Refined after the build: ARCHITECTURE.md now describes the as-built system; TECH_SELECTION, SECURITY and API_INTEGRATIONS gained 'As built' sections with measured numbers."
         },
         {
           "title": "Propose database schema",
@@ -104,6 +104,11 @@
           "title": "Get architecture approval",
           "status": "done",
           "note": "Approved 2026-11-28: everything on emeruth plus TrueNAS, existing n8n, Postgres job queue, CPU-only models."
+        },
+        {
+          "title": "Refine Phase 1 against the built system",
+          "status": "done",
+          "note": "Docs updated with real measurements. Found and fixed: the local LLM was pinned at its 6 GiB memory cap (now 7.5 GiB)."
         }
       ]
     },
@@ -434,22 +439,22 @@
     {
       "id": "CH01",
       "name": "Applied AI and technology",
-      "status": "hold"
+      "status": "active"
     },
     {
       "id": "CH02",
       "name": "Business and financial education",
-      "status": "third"
+      "status": "active"
     },
     {
       "id": "CH03",
       "name": "Science and engineering",
-      "status": "recommended"
+      "status": "active"
     },
     {
       "id": "CH04",
       "name": "History and documentaries",
-      "status": "recommended"
+      "status": "active"
     }
   ],
   "workflows": [
@@ -603,7 +608,19 @@
     "New channels need no redesign",
     "New platforms plug in as independent adapters"
   ],
-  "criteriaMet": [],
+  "criteriaMet": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    9,
+    13,
+    14,
+    15
+  ],
   "targets": [
     {
       "label": "30–45 days",
@@ -736,7 +753,7 @@
     {
       "area": "Strategy",
       "items": [
-        "All four channels are active, each capped at 2 videos in flight so review keeps up.",
+        "All four channels are active. The stress test allows up to 40 videos in progress per channel; normal pace is 2.",
         "Make long-form 16:9 from the start and cut Shorts from the same research (long-form format still to build).",
         "Cost per 30 videos: about $0 in cash and under $1 of electricity."
       ]

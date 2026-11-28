@@ -80,7 +80,8 @@ details[open] .ph-num { color: var(--tally); }
 .s-done { color: var(--go); }
 .s-doing { color: var(--tally); }
 .s-todo, .s-hypothesis, .s-hold { color: var(--mute); }
-.s-recommended { color: var(--go); }
+.s-recommended, .s-active { color: var(--go); }
+.s-paused { color: var(--stop); }
 .s-third { color: var(--tally); }
 .s-blocked { color: var(--stop); }
 

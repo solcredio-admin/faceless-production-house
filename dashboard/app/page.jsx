@@ -1,6 +1,6 @@
 import data from "../data/progress.json";
 
-const LABEL = { done: "Done", doing: "In progress", todo: "To do", blocked: "Blocked", hypothesis: "Hypothesis", recommended: "Launch first", third: "Launch third", hold: "On hold" };
+const LABEL = { done: "Done", doing: "In progress", todo: "To do", blocked: "Blocked", hypothesis: "Hypothesis", recommended: "Launch first", third: "Launch third", hold: "On hold", active: "Active", paused: "Paused" };
 
 const count = (tasks, s) => tasks.filter((t) => t.status === s).length;
 

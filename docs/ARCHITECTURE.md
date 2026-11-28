@@ -1,104 +1,84 @@
-# Architecture proposal v1 (awaiting approval)
+# Architecture (as built, 2026-11-28)
 
-Nothing in this document is installed yet, except the progress dashboard.
+This replaces the Phase 1 proposal; the decisions held, and the details below are what actually runs. The proposal's reasoning is in git history (`git log -- docs/ARCHITECTURE.md`).
 
-## One-paragraph summary
+## In one paragraph
 
-Everything runs on **emeruth**, plus **TrueNAS** for the archive. The **existing n8n** orchestrates. A new **FPHouse stack** of three containers (Postgres, a Python worker/API, and the Next.js dashboard) does the work. Workers are CPU-only: llama.cpp (4B models), Kokoro/Piper TTS, faster-whisper and FFmpeg run inside the worker container, one heavy job at a time. Postgres is the source of truth and also the job queue. Files live on emeruth scratch while being made and move to TrueNAS after approval. Only the dashboard is reachable in a browser, and only on the tailnet.
+Everything runs on **emeruth**, plus **TrueNAS** as the archive. A single Python **worker** holds the job queue (Postgres, `SKIP LOCKED`) and a **feeder** that, every 5 minutes, queues work for any stage whose input pool has items. Stages run around the clock and each fills the pool the next one pulls from. CPU-heavy stages share one runner so they never compete for the 5 cores. The local **LLM** (llama.cpp, Qwen3 4B) writes scripts from verified fact sheets. **Kokoro** speaks, **faster-whisper** times the subtitles, and **FFmpeg** renders with an ASS animation layer. Finished videos go to TrueNAS, are **test-played from the NAS**, then wait for a human in the **approval center**. Approved videos are scheduled and published through per-platform adapters (YouTube built; dry run on). Reviews and, later, analytics feed a learning loop that changes the next batch. **n8n** is the backup scheduler; a watchdog and daily/weekly reports go to Telegram.
 
 ## Diagram
 
 ```mermaid
 flowchart LR
-  subgraph tailnet["Tailscale / LAN only"]
-    subgraph emeruth["emeruth (VM on calveron, 5 vCPU, 17 GiB)"]
-      N8N["n8n (existing)<br/>schedules + workflows"]
-      API["fphouse-worker<br/>FastAPI + job loop<br/>llama.cpp · Kokoro · Piper<br/>faster-whisper · FFmpeg"]
-      PG[("fphouse-db<br/>Postgres 17<br/>data + job queue")]
-      DASH["fphouse-dashboard<br/>Next.js: progress, review,<br/>approval, analytics"]
-      SCR[/"/srv/fphouse/work<br/>scratch"/]
-      TR["Traefik (existing)"]
-    end
-    NAS[("TrueNAS 10.10.1.29<br/>/content-production archive")]
+  subgraph emeruth["emeruth (Hyper-V VM on calveron · 5 vCPU · 17 GiB)"]
+    direction TB
+    FEED["feeder (every 5 min)<br/>queues the next stage when its pool has work"]
+    W["fphouse-worker<br/>FastAPI + job runners"]
+    PG[("fphouse-db · Postgres 17<br/>data · job queue · audit log")]
+    LLM["llm · llama.cpp<br/>Qwen3 4B Q4 (private)"]
+    MEDIA["media · nginx (read-only NAS)"]
+    ARCH["archiver<br/>verified copies · retention · housekeeping"]
+    BK["backup · nightly pg_dump"]
+    DASH["dashboard · Next.js"]
+    N8N["n8n (existing)<br/>06:00 backup trigger"]
+    TR["Traefik (existing)<br/>*.ts.solcredio.net · tailnet-only"]
   end
-  YT["YouTube Data +<br/>Analytics APIs"]
-  SRC["Research sources<br/>YouTube API · RSS · Wikipedia<br/>Pexels · Pixabay"]
-  TG["Telegram"]
-  YOU(("You<br/>desktop / phone"))
+  NAS[("TrueNAS · FPHouse share<br/>review/ approved/ rejected/ published/ backups/")]
+  EXT["Wikipedia · RSS · Pixabay<br/>YouTube APIs (when accounts exist)"]
+  TG["Telegram bot"]
+  YOU(("You"))
 
-  N8N -- "POST /jobs, poll status" --> API
-  API <--> PG
-  DASH <--> PG
-  DASH -- "approve → webhook" --> N8N
-  API --> SCR
-  API -- "archive after approval" --> NAS
-  API --> SRC
-  N8N -- "upload, schedule, stats" --> YT
-  N8N --> TG
-  YOU -- "https://fphouse.ts.solcredio.net" --> TR --> DASH
-  TG -. "review link" .-> YOU
+  FEED --> W
+  W <--> PG
+  W -- "script, titles, footage queries" --> LLM
+  W --> EXT
+  ARCH --> NAS
+  MEDIA --> NAS
+  W -- "playback check" --> MEDIA
+  DASH -- "worker API" --> W
+  N8N --> W
+  W --> TG
+  YOU --> TR --> DASH
+  TR -- "/media/*" --> MEDIA
+  BK --> ARCH
 ```
 
-## Where each component runs
+## Pipeline (production statuses)
 
-| Component | Machine | Docker? | Notes |
-|---|---|---|---|
-| A. Orchestration | emeruth: existing **n8n** | already Docker | Add workflows only. No n8n config change. |
-| B. Research & data collection | emeruth: fphouse-worker (`research` jobs) | yes | API polling, scoring, dedupe in Python. |
-| C. Local AI inference | emeruth: fphouse-worker (`llm` jobs, llama.cpp) | yes | One model in RAM at a time (≤ 5 GiB). |
-| D. TTS | emeruth: fphouse-worker (`tts` jobs) | yes | Kokoro default, Piper fallback. |
-| E. Rendering | emeruth: fphouse-worker (`render` jobs) | yes | FFmpeg. Concurrency 1 (2 only if load allows). |
-| F. Database | emeruth: **new fphouse-db** | yes | Not shared with other apps. Nightly dump to NAS. |
-| G. File storage | emeruth scratch + **TrueNAS** archive | n/a | Needs an NFS or SMB share created on TrueNAS. |
-| H. Dashboard & analytics | emeruth: fphouse-dashboard | yes (running) | Traefik `tailnet-only`. |
+`scripting → storyboard → tts → subtitles → assets → animating → rendering → video_qa → metadata → staging → awaiting_review → approved → scheduled → published` (or `rejected` / `failed`).
 
-Why not a separate VM: calveron is a 6-core i5-8400 and emeruth already has 5 cores. A second VM adds no CPU. If isolation is ever needed, give the worker container a CPU quota instead.
-
-## Recurring costs
-
-| Item | Cost |
-|---|---|
-| All software (n8n, Postgres, llama.cpp, Kokoro, Piper, faster-whisper, FFmpeg, Next.js) | $0, self-hosted, open source |
-| YouTube Data/Analytics API, Pexels, Pixabay, Wikipedia, Telegram | $0 (free tiers) |
-| Paid LLM | $0 by default |
-| Music | $0: YouTube Audio Library and Pixabay Music (licences logged per file) |
-| Electricity (marginal) | Assumption: +40 W for ~3 h/day ≈ 3.6 kWh/month. At about ₱12/kWh that's ~₱45 (~$0.80) a month. Replace with your real rate. |
-| **Estimated cost per 30 videos** | **≈ $0 cash + < $1 electricity** |
-
-The real cost is **your review time**: about 3–5 minutes per Short and 10–15 minutes per long-form video.
-
-## Resource requirements (fphouse stack on emeruth)
-
-| | Idle | Peak (one heavy job) |
+| Stage | What it does | Gate |
 |---|---|---|
-| CPU | ~0 | 5 cores for 1–6 min per job |
-| RAM | ~0.5 GiB (Postgres + API + dashboard) | +5 GiB with a 4B model loaded |
-| GPU | none | none |
-| emeruth disk | ~3 GB (images + models) | +5 GB scratch for in-flight projects |
-| TrueNAS | grows ~0.15 GB per Short, ~1–2 GB per long-form | 80 Shorts + 20 long-form/month ≈ **30–50 GB/month** |
+| research → topic_qa | Wikipedia categories + strict RSS, pageview demand, trigram dedupe | Topic QA (audience, material, sensitivity, advertiser fit, list articles) |
+| start_production | Best QA-passed topic ≥ threshold; bandit picks template, hook, persona, voice speed | Active channel, in-flight cap, NAS review cap |
+| script | Fact sheet from sources → LLM (persona + lessons from reviews) | Script QA: length, numbers traceable, no markup / meta narration / dashes, hook length, specificity, similarity |
+| storyboard | One scene per sentence; LLM writes a concrete footage search per scene | |
+| tts → subtitles | Kokoro per sentence; Whisper timings aligned to the script text | Sync ≥ 90%, inside audio, reading speed |
+| assets → animating | Pixabay clips only when tags match; branded card otherwise; word-synced hook, callouts, counters | Pixabay compliance (24 h cache, rate limits) |
+| rendering → video_qa | FFmpeg 1080×1920, 8 Mbit/s cap, −14 LUFS, boxed karaoke subtitles | Media QA: size, aspect + square pixels, fps, duration, audio, loudness, peak, black/frozen frames |
+| metadata → staging | Titles (LLM), description with sources + credits, hashtags | Playback check: streamed from the NAS, sha256 matches |
+| awaiting_review | Approval center; Telegram sends the video and a review link | Human decision, bound to file hashes |
+| schedule → publish → verify | Next free slot; hash check before upload; adapter; status check | Changed files go back to review |
+| analytics → portfolio | 24 h/48 h/7 d/28 d snapshots, percentile scores, GROW/OPTIMIZE/PAUSE | Minimum 10 videos; medians |
+| watchdog → report | Health every 10 min; daily 20:00 and weekly Monday 09:00 | Alerts once on open, once on resolve |
 
-## Things you need to do (accounts and approvals)
+## Where things live
 
-1. **TrueNAS**: create a dataset `content-production` and an **NFS share** for 10.10.1.58 (NFS service is currently off), or tell me to use SMB.
-2. **Google Cloud project** with YouTube Data API v3 + YouTube Analytics API, an OAuth consent screen, and an API key. Then submit the **YouTube API audit**, because uploads stay private until it passes.
-3. **YouTube channels** (brand accounts) for the approved niches.
-4. **Pexels + Pixabay** API keys (free).
-5. **Telegram bot** token and chat ID.
-6. Optional: Google Trends API alpha application.
-7. Decide whether to fix emeruth's **Docker address pools** (one Docker restart, ~1 min downtime for all containers). Not required; the stack can share one network.
+| Thing | Location |
+|---|---|
+| Code | `github.com/solcredio-admin/faceless-production-house` (public) |
+| Stack | emeruth `~/compose/fphouse/` (compose.yaml, `.env` chmod 600, `secrets/` chmod 700, archiver.sh, media.conf) |
+| Worker build source | emeruth `~/fphouse-src` (worker image built locally; dashboard image from GHCR CI) |
+| Working files / models / backups | emeruth `~/fphouse-data/{work,models,backups}` |
+| Archive | TrueNAS TrueNAS share `FPHouse` over NFS 4.1 (Mapall `fphouse`), same LAN as emeruth |
+| Network | own Docker network `fphouse` with an explicit subnet (emeruth's default address pools are exhausted) |
+| Browser access | `https://fphouse.ts.solcredio.net` (Traefik routers `fphouse`, `fphouse-media`, both `tailnet-only`) |
+| Worker API | emeruth's tailnet address, port 3023, bearer token |
 
-## Deployment sequence (after approval)
+## Capacity (measured under the stress test)
 
-1. **Phase 2 (foundation, ~3–4 days):** fphouse-db + migration 0001 + nightly backup; fphouse-worker skeleton (health, jobs API, heartbeats); n8n WF-024 (errors → Telegram); NAS mount with an outage-safe archive step. *Done when:* a test job goes queued → running → done, survives a container restart, and a DB backup restores.
-2. **Phase 3 (research, ~1 week):** collectors (YouTube API, RSS, Wikipedia pageviews), scoring engine with configurable weights, duplicate detection, topic QA, topic approval page. *Done when:* ≥ 50 scored topics per approved channel with evidence links, and quantitative niche scores replace the desk scores.
-3. **Phase 4 (content, ~1 week):** fact sheet → script → script QA, storyboard JSON, Kokoro voices per channel, subtitles. *Done when:* 10 scripts per channel pass QA, with the writer A/B results recorded.
-4. **Phase 5 (video, ~1–2 weeks):** 3 visual templates per format, FFmpeg renderer, audio mix and ducking, thumbnails, media QA. *Done when:* 10 videos pass automated QA with no manual edits.
-5. **Phase 6 (publishing):** approval center, YouTube adapter, scheduling, verification. *Done when:* 5 approved videos are published on schedule, verified by API.
-6. **Phase 7–8:** analytics, portfolio scoring, main dashboard (including the animated worker office), then autonomous daily operation.
+About **3.75 CPU-minutes per Short**: script 96 s, render 40 s, voice 27 s, playback check 13 s, footage 14 s, storyboard 13 s, titles 10 s, subtitles 6 s, media QA 6 s. With the heavy stages serialized, emeruth delivers **about 7 review-ready Shorts an hour** while also running research. At full load emeruth sits at a load of ~6–8 on 5 cores, which is fine for a batch system but leaves little headroom for its other services. The LLM needs up to ~6 GiB at peak (cap 7.5 GiB). For normal operation (4 channels × 1–2 videos a day), the box is idle most of the day.
 
-## Strategy changes the evidence forces (vs. the brief)
+## Costs
 
-1. **Long-form from the start**, Shorts as funnels. Shorts RPM is ~$0.04–$0.45, and YPP thresholds reportedly double in Feb 2027.
-2. **Launch 2–3 channels, not 4.** Recommended: Science & engineering + History; Business & finance third with strict disclaimers; AI & tech on hold (see NICHE_RESEARCH.md).
-3. **Variation is a requirement, not polish.** YouTube's "inauthentic content" rule removes template-identical channels from monetization. Multiple templates, hooks and visual styles per channel are tracked in the DB and enforced by a similarity check before render.
-4. **Reverse proxy is Traefik on emeruth** (the brief said Caddy). Caddy on averion is only for public sites and isn't used by FPHouse.
+$0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Marginal electricity is well under $1 per 30 videos. The real cost is review time.
