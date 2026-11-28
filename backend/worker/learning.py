@@ -43,6 +43,19 @@ def blend(own, others, weight=0.5):
                 own.get(k, (0, 0))[1] + weight * others.get(k, (0, 0))[1]) for k in keys}
 
 
+def summarize_arms(stats, options):
+    """Honest summary for people: 'leading' needs real wins, 'avoiding' is what keeps losing, the rest is untested.
+    (The old 'best' picked the max posterior among *seen* arms, which early on was a rejected one.) Pure, unit-tested."""
+    rnd = lambda x: round(float(x), 1)
+    winners = {k: v for k, v in stats.items() if v[0] > 0}
+    lead = max(winners.items(), key=lambda kv: (kv[1][0] + 1) / (kv[1][0] + kv[1][1] + 2)) if winners else None
+    losers = {k: v for k, v in stats.items() if v[1] > v[0] and (not lead or k != lead[0])}
+    avoid = max(losers.items(), key=lambda kv: kv[1][1] - kv[1][0]) if losers else None
+    return {"leading": {"arm": lead[0], "wins": rnd(lead[1][0]), "losses": rnd(lead[1][1])} if lead else None,
+            "avoiding": {"arm": avoid[0], "wins": rnd(avoid[1][0]), "losses": rnd(avoid[1][1])} if avoid else None,
+            "untested": [o for o in options if o not in stats]}
+
+
 def arm_stats(conn, channel_id, column):
     """Approvals vs revise/reject per arm: this channel fully, other channels at half weight
     (template/hook lessons transfer; personas are channel-specific so they don't)."""

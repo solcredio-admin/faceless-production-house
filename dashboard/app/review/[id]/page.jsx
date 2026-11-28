@@ -45,7 +45,8 @@ export default async function ReviewPage({ params }) {
         </section>
 
         <aside className="decide">
-          <ReviewForm id={p.id} status={p.status} tags={p.tags} labels={TAG_LABELS} nextId={next} />
+          <ReviewForm id={p.id} status={p.status} statusLabel={STATUS_LABELS[p.status] || p.status} tags={p.tags} labels={TAG_LABELS}
+                      nextId={next} last={p.feedback?.[p.feedback.length - 1] || null} />
           {p.feedback?.length > 0 && (
             <section className="panel">
               <h2>Earlier decisions</h2>

@@ -18,4 +18,9 @@ export const TAG_LABELS = {
   weak_ending: "Weak ending", voice: "Voice", pacing: "Pacing", subtitles: "Subtitles", visuals: "Visuals", other: "Other",
 };
 
-export const STATUS_LABELS = { awaiting_review: "Waiting for review", approved: "Approved", rejected: "Rejected" };
+export const STATUS_LABELS = {
+  scripting: "Writing the script", storyboard: "Planning scenes", tts: "Recording narration", subtitles: "Timing subtitles",
+  assets: "Finding footage", animating: "Animating", rendering: "Editing the video", video_qa: "Checking the video",
+  metadata: "Writing titles", staging: "Test-playing from TrueNAS", awaiting_review: "Waiting for review",
+  approved: "Approved", scheduled: "Scheduled", published: "Published", rejected: "Rejected", failed: "Production failed",
+};

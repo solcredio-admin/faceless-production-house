@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from learning import choose, lessons, tighten, relax, blend
+from learning import choose, lessons, tighten, relax, blend, summarize_arms
 
 TAGS = {"weak_hook": {"guidance": "Sharper hook."}, "too_generic": {"guidance": "Be specific."},
         "voice": {"guidance": None}, "boring_topic": {"guidance": None},
@@ -31,6 +31,18 @@ class Bandit(unittest.TestCase):
         picks = [choose(["story", "explainer", "what_if"], stats, rng) for _ in range(2000)]
         self.assertGreater(picks.count("story"), picks.count("explainer") * 5)
         self.assertGreater(picks.count("what_if"), 100)  # untried arm keeps getting tested
+
+
+class HonestSummary(unittest.TestCase):
+    def test_no_leader_without_wins(self):
+        s = summarize_arms({"question": (0, 2.5)}, ["question", "story", "imagine"])
+        self.assertIsNone(s["leading"])
+        self.assertEqual(s["avoiding"]["arm"], "question")
+        self.assertEqual(s["untested"], ["story", "imagine"])
+
+    def test_leader_needs_real_wins(self):
+        s = summarize_arms({"story": (3, 1), "question": (0, 2)}, ["story", "question"])
+        self.assertEqual((s["leading"]["arm"], s["avoiding"]["arm"]), ("story", "question"))
 
 
 class CrossChannel(unittest.TestCase):

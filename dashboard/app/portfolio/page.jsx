@@ -57,13 +57,20 @@ export default async function Portfolio() {
                 </>
               ) : <p className="note">No reviews yet.</p>}
               <h3>What it's learning</h3>
-              {Object.keys(c.learning).length ? (
-                <ul className="plain small">
-                  {Object.entries(c.learning).map(([col, v]) => (
-                    <li key={col}>Best {col.replace("_type", "")}: {v.arm} ({v.wins} wins, {v.losses} losses)</li>
-                  ))}
-                </ul>
-              ) : <p className="note">Nothing yet. Every review teaches it.</p>}
+              <ul className="plain small">
+                {Object.entries(c.learning).map(([col, v]) => {
+                  const what = { template: "Template", hook_type: "Hook", persona: "Writer persona" }[col] || col;
+                  const nice = (a) => String(a).replaceAll("_", " ");
+                  return (
+                    <li key={col}>
+                      <strong>{what}:</strong>{" "}
+                      {v.leading ? `leading with ${nice(v.leading.arm)} (${v.leading.wins} wins, ${v.leading.losses} losses)` : "no clear winner yet"}
+                      {v.avoiding ? `; avoiding ${nice(v.avoiding.arm)} (${v.avoiding.losses} losses)` : ""}
+                      {v.untested.length ? `; still testing ${v.untested.map(nice).join(", ")}` : ""}
+                    </li>
+                  );
+                })}
+              </ul>
               <p className="note">QA taste: {c.qa ? `${c.qa.min_words}–${c.qa.max_words} words, hook ≤ ${c.qa.max_hook_words} words, specificity ≥ ${c.qa.min_specificity}` : "default"} · voice {c.voice}</p>
               <h3>Audience</h3>
               {c.audience ? (

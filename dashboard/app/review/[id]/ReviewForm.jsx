@@ -8,7 +8,40 @@ const DECISIONS = {
   reject: { label: "Reject", button: "Reject video", prompt: "What's wrong with it?", done: "Rejected" },
 };
 
-export default function ReviewForm({ id, status, tags, labels, nextId }) {
+const IN_PRODUCTION = ["queued", "scripting", "script_qa", "storyboard", "tts", "subtitles", "assets", "animating",
+  "rendering", "video_qa", "metadata", "staging", "revision"];
+
+function StatusPanel({ status, statusLabel, last, labels, nextId }) {
+  const reasons = (last?.reasons || []).map((r) => labels[r] || r).join(", ");
+  let title, body;
+  if (IN_PRODUCTION.includes(status)) {
+    title = "Being re-made";
+    body = last && last.decision === "revise"
+      ? `Applying your revision notes. Current step: ${statusLabel}. It comes back to the queue once it passes QA.`
+      : `Rebuilt with the latest quality changes. Current step: ${statusLabel}. It comes back to the queue once it passes QA.`;
+  } else if (["approved", "scheduled", "published"].includes(status)) {
+    title = statusLabel;
+    body = last ? `Approved by ${last.reviewer}${reasons ? `: ${reasons}` : ""}${last.notes ? `. "${last.notes}"` : "."}` : "Approved.";
+  } else if (status === "rejected") {
+    title = "Rejected";
+    body = last ? `By ${last.reviewer}${reasons ? `: ${reasons}` : ""}${last.notes ? `. "${last.notes}"` : "."}` : "Rejected.";
+  } else if (status === "failed") {
+    title = "Production failed";
+    body = "This video couldn't be finished (for example, too little source material). It will not reach the queue.";
+  } else {
+    title = statusLabel;
+    body = "";
+  }
+  return (
+    <section className="panel" aria-live="polite">
+      <h2>{title}</h2>
+      {body && <p className="note">{body}</p>}
+      {nextId ? <a className="btn" href={`/review/${nextId}`}>Review the next video</a> : <a className="btn" href="/review">Back to the queue</a>}
+    </section>
+  );
+}
+
+export default function ReviewForm({ id, status, statusLabel, tags, labels, nextId, last }) {
   const router = useRouter();
   const [decision, setDecision] = useState("approve");
   const [picked, setPicked] = useState([]);
@@ -36,7 +69,7 @@ export default function ReviewForm({ id, status, tags, labels, nextId }) {
   }
 
   if (status !== "awaiting_review" && !state.done) {
-    return <section className="panel"><h2>Decision recorded</h2><p className="note">This video is no longer waiting for review.</p></section>;
+    return <StatusPanel status={status} statusLabel={statusLabel} last={last} labels={labels} nextId={nextId} />;
   }
   if (state.done) {
     return (

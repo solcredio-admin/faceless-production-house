@@ -599,13 +599,13 @@ def portfolio_view():
     import learning
     out = []
     with pool.connection() as c:
+        content = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
         for ch, name, status, why, qa, voice in chans:
+            strat = c.execute("SELECT strategy FROM channels WHERE id=%s", (ch,)).fetchone()[0]
+            options = {"template": content["templates"], "hook_type": content["hooks"], "persona": [p["id"] for p in strat.get("personas", [])]}
             best = {}
-            for col in ("template", "hook_type", "persona"):
-                st = learning.arm_stats(c, ch, col)
-                if st:
-                    k, (w, l) = max(st.items(), key=lambda kv: (kv[1][0] + 1) / (kv[1][0] + kv[1][1] + 2))
-                    best[col] = {"arm": k, "wins": round(w, 1), "losses": round(l, 1)}
+            for col, opts in options.items():
+                best[col] = learning.summarize_arms(learning.arm_stats(c, ch, col), opts)
             out.append({"id": ch, "name": name, "status": status, "pause_reason": why, "qa": qa, "voice": voice,
                         "productions": {s: n for c_, s, n in prod if c_ == ch}, "decisions": {d: n for c_, d, n in fb if c_ == ch},
                         "reasons": [[r, n] for c_, r, n in reasons if c_ == ch][:6], "learning": best, "topics_ready": topics.get(ch, 0),
