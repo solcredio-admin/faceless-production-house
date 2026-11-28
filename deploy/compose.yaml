@@ -5,13 +5,16 @@ services:
   dashboard:
     image: ghcr.io/solcredio-admin/fphouse-dashboard:latest
     pull_policy: always
-    network_mode: bridge   # emeruth has no free address pools for a new compose network
     restart: unless-stopped
     environment:
-      WORKER_URL: http://100.97.186.49:3023        # review pages read and write through the worker API
+      WORKER_URL: http://worker:8000                # private network; the token never reaches browsers
       WORKER_TOKEN: ${WORKER_TOKEN}
+      MEDIA_URL: http://media:8080                  # videos stream through the dashboard after a session check
+      PUBLIC_HOST: review.solcredio.net             # on this host only review pages exist (see proxy.js)
     ports:
-      - 127.0.0.1:3022:3000
+      - 127.0.0.1:3022:3000                         # Traefik (tailnet admin access)
+      - 100.97.186.49:3022:3000                     # Caddy on averion, over Tailscale, for review.solcredio.net
+    networks: [fphouse]
     read_only: true
     tmpfs:
       - /tmp
@@ -52,6 +55,8 @@ services:
       WORKER_TOKEN: ${WORKER_TOKEN:?set in .env}
       WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1}
       WORKER_HOST: emeruth
+      DASHBOARD_URL: https://review.solcredio.net   # review links (Telegram)
+      ADMIN_URL: https://fphouse.ts.solcredio.net   # watchdog/report links (tailnet)
       HF_HOME: /models/hf                         # model cache must be writable; the rest of the FS is read-only
       XDG_CACHE_HOME: /tmp                        # fontconfig cache
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
@@ -88,8 +93,6 @@ services:
     volumes:
       - nas:/nas:ro
       - ./media.conf:/etc/nginx/conf.d/default.conf:ro
-    ports:
-      - 127.0.0.1:3024:8080
     healthcheck:
       test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:8080/media/none 2>&1 | grep -q '404'"]
       interval: 60s

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 const DECISIONS = {
@@ -46,10 +46,8 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
   const [decision, setDecision] = useState("approve");
   const [picked, setPicked] = useState([]);
   const [notes, setNotes] = useState("");
-  const [reviewer, setReviewer] = useState("");
   const [state, setState] = useState({ busy: false, error: null, done: null });
 
-  useEffect(() => setReviewer(localStorage.getItem("fph-reviewer") || ""), []);
   const options = decision === "approve" ? tags.good : tags.bad;
   const toggle = (t) => setPicked((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
   const choose = (d) => { setDecision(d); setPicked([]); };
@@ -57,10 +55,9 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
   async function submit(e) {
     e.preventDefault();
     setState({ busy: true, error: null, done: null });
-    localStorage.setItem("fph-reviewer", reviewer);
     const res = await fetch(`/api/review/${id}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision, reasons: picked, notes: notes.trim() || null, reviewer: reviewer.trim() }),
+      body: JSON.stringify({ decision, reasons: picked, notes: notes.trim() || null }),
     });
     const body = await res.json();
     if (!res.ok) return setState({ busy: false, error: body.error || "Couldn't save the decision.", done: null });
@@ -104,10 +101,6 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
         {DECISIONS[decision].prompt}
         <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000}
           placeholder={decision === "approve" ? "e.g. The bank analogy made it click." : "e.g. Opening is slow; the first fact should come sooner."} />
-      </label>
-      <label className="field">
-        Your name
-        <input value={reviewer} onChange={(e) => setReviewer(e.target.value)} required maxLength={100} />
       </label>
       {state.error && <p className="error" role="alert">{state.error}</p>}
       <button className={`btn d-${decision}`} disabled={state.busy || (!picked.length && !notes.trim())}>

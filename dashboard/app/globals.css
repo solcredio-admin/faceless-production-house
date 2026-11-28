@@ -168,6 +168,22 @@ aside section { margin-top: 0; }
 .review-grid > *, .cols > *, .chan-grid > * { min-width: 0; }   /* grid children may shrink below their content */
 .script, .lede, .note { overflow-wrap: anywhere; }
 
+/* ---------- auth ---------- */
+.auth { max-width: 32rem; }
+.auth-form, .user-form { display: grid; gap: 0.2rem; }
+.field select { font: inherit; color: var(--chalk); background: var(--slate); border: 1px solid var(--line); border-radius: 6px; padding: 0.55rem 0.6rem; }
+.nav-user { margin-left: auto; display: flex; gap: 1rem; align-items: center; flex: none; }
+.link { font: inherit; color: var(--mute); background: none; border: 0; padding: 0.6rem 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { color: var(--chalk); }
+.waiting-note { border: 1px solid var(--tally); }
+.secret { font-size: 1.3rem; letter-spacing: 0.04em; user-select: all; background: var(--slate); padding: 0.3rem 0.6rem; border-radius: 6px; }
+.users { width: 100%; border-collapse: collapse; margin-top: 1.5rem; font-size: 0.92rem; }
+.users th { text-align: left; color: var(--mute); font-weight: 600; padding: 0.5rem; border-bottom: 1px solid var(--line); }
+.users td { padding: 0.5rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.users select { font: inherit; color: var(--chalk); background: var(--slate); border: 1px solid var(--line); border-radius: 6px; padding: 0.25rem 0.4rem; }
+.users .actions { display: flex; gap: 1rem; flex-wrap: wrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
 /* ---------- portfolio ---------- */
 .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 4px; margin: 1.5rem 0 0; }
 .totals div { background: var(--panel); padding: 0.8rem 1rem; }

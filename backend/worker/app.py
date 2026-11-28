@@ -338,6 +338,130 @@ class ReviewIn(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     notes: str | None = Field(None, max_length=2000)
     reviewer: str = Field(min_length=1, max_length=100)
+    user_id: int | None = None   # set by the dashboard from the login session; the browser can't choose it
+
+
+# ---------- accounts (dashboard server only; browsers never call these) ----------
+
+import auth as authlib
+
+
+class LoginIn(BaseModel):
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=256)
+    ip: str = Field("", max_length=64)
+    user_agent: str = Field("", max_length=300)
+
+
+class TokenIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class PasswordIn(TokenIn):
+    current: str = Field(max_length=256)
+    new: str = Field(max_length=256)
+
+
+class UserIn(BaseModel):
+    username: str = Field(pattern="^[a-z0-9._-]{3,32}$")
+    role: str = Field(pattern="^(admin|reviewer)$")
+
+
+class UserPatch(BaseModel):
+    role: str | None = Field(None, pattern="^(admin|reviewer)$")
+    active: bool | None = None
+    reset_password: bool = False
+
+
+@app.post("/auth/login", dependencies=[Depends(auth)])
+def auth_login(b: LoginIn):
+    with pool.connection() as c:
+        try:
+            token, user = authlib.login(c, b.username, b.password, b.ip, b.user_agent)
+        except ValueError as e:
+            c.commit()  # keep the failed attempt for rate limiting
+            raise HTTPException(429 if "Too many" in str(e) else 401, str(e))
+        event(c, user["username"], "user", user["id"], "login", {"ip": b.ip})
+    return {"token": token, "user": user, "max_age": authlib.SESSION_DAYS * 86400}
+
+
+@app.post("/auth/session", dependencies=[Depends(auth)])
+def auth_session(b: TokenIn):
+    with pool.connection() as c:
+        u = authlib.session_user(c, b.token)
+    if not u:
+        raise HTTPException(401, "not signed in")
+    return u
+
+
+@app.post("/auth/logout", dependencies=[Depends(auth)])
+def auth_logout(b: TokenIn):
+    with pool.connection() as c:
+        c.execute("DELETE FROM sessions WHERE token_hash=%s", (authlib.token_hash(b.token),))
+    return {"ok": True}
+
+
+@app.post("/auth/password", dependencies=[Depends(auth)])
+def auth_password(b: PasswordIn):
+    problem = authlib.password_problem(b.new)
+    if problem:
+        raise HTTPException(422, problem)
+    with pool.connection() as c:
+        u = authlib.session_user(c, b.token)
+        if not u:
+            raise HTTPException(401, "not signed in")
+        stored = c.execute("SELECT password_hash FROM users WHERE id=%s", (u["id"],)).fetchone()[0]
+        if not authlib.verify_password(b.current, stored):
+            raise HTTPException(403, "Your current password is wrong.")
+        c.execute("UPDATE users SET password_hash=%s, must_change=false WHERE id=%s", (authlib.hash_password(b.new), u["id"]))
+        # sign out every other session of this user
+        c.execute("DELETE FROM sessions WHERE user_id=%s AND token_hash<>%s", (u["id"], authlib.token_hash(b.token)))
+        event(c, u["username"], "user", u["id"], "password_changed")
+    return {"ok": True}
+
+
+@app.get("/users", dependencies=[Depends(auth)])
+def users_list():
+    with pool.connection() as c:
+        rows = c.execute("SELECT id, username, role, active, must_change, created_at, last_login FROM users ORDER BY username").fetchall()
+    return [dict(zip(["id", "username", "role", "active", "must_change", "created_at", "last_login"], r)) for r in rows]
+
+
+@app.post("/users", dependencies=[Depends(auth)], status_code=201)
+def users_create(b: UserIn, actor: str = "admin"):
+    pw = authlib.temp_password()
+    with pool.connection() as c:
+        if c.execute("SELECT 1 FROM users WHERE username=%s", (b.username,)).fetchone():
+            raise HTTPException(409, "That username is taken.")
+        uid = c.execute("INSERT INTO users (username, password_hash, role) VALUES (%s,%s,%s) RETURNING id",
+                        (b.username, authlib.hash_password(pw), b.role)).fetchone()[0]
+        event(c, actor, "user", uid, "user_created", {"role": b.role})
+    return {"id": uid, "username": b.username, "role": b.role, "temporary_password": pw}
+
+
+@app.patch("/users/{uid}", dependencies=[Depends(auth)])
+def users_update(uid: int, b: UserPatch, actor: str = "admin"):
+    with pool.connection() as c:
+        row = c.execute("SELECT username, role FROM users WHERE id=%s", (uid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "no such user")
+        admins = c.execute("SELECT count(*) FROM users WHERE role='admin' AND active").fetchone()[0]
+        if row[1] == "admin" and admins <= 1 and (b.role == "reviewer" or b.active is False):
+            raise HTTPException(409, "Keep at least one active admin.")
+        out = {"id": uid}
+        if b.role:
+            c.execute("UPDATE users SET role=%s WHERE id=%s", (b.role, uid))
+        if b.active is not None:
+            c.execute("UPDATE users SET active=%s WHERE id=%s", (b.active, uid))
+            if not b.active:
+                c.execute("DELETE FROM sessions WHERE user_id=%s", (uid,))
+        if b.reset_password:
+            pw = authlib.temp_password()
+            c.execute("UPDATE users SET password_hash=%s, must_change=true WHERE id=%s", (authlib.hash_password(pw), uid))
+            c.execute("DELETE FROM sessions WHERE user_id=%s", (uid,))
+            out["temporary_password"] = pw
+        event(c, actor, "user", uid, "user_updated", {"role": b.role, "active": b.active, "reset": b.reset_password})
+    return out
 
 
 STAGE_ORDER = ["scripting", "storyboard", "tts", "subtitles", "assets", "animating", "rendering"]
@@ -360,8 +484,8 @@ def review(pid: str, r: ReviewIn):
         if not row:
             raise HTTPException(404, "no such production")
         ch, status, template, hook, topic_id, persona, speed = row
-        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed) "
-                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed))
+        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id))
         topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
         if r.decision == "reject" or (r.decision == "revise" and topic_problem):
             new = "rejected"

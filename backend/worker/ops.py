@@ -11,7 +11,8 @@ from zoneinfo import ZoneInfo
 
 from production import db
 
-DASH = os.environ.get("DASHBOARD_URL", "https://fphouse.ts.solcredio.net")
+DASH = os.environ.get("ADMIN_URL", "https://fphouse.ts.solcredio.net")
+REVIEW = os.environ.get("DASHBOARD_URL", "https://review.solcredio.net")
 
 
 def telegram(text):
@@ -122,7 +123,7 @@ def render_text(kind, period, s, extra=""):
     ]
     if extra:
         lines.append(extra)
-    lines.append(f"Review: {DASH}/review")
+    lines.append(f"Review: {REVIEW}/review")
     return "\n".join(lines)
 
 
