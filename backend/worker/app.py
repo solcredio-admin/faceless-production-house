@@ -675,14 +675,18 @@ def workers():
             "w.current_job, w.heartbeat_at, j.kind, coalesce(j.payload->>'production_id', j.payload->>'channel_id', j.payload->>'publication_id'), "
             # emotion signals: how long the current job has run, how the last one ended and when, and the queue for this worker's kinds
             "extract(epoch FROM now() - j.started_at)::int, lj.status, extract(epoch FROM now() - lj.finished_at)::int, "
-            "(SELECT count(*) FROM jobs q WHERE q.status='queued' AND q.kind = ANY(string_to_array(w.kind, '+'))) "
+            "(SELECT count(*) FROM jobs q WHERE q.status='queued' AND q.kind = ANY(string_to_array(w.kind, '+'))), "
+            # what it last accomplished (for the office's dream bubbles)
+            "ld.kind, coalesce(ld.payload->>'production_id', ld.payload->>'channel_id', ld.payload->>'publication_id') "
             "FROM workers w LEFT JOIN jobs j ON j.id=w.current_job AND w.state='working' "
             "LEFT JOIN LATERAL (SELECT status, finished_at FROM jobs x WHERE x.worker=w.name AND x.status IN ('done','dead','failed','queued') "
-            "  AND x.finished_at IS NOT NULL ORDER BY x.finished_at DESC LIMIT 1) lj ON true ORDER BY w.name").fetchall()
+            "  AND x.finished_at IS NOT NULL ORDER BY x.finished_at DESC LIMIT 1) lj ON true "
+            "LEFT JOIN LATERAL (SELECT kind, payload FROM jobs y WHERE y.worker=w.name AND y.status='done' ORDER BY y.finished_at DESC LIMIT 1) ld ON true "
+            "ORDER BY w.name").fetchall()
         q = dict(c.execute("SELECT status, count(*) FROM jobs GROUP BY status").fetchall())
         queued = dict(c.execute("SELECT kind, count(*) FROM jobs WHERE status='queued' GROUP BY kind").fetchall())
     return {"workers": [dict(zip(["name", "kind", "host", "state", "current_job", "heartbeat_at", "job_kind", "job_target",
-                                  "job_seconds", "last_status", "last_ago_s", "queued"], r)) for r in rows],
+                                  "job_seconds", "last_status", "last_ago_s", "queued", "done_kind", "done_target"], r)) for r in rows],
             "jobs": q, "queued_by_kind": queued}
 
 
