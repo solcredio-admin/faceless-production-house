@@ -125,7 +125,7 @@
         {
           "title": "Worker API with Postgres job queue, retries, timeouts and dead-letter",
           "status": "done",
-          "note": "Tailnet-only, token-protected. Acceptance test 10/10: retries with backoff, dead-letter, hung job killed at timeout, job survives a worker crash."
+          "note": "Tailnet-only, token-protected, Docker healthcheck. Acceptance test re-run under full production load: 10/10."
         },
         {
           "title": "Worker heartbeats",
@@ -135,7 +135,7 @@
         {
           "title": "Nightly database backup with tested restore",
           "status": "done",
-          "note": "pg_dump nightly, 14 kept; restore into a scratch database verified. Moves to TrueNAS once the share exists."
+          "note": "Hourly check, dump when the newest is over 23 h old (restarts no longer reset the schedule). 14 days local, 90 on TrueNAS; restore re-tested under load."
         },
         {
           "title": "Project storage on emeruth, archive to TrueNAS",
@@ -151,6 +151,11 @@
           "title": "Error notifications to Telegram (WF-024)",
           "status": "done",
           "note": "The worker messages @fphouse_solcredio_bot directly when a job fails for good, so alerts don't depend on n8n. Tested end to end."
+        },
+        {
+          "title": "Refine Phase 2 against the built system",
+          "status": "done",
+          "note": "Found 10 videos stuck behind dead QA jobs (dark footage read as black, one peak overshoot, specificity on abstract topics); fixed the checks and released them. Added indexes, job retention, healthchecks, and a limiter after loudness normalization."
         }
       ]
     },

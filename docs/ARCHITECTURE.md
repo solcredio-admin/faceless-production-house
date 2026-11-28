@@ -70,6 +70,7 @@ flowchart LR
 | Stack | emeruth `~/compose/fphouse/` (compose.yaml, `.env` chmod 600, `secrets/` chmod 700, archiver.sh, media.conf) |
 | Worker build source | emeruth `~/fphouse-src` (worker image built locally; dashboard image from GHCR CI) |
 | Working files / models / backups | emeruth `~/fphouse-data/{work,models,backups}` |
+| Backups | `backup` checks hourly and dumps when the newest is older than 23 h (restart-proof); 14 days local, 90 days on TrueNAS; restore tested by `tests/phase2_smoke.sh` |
 | Archive | TrueNAS TrueNAS share `FPHouse` over NFS 4.1 (Mapall `fphouse`), same LAN as emeruth |
 | Network | own Docker network `fphouse` with an explicit subnet (emeruth's default address pools are exhausted) |
 | Browser access | `https://fphouse.ts.solcredio.net` (Traefik routers `fphouse`, `fphouse-media`, both `tailnet-only`) |
@@ -82,3 +83,12 @@ About **3.75 CPU-minutes per Short**: script 96 s, render 40 s, voice 27 s, play
 ## Costs
 
 $0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Marginal electricity is well under $1 per 30 videos. The real cost is review time.
+
+## Foundation refinements (2026-11-28)
+
+- **Backups** no longer depend on container uptime (the old 24 h sleep reset on every restart).
+- **Indexes** on the feeder's hot paths (productions by status, topics by channel and status, events by action and time, finished jobs).
+- **Retention:** done and failed jobs are deleted after 30 days in the daily report job; dead jobs and the `events` audit log stay.
+- **Healthchecks** on the worker (`/health`) and media server, visible in Docker, Dockge and Dozzle; the watchdog remains the alerting path.
+- **No silent dead ends:** media QA runs once (deterministic), render twice; a script that fails a check on every attempt relaxes that channel's QA taste right away. The refinement found 10 videos stuck behind dead QA jobs (dark footage read as black frames, one peak overshoot, specificity on abstract topics); all were released.
+- **Acceptance test re-run under full load:** 10/10.
