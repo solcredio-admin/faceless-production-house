@@ -23,6 +23,13 @@ async function sessionUser(token) {
   }
 }
 
+// Absolute URL on the host the visitor actually used (Traefik and Caddy both send X-Forwarded-*).
+function here(req, path) {
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  const proto = req.headers.get("x-forwarded-proto") || "https";
+  return new URL(path, `${proto}://${host}`);
+}
+
 export async function proxy(req) {
   const path = req.nextUrl.pathname;
   const host = (req.headers.get("host") || "").split(":")[0];
@@ -42,16 +49,16 @@ export async function proxy(req) {
   const user = token ? await sessionUser(token) : null;
   if (!user) {
     if (path.startsWith("/api/") || path.startsWith("/media/")) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
-    const url = new URL("/login", req.url);
+    const url = here(req, "/login");
     if (path !== "/") url.searchParams.set("next", path);
     return NextResponse.redirect(url);
   }
   if (user.must_change && path !== "/account" && path !== "/api/auth/password" && path !== "/api/auth/logout") {
-    return NextResponse.redirect(new URL("/account?first=1", req.url));
+    return NextResponse.redirect(here(req, "/account?first=1"));
   }
   if ((user.role !== "admin" || isPublic) && !allowed(REVIEWER)) {
     if (path.startsWith("/api/")) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
-    return NextResponse.redirect(new URL("/review", req.url));
+    return NextResponse.redirect(here(req, "/review"));
   }
   headers.set("x-fph-user", JSON.stringify({ id: user.id, username: user.username, role: user.role }));
   return NextResponse.next({ request: { headers } });
