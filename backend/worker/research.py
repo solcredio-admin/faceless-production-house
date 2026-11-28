@@ -60,10 +60,51 @@ def wiki(params):
     return json.loads(b) if b else {}
 
 
-def category_pages(cat):
-    d = wiki({"action": "query", "list": "categorymembers", "cmtitle": f"Category:{cat}", "cmtype": "page", "cmlimit": 500})
-    return [m["title"] for m in d.get("query", {}).get("categorymembers", [])
-            if m.get("ns") == 0 and not re.match(r"^(List|Lists|Index|Outline|Timeline|Glossary) of\b", m["title"])]
+LIST_ARTICLE = re.compile(r"^(List|Lists|Index|Outline|Timeline|Glossary) of\b")
+
+
+def _members(c, cat):
+    """Pages + subcategories of one category, cached for 7 days (category membership changes slowly)."""
+    row = c.execute("SELECT pages, subcats FROM wiki_category_cache WHERE category=%s AND fetched_at > now() - interval '7 days'", (cat,)).fetchone()
+    if row:
+        return row[0], row[1]
+    d = wiki({"action": "query", "list": "categorymembers", "cmtitle": f"Category:{cat}", "cmtype": "page|subcat", "cmlimit": 500})
+    ms = d.get("query", {}).get("categorymembers", [])
+    pages = [m["title"] for m in ms if m.get("ns") == 0 and not LIST_ARTICLE.match(m["title"])]
+    subcats = [m["title"].split(":", 1)[1] for m in ms if m.get("ns") == 14]
+    c.execute("INSERT INTO wiki_category_cache (category, pages, subcats) VALUES (%s,%s,%s) ON CONFLICT (category) DO UPDATE "
+              "SET pages=EXCLUDED.pages, subcats=EXCLUDED.subcats, fetched_at=now()", (cat, Jsonb(pages), Jsonb(subcats)))
+    c.commit()
+    return pages, subcats
+
+
+def category_pages(c, seeds, depth=1, max_subcats=10):
+    """All article titles under the seed categories, one subcategory level deep by default."""
+    titles, frontier = set(), [(s, 0) for s in seeds]
+    while frontier:
+        cat, lvl = frontier.pop(0)
+        pages, subs = _members(c, cat)
+        titles.update(pages)
+        if lvl < depth:
+            frontier += [(sc, lvl + 1) for sc in subs[:max_subcats]]
+    return sorted(titles)
+
+
+def batch_pageviews(titles, chunk=50):
+    """60 days of daily views for up to 50 articles per request (vs one request per article). {title: [views...]}"""
+    out = {}
+    for i in range(0, len(titles), chunk):
+        d = wiki({"action": "query", "prop": "pageviews", "pvipdays": 60, "titles": "|".join(titles[i:i + chunk])})
+        for p in d.get("query", {}).get("pages", []):
+            pv = p.get("pageviews") or {}
+            if pv:
+                out[p["title"]] = [v or 0 for _, v in sorted(pv.items())]
+    return out
+
+
+def min_views_for(demand_score):
+    """Inverse of demand_score: 60-day views needed to reach a given demand score."""
+    return int(10 ** (3 + demand_score / 100 * 3))
 
 
 def page_lengths(titles):
@@ -167,11 +208,18 @@ def run(payload):
             return {"skipped": "retired channel"}
         known = {r[0] for r in c.execute("SELECT normalized FROM topics WHERE channel_id=%s", (ch_id,))}
 
-    # 1) candidates
+    # 1) candidates. Rank fresh articles by real 60-day demand (batched) instead of sampling at random:
+    #    random sampling picked long-tail pages that failed QA's audience check and starved 3 of 4 channels.
     cands = []  # (title, kind, article, source_url, published)
-    wiki_titles = sorted({t for cat in strat.get("wikipedia_categories", []) for t in category_pages(cat)})
+    with psycopg.connect(os.environ["DATABASE_URL"]) as cc:
+        qa_rules = cc.execute("SELECT value FROM settings WHERE key='topic_qa'").fetchone()[0]
+        wiki_titles = category_pages(cc, strat.get("wikipedia_categories", []), int(cfg.get("subcategory_depth", 1)), int(cfg.get("max_subcats_per_seed", 10)))
     fresh = [t for t in wiki_titles if norm(t) not in known]
-    for t in random.sample(fresh, min(len(fresh), int(payload.get("sample", cfg["per_run_wikipedia_sample"])))):
+    pool = random.sample(fresh, min(len(fresh), int(cfg.get("candidate_pool_per_run", 600))))
+    views_by_title = batch_pageviews(pool)
+    floor = min_views_for(qa_rules["min_demand_score"])
+    ranked = sorted((t for t, v in views_by_title.items() if sum(v) >= floor), key=lambda t: -sum(views_by_title[t]))
+    for t in ranked[: int(payload.get("sample", cfg["per_run_wikipedia_sample"]))]:
         cands.append((t, "wikipedia", t, f"https://en.wikipedia.org/wiki/{urllib.parse.quote(t.replace(' ', '_'))}", None))
     for feed in strat.get("rss", []):
         for title, link, pub in rss_items(feed):
@@ -180,12 +228,13 @@ def run(payload):
 
     excluded = [w.lower() for w in strat.get("excluded", [])]
     lengths = page_lengths([a for _, k, a, _, _ in cands if a])
-    stats = {"channel": ch_id, "candidates": len(cands), "inserted": 0, "duplicates": 0, "excluded": 0, "no_data": 0, "by_class": {}}
+    stats = {"channel": ch_id, "candidates": len(cands), "inserted": 0, "duplicates": 0, "excluded": 0, "no_data": 0, "by_class": {},
+             "fresh_articles": len(fresh), "pool_checked": len(pool), "above_audience_bar": len(ranked)}
 
     with psycopg.connect(os.environ["DATABASE_URL"]) as c:
         for cand in cands:
             try:
-                _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats)
+                _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_title)
             except Exception as e:  # one bad candidate must not sink the run; the rest still get scored
                 c.rollback()
                 stats["errors"] = stats.get("errors", 0) + 1
@@ -195,7 +244,7 @@ def run(payload):
     return stats
 
 
-def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats):
+def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_title=None):
             title, kind, article, src, pub = cand
             n = norm(title)
             hit = next((w for w in excluded if w in title.lower()), None)
@@ -212,7 +261,7 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats):
                     article = None  # wrong match would borrow someone else's demand; leave unmeasured
                 if article and article not in lengths:
                     lengths.update(page_lengths([article]))
-            views = pageviews(article) if article else []
+            views = (views_by_title or {}).get(article) or (pageviews(article) if article else [])
             if not views:
                 stats["no_data"] += 1
                 return

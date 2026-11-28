@@ -191,7 +191,10 @@ STAGES = [
     ("research",  # keep each channel's QA-passed topic pool at target; politely rate-limited per channel
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='pipeline' "
      "AND ch.status NOT IN ('retired','paused') "
-     "AND (SELECT count(*) FROM topics t WHERE t.channel_id=ch.id AND t.status='candidate' AND (t.qa->>'passed')::boolean) < (s.value->>'topic_pool_target')::int "
+     # count the same pool production draws from: QA-passed, unused, at or above the production threshold
+     "AND (SELECT count(*) FROM topics t, settings ct WHERE ct.key='content' AND t.channel_id=ch.id AND t.status IN ('candidate','research') "
+     "     AND (t.qa->>'passed')::boolean AND t.score >= (ct.value->>'min_topic_score')::numeric "
+     "     AND t.id NOT IN (SELECT topic_id FROM productions)) < (s.value->>'topic_pool_target')::int "
      "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='research' AND j.payload->>'channel_id'=ch.id "
      "  AND (j.status IN ('queued','running') OR j.created_at > now() - make_interval(hours => (s.value->>'research_min_interval_h')::int)))"),
     ("topic_qa",  # QA anything scored but not yet checked

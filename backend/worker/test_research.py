@@ -1,5 +1,5 @@
 import unittest
-from research import norm, demand_score, trend_score, classify, total, mapping_ok
+from research import norm, demand_score, trend_score, classify, total, mapping_ok, min_views_for
 
 class Scoring(unittest.TestCase):
     def test_norm_drops_stopwords_and_punctuation(self):
@@ -24,6 +24,12 @@ class Scoring(unittest.TestCase):
     def test_total_is_weighted_mean(self):
         w = {"a": 20, "b": 80}
         self.assertEqual(total({"a": {"score": 100}, "b": {"score": 50}}, w), 60)
+
+class AudienceFloor(unittest.TestCase):
+    def test_min_views_is_inverse_of_demand_score(self):
+        self.assertEqual(min_views_for(20), 3981)
+        self.assertAlmostEqual(demand_score(min_views_for(20)), 20, places=0)
+
 
 class Mapping(unittest.TestCase):
     def test_real_matches(self):
