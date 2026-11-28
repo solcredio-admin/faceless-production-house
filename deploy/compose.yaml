@@ -104,7 +104,7 @@ services:
     volumes:
       - /home/don/fphouse-data/models:/models:ro
     networks: [fphouse]
-    mem_limit: 6g
+    mem_limit: 7500m   # model 4.6 GiB + 8k-token context hit the old 6 GiB cap (measured 5.999 GiB)
     read_only: true
     security_opt:
       - no-new-privileges:true
