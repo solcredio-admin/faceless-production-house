@@ -10,6 +10,7 @@ Self-hosted, multi-channel, CPU-only faceless video production system. Currently
 | `dashboard/data/progress.json` | The single source of build progress. Edit it to update the page. |
 | `deploy/compose.yaml` | The compose file used on emeruth (`~/compose/fphouse/`). |
 | `.github/workflows/dashboard-image.yml` | Builds `ghcr.io/solcredio-admin/fphouse-dashboard` on every push to `main` that touches `dashboard/`. |
+| `.github/workflows/worker-image.yml` | Builds and publishes `ghcr.io/solcredio-admin/fphouse-worker` on every push to `main` that touches the worker or database migrations. |
 
 ## Run locally
 
@@ -26,4 +27,4 @@ Live at https://fphouse.ts.solcredio.net (Tailscale only, Traefik `tailnet-only`
 ssh emeruth 'cd ~/compose/fphouse && docker compose pull && docker compose up -d'
 ```
 
-The repo and image are public, so emeruth pulls without a login.
+The dashboard and worker images are published to GHCR. The worker image is built from the repository root so its database migrations are included.

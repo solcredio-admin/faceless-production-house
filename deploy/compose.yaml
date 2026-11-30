@@ -41,11 +41,8 @@ services:
     mem_limit: 512m
 
   worker:
-    # shortcut: built on emeruth from ~/fphouse-src while pushes wait for review; switch to a GHCR image once CI builds it.
-    image: fphouse-worker:local
-    build:
-      context: ${FPHOUSE_SRC:-/home/don/fphouse-src}
-      dockerfile: backend/worker/Dockerfile
+    image: ghcr.io/solcredio-admin/fphouse-worker:latest
+    pull_policy: always
     restart: unless-stopped
     depends_on:
       db:
