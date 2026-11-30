@@ -33,8 +33,8 @@ const ROOMS = [
   { key: "library", role: "Researcher", match: /-research-\d+$/, color: "#38bdf8", level: 0, x: 0, w: 3.6, wall: "#d6e2ef", floor: "#a86f42", kind: "planks", window: true },
   { key: "study", role: "Fact checker", match: /-topic_qa-\d+$/, color: "#a78bfa", level: 0, x: 3.6, w: 2.6, wall: "#e6e0f0", floor: "#b67b4b", kind: "planks", lamp: true },
   { key: "writers", role: "Studio crew", match: /-script-storyboard/, color: "#f2b33d", level: 0, x: 6.2, w: 4.0, wall: "#cfe0d6", floor: "#b67b4b", kind: "planks", lamp: true },
-  { key: "stairs", level: 0, x: 10.2, w: 2.4, wall: "#efe6d6", floor: "#b67b4b", kind: "planks", window: true },
-  { key: "archive", role: "Archivist", match: /archiver/, color: "#94a3b8", level: 0, x: 12.6, w: 2.8, wall: "#c9cdd2", floor: "#8a8680", kind: "tiles", lamp: true },
+  { key: "archive", role: "Archivist", match: /archiver/, color: "#94a3b8", level: 0, x: 10.2, w: 2.8, wall: "#c9cdd2", floor: "#8a8680", kind: "tiles", lamp: true },
+  { key: "stairs", level: 0, x: 13.0, w: 2.4, wall: "#efe6d6", floor: "#b67b4b", kind: "planks", window: true },
   { key: "quarters", level: 0, x: 15.4, w: 4.8, wall: "#e9dcc7", floor: "#a86f42", kind: "planks", window: true },
   { key: "atelier", role: "Art director", match: /-assets-\d+$/, color: "#34d399", level: 1, x: 0, w: 3.0, wall: "#f3ead8", floor: "#d6b98c", kind: "planks", window: true },
   { key: "den", role: "Animator", match: /-animate-\d+$/, color: "#fb923c", level: 1, x: 3.0, w: 3.2, wall: "#ded3ee", floor: "#8a6aa8", kind: "carpet" },
@@ -47,6 +47,7 @@ const ROOMS = [
 const ROLES = ROOMS.filter((r) => r.role);
 const place = (r) => ({ x0: r.x, y0: -r.level * D, z: r.level * LH, k: r.w / D });
 const rows = [0, 1, 2, 3].map((L) => { const rs = ROOMS.filter((r) => r.level === L); return { L, x0: Math.min(...rs.map((r) => r.x)), x1: Math.max(...rs.map((r) => r.x + r.w)) }; });
+const BED_COLUMNS = 3, BED_START_X = 0.25, BED_START_Y = 0.3, BED_SPACING_X = 1.15, BED_SPACING_Y = 0.76;
 
 // Where a working bot walks inside its room (local tile coords at the 3.4-tile reference width).
 const SPOTS = [[1.5, 1.05], [1.0, 2.25], [2.5, 2.45]];
@@ -63,8 +64,8 @@ function commuteRoute(room, bedIndex) {
 }
 const QUARTERS = ROOMS.find((r) => r.key === "quarters");
 const REST_BEDS = Array.from({ length: 12 }, (_, i) => {
-  const col = i % 4, row = Math.floor(i / 4), { x0, k } = place(QUARTERS);
-  return [x0 + (0.35 + col * 0.78) * k, 0.55 + row * 0.88];
+  const col = i % BED_COLUMNS, row = Math.floor(i / BED_COLUMNS), { x0, k } = place(QUARTERS);
+  return [x0 + (BED_START_X + 0.32 + col * BED_SPACING_X) * k, BED_START_Y + 0.25 + row * BED_SPACING_Y];
 });
 const GARDEN = [20.5, -3.0, 27.3, 2.6];
 const CAMPFIRE = [GARDEN[0] + 1.6, GARDEN[1] + 5.0];
@@ -150,7 +151,7 @@ function Bot({ b, onHover }) {
   const [x, y] = b.position || at(b.spot[0], b.spot[1], b.z);
   return (
     <g className={`bot2 m-${b.mood}${b.walking ? " walking" : ""}${b.inTransit ? " in-transit" : ""}${b.interacting ? " interacting" : ""}`} style={{ transform: `translate(${x}px, ${y}px)` }} tabIndex={0} role="img"
-       aria-label={`${b.role}: ${b.interacting ? "greeting another worker" : b.say}${b.job_target ? ` (${b.job_target})` : ""}`}
+       aria-label={`${b.role}: ${b.interacting ? "greeting another worker" : b.say}${b.dream ? ` (${b.dream})` : ""}${b.job_target ? ` (${b.job_target})` : ""}`}
        onMouseEnter={() => onHover(b.name)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(b.name)} onBlur={() => onHover(null)}>
       <rect x="-16" y="-66" width="32" height="70" fill="transparent" />
       <ellipse cx="0" cy="1" rx="11" ry="4" fill="rgba(20,10,10,.25)" />
@@ -176,16 +177,7 @@ function Bot({ b, onHover }) {
       </g>
       {b.mood === "sleepy" && !b.interacting ? (
         <g className="dream">
-          <text className="zzz2" x="10" y="-22" fill="#7c3aed" fontSize="11" fontWeight="800">z z</text>
-          {b.dream && (
-            <g transform={`translate(-10,${-40 - b.lift})`}>
-              <circle cx="10" cy="10" r="2" fill="#f5f3ff" stroke="#ddd6fe" /><circle cx="15" cy="3" r="3.3" fill="#f5f3ff" stroke="#ddd6fe" />
-              <g transform="translate(2,-28)">
-                <path d="M8,22 q-11,0 -10,-9 q1,-9 12,-8 q4,-7 14,-4 q10,-4 15,4 q12,0 11,9 q-1,8 -11,8 z" fill="#f5f3ff" stroke="#ddd6fe" />
-                <text x="25" y="16" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#4c1d95">{b.dream}</text>
-              </g>
-            </g>
-          )}
+          <text className="zzz2" x="10" y="-22" fill="#7c3aed" fontSize="10" fontWeight="800">z</text>
         </g>
       ) : (
         <g className="bubble" transform="translate(12,-70)">
@@ -351,11 +343,12 @@ function furniture(r, busy) {
       break;
     case "quarters":
       for (let i = 0; i < REST_BEDS.length; i++) {
-        const col = i % 4, row = Math.floor(i / 4), x = 0.15 + col * 0.78, y = 0.32 + row * 0.88;
-        add(x + 0.35, y + 0.2, <g key={`bed${i}`}>
-          {B(`frame${i}`, x, y, 0.58, 0.46, 7, WOOD)}
-          <Block x={X(x + 0.04)} y={y0 + y + 0.04} w={0.5 * k} d={0.37} h={10} z={z} top={BOOKS[i % BOOKS.length]} left="#a8754b" right="#8b5e3c" />
-          <Block x={X(x + 0.06)} y={y0 + y + 0.06} w={0.18 * k} d={0.2} h={12} z={z} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" />
+        const col = i % BED_COLUMNS, row = Math.floor(i / BED_COLUMNS);
+        const x = BED_START_X + col * BED_SPACING_X, y = BED_START_Y + row * BED_SPACING_Y;
+        add(x + 0.32, y + 0.25, <g key={`bed${i}`}>
+          {B(`frame${i}`, x, y, 0.64, 0.5, 7, WOOD)}
+          <Block x={X(x + 0.04)} y={y0 + y + 0.04} w={0.56 * k} d={0.4} h={10} z={z} top={BOOKS[i % BOOKS.length]} left="#a8754b" right="#8b5e3c" />
+          <Block x={X(x + 0.07)} y={y0 + y + 0.06} w={0.2 * k} d={0.22} h={12} z={z} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" />
         </g>);
       }
       break;
@@ -510,6 +503,11 @@ export default function Office() {
       <g key="fire" transform={`translate(${a},${b})`}><ellipse cx="0" cy="0" rx="18" ry="7" fill="#9a928a" />
         <path d="M-12,-2 l24,-6 M-12,-8 l24,6" stroke="#7a4a2a" strokeWidth="4" />
         <path className="core" d="M0,-30 q10,12 6,22 q-6,6 -12,0 q-4,-10 6,-22z" fill="#ff8a1f" /><path className="core" d="M0,-20 q5,8 3,13 q-3,3 -6,0 q-2,-6 3,-13z" fill="#ffd23f" /></g>); })() },
+    { d: gx0 + 4.2 + gy0 + 3.6, el: <g key="picnic">
+      <Block x={gx0 + 4.2} y={gy0 + 3.6} w={1.3} d={0.55} h={22} top="#b97a45" left="#8a552c" right="#6e4222" />
+      <Block x={gx0 + 4.3} y={gy0 + 4.28} w={0.36} d={0.32} h={11} top="#a86f42" left="#8a552c" right="#6e4222" />
+      <Block x={gx0 + 5.05} y={gy0 + 4.28} w={0.36} d={0.32} h={11} top="#a86f42" left="#8a552c" right="#6e4222" />
+    </g> },
     { d: gx0 + 0.3 + gy1 - 0.3, el: <Prop key="l1" kind="lantern" x={gx0 + 0.25} y={gy1 - 0.25} /> },
     { d: gx1 - 0.3 + gy0 + 0.3, el: <Prop key="l2" kind="lantern" x={gx1 - 0.3} y={gy0 + 0.3} /> },
     { d: gx1 - 0.6 + gy0 + 0.6, el: <Tree key="t1" x={gx1 - 0.7} y={gy0 + 0.7} s={0.85} /> },
@@ -523,7 +521,7 @@ export default function Office() {
     const [a, b] = hb.position || at(hb.spot[0], hb.spot[1], hb.z);
     const l1 = hb.role;
     const activity = hb.inTransit ? `walking to ${hb.direction === "to-office" ? "the office" : "the quarters"}` : hb.say;
-    const l2 = `${activity}${hb.job_target ? `, ${hb.job_target.replace(/^P-\d{4}-\d{2}-/, "P-")}` : ""}`;
+    const l2 = [activity, hb.job_target?.replace(/^P-\d{4}-\d{2}-/, "P-"), hb.dream].filter(Boolean).join(" · ");
     const w = Math.max(l1.length * 6.6, l2.length * 5.7) + 20;
     return (
       <g pointerEvents="none" transform={`translate(${a},${b - 96})`}>
@@ -538,27 +536,26 @@ export default function Office() {
     <section className="house-screen">
       {error && <p className="error">Can't reach the workers right now: {error}</p>}
       <div className="floor2">
-        <div className="house-status">
-          <strong>F.P.House</strong>
-          <span>{active.length} working</span>
-          <span>{data?.jobs.queued || 0} queued</span>
-          {!!data?.jobs.dead && <span className="house-alert">{data.jobs.dead} need attention</span>}
-        </div>
         <svg viewBox="0 0 1180 810" role="group" aria-label={`Cutaway house: ${active.length} workers active, with sleeping quarters, studios, and publishing rooms.`}>
-          <ellipse cx="585" cy={at(10, D)[1] + SLAB + 6} rx="540" ry="28" fill="rgba(0,0,0,.045)" />
+          <ellipse cx="450" cy="710" rx="340" ry="18" fill="rgba(0,0,0,.045)" />
           <Tree x={0.1} y={D + 0.2} s={0.75} />
           {level(3)}{level(2)}{level(1)}
           <polygon points={poly([at(gx0, gy0), at(gx1, gy0), at(gx1, gy1), at(gx0, gy1)])} fill="#9cc58a" />
           <polygon points={poly([at(gx0, gy1), at(gx1, gy1), at(gx1, gy1, -8), at(gx0, gy1, -8)])} fill="#7aa86a" />
           <polygon points={poly([at(gx1, gy0), at(gx1, gy1), at(gx1, gy1, -8), at(gx1, gy0, -8)])} fill="#6a965a" />
           {level(0)}
-          <path d={`M${at(12.2, 2.0).join(",")} L${at(gx0 + 0.2, 2.0).join(",")}`} stroke="#e7dcc8" strokeWidth="10" strokeLinecap="round" />
+          <path d={`M${at(14.2, 2.0).join(",")} L${at(gx0 + 0.2, 2.0).join(",")}`} stroke="#e7dcc8" strokeWidth="10" strokeLinecap="round" />
           {garden.map((p) => p.el)}
           {travelers.map((b) => bot(b).el)}
           {tip}
         </svg>
       </div>
-      <p className="house-caption">{data ? `${active.length} of ${bots.length} crew on shift · Workers head to their desks when jobs arrive and return to the quarters after.` : "Connecting to the crew…"}</p>
+      <div className="house-status" role="group" aria-label="House status">
+        <strong>F.P.House</strong>
+        <span>{active.length} working</span>
+        <span>{data?.jobs.queued || 0} queued</span>
+        {!!data?.jobs.dead && <span className="house-alert">{data.jobs.dead} need attention</span>}
+      </div>
     </section>
   );
 }
