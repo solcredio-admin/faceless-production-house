@@ -10,3 +10,4 @@ docs/INFRASTRUCTURE.md
 samples/
 .venv/
 secrets/
+.claude/

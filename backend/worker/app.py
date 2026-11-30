@@ -898,7 +898,11 @@ def portfolio_view():
         chans = c.execute("SELECT id, name, status, pause_reason, strategy->'qa', voice_profile->>'voice' FROM channels ORDER BY id").fetchall()
         prod = c.execute("SELECT channel_id, status, count(*) FROM productions GROUP BY 1, 2").fetchall()
         fb = c.execute("SELECT channel_id, decision, count(*) FROM feedback GROUP BY 1, 2").fetchall()
-        reasons = c.execute("SELECT channel_id, unnest(reasons), count(*) FROM feedback GROUP BY 1, 2 ORDER BY 3 DESC").fetchall()
+        reasons = c.execute(
+            "SELECT f.channel_id, r.reason, count(*) FROM feedback f "
+            "CROSS JOIN LATERAL unnest(f.reasons) AS r(reason) "
+            "GROUP BY f.channel_id, r.reason ORDER BY 3 DESC"
+        ).fetchall()
         review = {r[0]: r[1:] for r in c.execute(
             "SELECT DISTINCT ON (channel_id) channel_id, class, reasons, stats, created_at FROM channel_reviews ORDER BY channel_id, created_at DESC")}
         aud = {r[0]: r[1:] for r in c.execute(
