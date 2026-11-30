@@ -74,7 +74,7 @@ def arm_stats(conn, channel_id, column):
         "JOIN LATERAL (SELECT sha256 FROM artifacts WHERE production_id=p.id AND kind='render' "
         "ORDER BY version DESC LIMIT 1) current_render ON current_render.sha256=br.render_sha256 "
         f"WHERE br.decision IN ('approve','reject') AND br.confidence >= 0.98 "
-        "AND br.notes NOT LIKE 'Auto-rejected because the strict publish bar was not met.%' "
+        "AND br.notes NOT LIKE 'Auto-rejected because the strict publish bar was not met.%%' "
         f"AND p.{column} IS NOT NULL GROUP BY 1, 2", (channel_id,)).fetchall()
     own = add(own, {key(r[1]): (float(r[2]), float(r[3])) for r in bot if r[0]})
     others = add(others, {key(r[1]): (float(r[2]), float(r[3])) for r in bot if not r[0]})

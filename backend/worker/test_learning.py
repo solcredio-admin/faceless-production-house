@@ -56,14 +56,21 @@ class CrossChannel(unittest.TestCase):
             def fetchall(self): return self.rows
 
         class Conn:
+            def __init__(self):
+                self.queries = []
+
             def execute(self, query, params):
+                self.queries.append(query)
                 if "FROM feedback" in query:
                     return Rows([(True, "story", 1, 0)])
                 if "FROM bot_reviews" in query:
                     return Rows([(True, "story", 0.25, 0.25)])
                 return Rows([])
 
-        self.assertEqual(arm_stats(Conn(), "CH01", "template")["story"], (1.25, 0.25))
+        conn = Conn()
+        self.assertEqual(arm_stats(conn, "CH01", "template")["story"], (1.25, 0.25))
+        bot_query = next(query for query in conn.queries if "FROM bot_reviews" in query)
+        self.assertIn("met.%%'", bot_query)
 
 
 class QACalibration(unittest.TestCase):
