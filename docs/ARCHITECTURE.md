@@ -4,7 +4,7 @@ This replaces the Phase 1 proposal; the decisions held, and the details below ar
 
 ## In one paragraph
 
-Everything runs on **emeruth**, plus **TrueNAS** as the archive. A single Python **worker** holds the job queue (Postgres, `SKIP LOCKED`) and a **feeder** that, every 5 minutes, queues work for any stage whose input pool has items. Stages run around the clock and each fills the pool the next one pulls from. CPU-heavy stages share one runner so they never compete for the 5 cores. The local **LLM** (llama.cpp, Qwen3 4B) writes scripts from verified fact sheets. **Kokoro** speaks, **faster-whisper** times the subtitles, and **FFmpeg** renders with an ASS animation layer. Finished videos go to TrueNAS, are **test-played from the NAS**, then wait for a human in the **approval center**. Approved videos are scheduled and published through per-platform adapters (YouTube built; dry run on). Reviews and, later, analytics feed a learning loop that changes the next batch. **n8n** is the backup scheduler; a watchdog and daily/weekly reports go to Telegram.
+Everything runs on **emeruth**, plus **TrueNAS** as the archive. A single Python **worker** holds the job queue (Postgres, `SKIP LOCKED`) and a **feeder** that, every 5 minutes, queues work for any stage whose input pool has items. Stages run around the clock and each fills the pool the next one pulls from. CPU-heavy stages share one runner so they never compete for the 5 cores. The local **LLM** (llama.cpp, Qwen3 4B) writes scripts from verified fact sheets. **Kokoro** speaks, **faster-whisper** times the subtitles, and **FFmpeg** renders with an ASS animation layer. Finished videos go to TrueNAS and are **test-played from the NAS**. Human review is the default; an admin can explicitly enable a conservative feedback-guided review bot. Approved videos are scheduled and published through per-platform adapters (YouTube built; dry run on). Reviews and, later, analytics feed a learning loop that changes the next batch. **n8n** is the backup scheduler; a watchdog and daily/weekly reports go to Telegram.
 
 ## Diagram
 
@@ -45,7 +45,7 @@ flowchart LR
 
 ## Pipeline (production statuses)
 
-`scripting → storyboard → tts → subtitles → assets → animating → rendering → video_qa → metadata → staging → awaiting_review → approved → scheduled → published` (or `rejected` / `failed`).
+`scripting → storyboard → tts → subtitles → assets → animating → rendering → video_qa → metadata → staging → awaiting_review → [optional bot_review] → approved → scheduled → published` (or `rejected` / `failed`; uncertain bot reviews remain for a human).
 
 | Stage | What it does | Gate |
 |---|---|---|
@@ -57,7 +57,8 @@ flowchart LR
 | assets → animating | Pixabay clips only when tags match; branded card otherwise; word-synced hook, callouts, counters | Pixabay compliance (24 h cache, rate limits) |
 | rendering → video_qa | FFmpeg 1080×1920, 8 Mbit/s cap, −14 LUFS, boxed karaoke subtitles | Media QA: size, aspect + square pixels, fps, duration, audio, loudness, peak, black/frozen frames |
 | metadata → staging | Titles (LLM), description with sources + credits, hashtags | Playback check: streamed from the NAS, sha256 matches |
-| awaiting_review | Approval center; Telegram sends the video and a review link | Human decision, bound to file hashes |
+| awaiting_review → bot_review (optional) | Admin-only toggle; the bot uses owner examples, prior human feedback, script/storyboard and technical QA | Disabled by default; only ≥90% confidence decisions apply; unseen visual judgments abstain; approvals bind exact file hashes |
+| awaiting_review | Approval center; Telegram sends the video and a review link | Human decision, bound to file hashes; always used when bot is off or abstains |
 | schedule → publish → verify | Next free slot; hash check before upload; adapter; status check | Changed files go back to review |
 | analytics → portfolio | 24 h/48 h/7 d/28 d snapshots, percentile scores, GROW/OPTIMIZE/PAUSE | Minimum 10 videos; medians |
 | watchdog → report | Health every 10 min; daily 20:00 and weekly Monday 09:00 | Alerts once on open, once on resolve |

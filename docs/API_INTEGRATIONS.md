@@ -12,7 +12,7 @@ Researched 2026-11-28. Re-check before each phase that uses an API; these change
 | Scheduling | `status.privacyStatus=private` + `status.publishAt` schedules natively | Use native `publishAt`; the n8n scheduler is a fallback |
 | Analytics | YouTube Analytics API (`yt-analytics.readonly`) | Phase 7 |
 | AI disclosure | "Altered or synthetic content" flag exists for realistic synthetic media | Set it when visuals depict realistic AI-generated people or events |
-| Monetization rule | **"Inauthentic content"** (Jul 2025, clarified Jul 2026): mass-produced, template-identical or repetitive channels are removed from YPP, AI or not ([TechCrunch](https://techcrunch.com/2026/07/20/youtube-clarifies-policies-around-ai-slop-and-upsetting-videos/)) | Biggest business risk. Needs real variation per video, original research and narration with a point of view, multiple templates, and human approval of each video. |
+| Monetization rule | **"Inauthentic content"** (Jul 2025, clarified Jul 2026): mass-produced, template-identical or repetitive channels are removed from YPP, AI or not ([TechCrunch](https://techcrunch.com/2026/07/20/youtube-clarifies-policies-around-ai-slop-and-upsetting-videos/)) | Biggest business risk. Needs real variation per video, original research and narration with a point of view, multiple templates, and human approval by default; optional bot review is conservative and leaves unseen visual judgments to a human. |
 | YPP thresholds | Now: 1,000 subs + 4,000 watch hours/12 mo or 10M Shorts views/90 days. **From 1 Feb 2027: reportedly 8,000 hours or 20M Shorts views** ([YPP](https://support.google.com/youtube/answer/72851)) | New channels will be judged by the 2027 rules. Plan long-form from the start. |
 
 ## TikTok (prepared, inactive)

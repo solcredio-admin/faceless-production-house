@@ -114,7 +114,7 @@ CREATE TABLE qa_reports (
   created_at      timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE approvals (                            -- binds a human decision to exact file hashes
+CREATE TABLE approvals (                            -- binds a human or enabled-bot approval to exact file hashes
   id              bigserial PRIMARY KEY,
   production_id   text NOT NULL REFERENCES productions(id),
   decision        text NOT NULL CHECK (decision IN ('approve','revise','reject')),

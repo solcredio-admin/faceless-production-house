@@ -193,7 +193,8 @@ def publish(payload):
             c.commit()
             raise
         c.execute("UPDATE publications SET status=%s, external_video_id=%s, url=%s, error=NULL, detail=%s WHERE id=%s",
-                  (res["status"], res["external_id"], res.get("url"), Jsonb(res.get("sent", {})), pub_id))
+                  (res["status"], res["external_id"], res.get("url"),
+                   Jsonb({**res.get("sent", {}), "title": meta.get("title")}), pub_id))
         return {"publication_id": pub_id, "platform": platform, **{k: v for k, v in res.items() if k != "sent"}}
 
 

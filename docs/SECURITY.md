@@ -25,6 +25,7 @@
 ## Integrity rules
 
 - Approval rows store the sha256 of the exact render and metadata. The scheduler refuses to publish when the hashes differ.
+- The feedback-guided review bot is off by default; only an admin on the private dashboard host can toggle it. Bot decisions are recorded separately from human training feedback, and uncertain reviews remain in the human queue.
 - `publications` has a unique (production, account) constraint, so a duplicate upload is impossible at the database level.
 - The `events` table is append-only (no UPDATE/DELETE grants for the app role).
 
@@ -47,5 +48,6 @@
 - **Containers:** read-only root filesystems, `cap_drop: ALL`, `no-new-privileges`, memory caps; the worker's `/tmp` allows exec only because Kokoro's espeak loader needs it.
 - **Secrets:** emeruth `~/compose/fphouse/.env` (chmod 600) holds DB, worker, Telegram, n8n API, Pixabay and (later) YouTube client secrets; per-channel YouTube refresh tokens go in `secrets/` (chmod 700, mounted read-only). Never in git (`.gitignore` covers `.env*`, `secrets/`, `.n8n-state.json`) and never in the vault.
 - **Integrity:** approvals store the sha256 of the exact render and metadata; the publisher refuses changed files. `publications` is unique per (production, account).
+- **Automated review:** the bot is opt-in and its toggle is admin-only on the private host. It cannot inspect video frames; uncertain visual judgments are left for a human.
 - **Telegram:** outbound only; the bot token is never logged (errors log the exception type only).
 - **Public repo caveat:** the repo is public, so `docs/INFRASTRUCTURE.md` (internal IPs and host roles) is kept out of git.

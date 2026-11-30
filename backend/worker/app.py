@@ -23,6 +23,12 @@ HOST = os.environ.get("WORKER_HOST", socket.gethostname())
 # "kind:concurrency,..." CPU-heavy kinds stay at 1 so they never fight over the 5 cores.
 # "a+b:1" is one runner that claims either kind: CPU-heavy stages share it so they never run at the same time.
 KINDS = dict((k, int(n)) for k, n in (p.split(":") for p in os.environ.get("WORKER_KINDS", "noop:1,sleep:1,fail:1").split(",")))
+if not any("bot_review" in group.split("+") for group in KINDS):
+    heavy = next((group for group in KINDS if "metadata" in group.split("+")), None)
+    if heavy:
+        KINDS[f"{heavy}+bot_review"] = KINDS.pop(heavy)
+    else:
+        KINDS["bot_review"] = 1
 ENABLED = {k for group in KINDS for k in group.split("+")}
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
@@ -214,6 +220,13 @@ STAGES = [
                            ("assets", "assets"), ("animate", "animating"), ("render", "rendering"), ("video_qa", "video_qa"), ("metadata", "metadata"), ("playback_check", "staging")]]
 
 STAGES += [
+    ("bot_review", "SELECT jsonb_build_object('production_id', p.id) FROM productions p JOIN settings s ON s.key='review_bot' "
+                   "WHERE p.status='awaiting_review' AND (s.value->>'enabled')::boolean "
+                   "AND NOT EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.render_sha256=("
+                   "SELECT a.sha256 FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY a.version DESC LIMIT 1))")
+]
+
+STAGES += [
     ("schedule", "SELECT jsonb_build_object('production_id', p.id) FROM productions p WHERE p.status='approved' AND EXISTS ("
                  "SELECT 1 FROM platform_accounts pa WHERE pa.channel_id=p.channel_id AND pa.enabled AND NOT EXISTS ("
                  "SELECT 1 FROM publications pu WHERE pu.production_id=p.id AND pu.platform_account_id=pa.id))"),
@@ -239,9 +252,9 @@ STAGES += [
 ]
 
 # Deterministic checks give the same answer on retry; don't burn CPU repeating them.
-MAX_ATTEMPTS = {"video_qa": 1, "render": 2}
+MAX_ATTEMPTS = {"video_qa": 1, "render": 2, "bot_review": 3}
 
-PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 def feed_once():
@@ -339,6 +352,10 @@ class ReviewIn(BaseModel):
     notes: str | None = Field(None, max_length=2000)
     reviewer: str = Field(min_length=1, max_length=100)
     user_id: int | None = None   # set by the dashboard from the login session; the browser can't choose it
+
+
+class ReviewBotIn(BaseModel):
+    enabled: bool
 
 
 # ---------- accounts (dashboard server only; browsers never call these) ----------
@@ -563,6 +580,26 @@ def accounts_callback(b: OAuthIn, actor: str = "admin"):
 STAGE_ORDER = ["scripting", "storyboard", "tts", "subtitles", "assets", "animating", "rendering"]
 
 
+@app.get("/review-bot", dependencies=[Depends(auth)])
+def review_bot_settings():
+    with pool.connection() as c:
+        row = c.execute("SELECT value FROM settings WHERE key='review_bot'").fetchone()
+    if not row:
+        raise HTTPException(500, "review bot setting is missing")
+    return {"enabled": bool(row[0].get("enabled"))}
+
+
+@app.put("/review-bot", dependencies=[Depends(auth)])
+def update_review_bot(b: ReviewBotIn, actor: str = "admin"):
+    with pool.connection() as c:
+        row = c.execute("UPDATE settings SET value=%s, updated_at=now() WHERE key='review_bot' RETURNING value",
+                        (Jsonb({"enabled": b.enabled}),)).fetchone()
+        if not row:
+            raise HTTPException(500, "review bot setting is missing")
+        event(c, actor, "settings", "review_bot", "review_bot_toggled", {"enabled": b.enabled})
+    return {"enabled": bool(row[0].get("enabled"))}
+
+
 @app.post("/productions/{pid}/review", dependencies=[Depends(auth)])
 def review(pid: str, r: ReviewIn):
     """Record a human decision; it shapes the next scripts, templates, hooks and topics (learning.py)."""
@@ -622,9 +659,35 @@ def productions(status: str | None = None, limit: int = 50):
     return [dict(zip(["id", "channel_id", "topic", "status", "template", "hook_type", "updated_at", "script"], r)) for r in rows]
 
 
+@app.get("/published", dependencies=[Depends(auth)])
+def published_videos(limit: int = 200):
+    """Approved and posted productions with channel, destination, status, and latest available analytics."""
+    with pool.connection() as c:
+        rows = c.execute(
+            "SELECT p.id, p.status, ch.id, ch.name, t.title, pu.id, pa.platform, pa.label, pu.status, "
+            "pu.scheduled_for, pu.published_at, pu.url, pu.error, pu.detail->>'title', pu.detail->>'privacy', ap.reviewer, ap.decided_at, "
+            "ms.age_bucket, ms.metrics, ms.score, ms.collected_at "
+            "FROM productions p JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id "
+            "LEFT JOIN publications pu ON pu.production_id=p.id AND EXISTS ("
+            "SELECT 1 FROM platform_accounts real_pa WHERE real_pa.id=pu.platform_account_id AND real_pa.platform<>'dryrun') "
+            "LEFT JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+            "LEFT JOIN LATERAL (SELECT a.reviewer, a.decided_at FROM approvals a WHERE a.production_id=p.id AND a.decision='approve' "
+            "AND (pu.id IS NULL OR a.id=pu.approval_id) ORDER BY a.decided_at DESC LIMIT 1) ap ON true "
+            "LEFT JOIN LATERAL (SELECT age_bucket, metrics, score, collected_at FROM metrics_snapshots "
+            "WHERE publication_id=pu.id ORDER BY CASE age_bucket WHEN '28d' THEN 1 WHEN '7d' THEN 2 WHEN '48h' THEN 3 ELSE 4 END LIMIT 1) ms ON true "
+            "WHERE p.status IN ('approved','scheduled','published') "
+            "ORDER BY coalesce(pu.published_at, pu.scheduled_for, ap.decided_at, p.created_at) DESC, p.id "
+            "LIMIT %s", (min(max(limit, 1), 500),)
+        ).fetchall()
+    fields = ["production_id", "production_status", "channel_id", "channel", "topic", "publication_id", "platform",
+              "account", "publication_status", "scheduled_for", "published_at", "url", "error", "video_title", "privacy",
+              "approved_by", "approved_at", "metrics_bucket", "metrics", "performance_score", "metrics_at"]
+    return [dict(zip(fields, r)) for r in rows]
+
+
 @app.get("/productions/{pid}/detail", dependencies=[Depends(auth)])
 def production_detail(pid: str):
-    """Everything the approval page shows. File paths are relative to the project folder (= the NAS layout)."""
+    """Everything the review page shows. File paths are relative to the project folder (= the NAS layout)."""
     with pool.connection() as c:
         row = c.execute(
             "SELECT p.id, p.channel_id, ch.name, p.status, p.template, p.hook_type, p.persona, p.voice_speed, p.storage_path, p.created_at, "
@@ -644,6 +707,8 @@ def production_detail(pid: str):
                 return None
         qa = c.execute("SELECT passed, score, checks, created_at FROM qa_reports WHERE production_id=%s ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
         fb = c.execute("SELECT decision, reasons, notes, reviewer, created_at FROM feedback WHERE production_id=%s ORDER BY created_at", (pid,)).fetchall()
+        bot_fb = c.execute("SELECT decision, confidence, reasons, notes, model, created_at FROM bot_reviews "
+                           "WHERE production_id=%s ORDER BY created_at", (pid,)).fetchall()
         tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
         credits = c.execute("SELECT a.provider, a.attribution, a.url, a.license FROM assets a JOIN production_assets pa ON pa.asset_id=a.id "
                             "WHERE pa.production_id=%s ORDER BY a.id", (pid,)).fetchall()
@@ -655,6 +720,7 @@ def production_detail(pid: str):
         "subtitles_qa": a.get("srt", {}).get("meta"), "narration": a.get("narration", {}).get("meta"),
         "qa": dict(zip(["passed", "score", "checks", "created_at"], qa)) if qa else None,
         "feedback": [dict(zip(["decision", "reasons", "notes", "reviewer", "created_at"], f)) for f in fb],
+        "bot_reviews": [dict(zip(["decision", "confidence", "reasons", "notes", "model", "created_at"], f)) for f in bot_fb],
         "credits": [dict(zip(["provider", "attribution", "url", "license"], r)) for r in credits],
         "tags": {"good": sorted(k for k, v in tags.items() if v.get("positive")), "bad": sorted(k for k, v in tags.items() if not v.get("positive"))},
     })

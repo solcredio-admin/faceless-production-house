@@ -229,6 +229,11 @@ def scene_times(scenes, words, audio_s):
     return [(round(s, 3), round(e, 3)) for s, e in zip(starts, ends)]
 
 
+def scene_clip(clips, scene_number):
+    """Use only footage selected for this scene; do not substitute unrelated footage."""
+    return clips.get(f"scene{scene_number:02d}_video")
+
+
 def ass_time(t):
     h, r = divmod(t, 3600); m, s = divmod(r, 60)
     return f"{int(h)}:{int(m):02d}:{s:05.2f}"
@@ -286,9 +291,7 @@ def render(payload):
         for sc, (s, e) in zip(board["scenes"], times):
             img, _ = latest(c, pid, f"scene{sc['scene']:02d}")
             n = max(1, int(round((e - s) * fps)))
-            clip = clips.get(f"scene{sc['scene']:02d}_video")
-            if not clip and sc["scene"] == 1 and clips:
-                clip = sorted(clips.items())[-1][1]  # owner: open on footage immediately; borrow a non-adjacent clip
+            clip = scene_clip(clips, sc["scene"])
             if clip:  # stock footage: cover-crop to 9:16, loop if short, slightly darker so subtitles stay readable
                 seg = work / f"seg{sc['scene']:02d}.mp4"
                 dim = -0.17 if sc["scene"] == 1 else -0.09  # darker under the big animated hook text

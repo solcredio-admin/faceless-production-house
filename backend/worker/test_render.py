@@ -1,5 +1,5 @@
 import unittest
-from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip, relevance
+from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip, relevance, scene_clip
 
 CFG = {"width": 1080, "height": 1920, "fps": 30, "subtitle_margin_v": 420,
        "qa": {"lufs_min": -16.5, "lufs_max": -11.5, "true_peak_max": -1.0, "max_black_s": 0.5, "max_freeze_s": 4.0,
@@ -67,6 +67,10 @@ class Stock(unittest.TestCase):
         self.assertEqual(relevance("steam engines", "steam engine, train"), 1.0)
         self.assertEqual(relevance("kill switch stopped", "flower, stop, nature"), 0.0)   # loose prefixes don't count
 
+    def test_scene_never_borrows_another_scenes_footage(self):
+        clips = {"scene02_video": "/tmp/scene02.mp4"}
+        self.assertIsNone(scene_clip(clips, 1))
+        self.assertEqual(scene_clip(clips, 2), "/tmp/scene02.mp4")
 
 
 if __name__ == "__main__":

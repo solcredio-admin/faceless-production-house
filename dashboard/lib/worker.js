@@ -22,5 +22,5 @@ export const STATUS_LABELS = {
   scripting: "Writing the script", storyboard: "Planning scenes", tts: "Recording narration", subtitles: "Timing subtitles",
   assets: "Finding footage", animating: "Animating", rendering: "Editing the video", video_qa: "Checking the video",
   metadata: "Writing titles", staging: "Test-playing from TrueNAS", awaiting_review: "Waiting for review",
-  approved: "Approved", scheduled: "Scheduled", published: "Published", rejected: "Rejected", failed: "Production failed",
+  approved: "Approved", scheduled: "Scheduled", published: "Published", posted: "Posted videos", rejected: "Rejected", failed: "Production failed",
 };
