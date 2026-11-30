@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 // 2.5D cutaway house: floors stacked and stepped back, rooms of different sizes, an observatory tower on top.
 // Every bot maps to a real worker; its workroom and mood come from live signals (no AI tokens).
 // Idle bots sleep in the house's quarters and dream about how much they already finished.
-const TW = 66, TH = 26, OX = 150, OY = 400, LH = 84, SLAB = 22, D = 3.4;
+const TW = 82, TH = 26, OX = 244, OY = 400, LH = 84, SLAB = 22, D = 3.4;
 const iso = (x, y) => [(x - y) * TW / 2 + OX, (x + y) * TH / 2 + OY];
 const at = (x, y, h = 0) => { const [a, b] = iso(x, y); return [a, b - h]; };
 const poly = (pts) => pts.map((q) => q.join(",")).join(" ");
@@ -67,8 +67,6 @@ const REST_BEDS = Array.from({ length: 12 }, (_, i) => {
   const col = i % BED_COLUMNS, row = Math.floor(i / BED_COLUMNS), { x0, k } = place(QUARTERS);
   return [x0 + (BED_START_X + 0.32 + col * BED_SPACING_X) * k, BED_START_Y + 0.25 + row * BED_SPACING_Y];
 });
-const GARDEN = [20.5, -3.0, 27.3, 2.6];
-const CAMPFIRE = [GARDEN[0] + 1.6, GARDEN[1] + 5.0];
 const BUSY = ["focused", "intense", "stressed"];
 
 const JOB = {
@@ -107,21 +105,7 @@ function Prop({ kind, x, y, z = 0 }) {
   if (kind === "plant") return (
     <g transform={`translate(${cx},${cy})`}><ellipse cx="0" cy="2" rx="10" ry="4" fill="rgba(20,10,10,.25)" />
       <path d="M-7,-10 h14 l-3,12 h-8z" fill="#c97b4a" /><circle cx="-5" cy="-17" r="6" fill="#3f9f5a" /><circle cx="4" cy="-20" r="7" fill="#4fb46a" /><circle cx="0" cy="-27" r="5" fill="#5cc477" /></g>);
-  if (kind === "lantern") return (
-    <g transform={`translate(${cx},${cy})`}><rect x="-1.5" y="-46" width="3" height="46" fill="#3b2a20" />
-      <rect x="-6" y="-58" width="12" height="13" rx="3" fill="#ffd23f" className="core" /><path d="M-7,-58 h14 l-3,-4 h-8z" fill="#3b2a20" /></g>);
   return null;
-}
-
-function Tree({ x, y, s = 1 }) {
-  const [cx, cy] = at(x, y);
-  return (
-    <g transform={`translate(${cx},${cy}) scale(${s})`}>
-      <ellipse cx="0" cy="3" rx="30" ry="9" fill="rgba(0,0,0,.14)" />
-      <path d="M-5,0 q2,-26 -9,-44 l9,-4 q7,18 9,48z" fill="#7a4a2a" />
-      <circle cx="-19" cy="-56" r="21" fill="#2f8f5a" /><circle cx="9" cy="-66" r="25" fill="#3aa86a" /><circle cx="-3" cy="-86" r="19" fill="#4cc27d" />
-    </g>
-  );
 }
 
 function Face({ m }) {
@@ -496,24 +480,6 @@ export default function Office() {
     );
   };
 
-  // The garden is a shared break area; workers sleep in the house's quarters.
-  const [gx0, gy0, gx1, gy1] = GARDEN;
-  const garden = [
-    { d: CAMPFIRE[0] + CAMPFIRE[1], el: (() => { const [a, b] = at(...CAMPFIRE); return (
-      <g key="fire" transform={`translate(${a},${b})`}><ellipse cx="0" cy="0" rx="18" ry="7" fill="#9a928a" />
-        <path d="M-12,-2 l24,-6 M-12,-8 l24,6" stroke="#7a4a2a" strokeWidth="4" />
-        <path className="core" d="M0,-30 q10,12 6,22 q-6,6 -12,0 q-4,-10 6,-22z" fill="#ff8a1f" /><path className="core" d="M0,-20 q5,8 3,13 q-3,3 -6,0 q-2,-6 3,-13z" fill="#ffd23f" /></g>); })() },
-    { d: gx0 + 4.2 + gy0 + 3.6, el: <g key="picnic">
-      <Block x={gx0 + 4.2} y={gy0 + 3.6} w={1.3} d={0.55} h={22} top="#b97a45" left="#8a552c" right="#6e4222" />
-      <Block x={gx0 + 4.3} y={gy0 + 4.28} w={0.36} d={0.32} h={11} top="#a86f42" left="#8a552c" right="#6e4222" />
-      <Block x={gx0 + 5.05} y={gy0 + 4.28} w={0.36} d={0.32} h={11} top="#a86f42" left="#8a552c" right="#6e4222" />
-    </g> },
-    { d: gx0 + 0.3 + gy1 - 0.3, el: <Prop key="l1" kind="lantern" x={gx0 + 0.25} y={gy1 - 0.25} /> },
-    { d: gx1 - 0.3 + gy0 + 0.3, el: <Prop key="l2" kind="lantern" x={gx1 - 0.3} y={gy0 + 0.3} /> },
-    { d: gx1 - 0.6 + gy0 + 0.6, el: <Tree key="t1" x={gx1 - 0.7} y={gy0 + 0.7} s={0.85} /> },
-    { d: gx0 + 0.5 + gy0 + 0.5, el: <Tree key="t2" x={gx0 + 0.6} y={gy0 + 0.5} s={0.7} /> },
-  ].sort((a, b) => a.d - b.d);
-
   const travelers = bots.filter((b) => b.inTransit).sort((a, b) => a.position[1] - b.position[1]);
 
   const hb = bots.find((b) => b.name === hover);
@@ -537,15 +503,9 @@ export default function Office() {
       {error && <p className="error">Can't reach the workers right now: {error}</p>}
       <div className="floor2">
         <svg viewBox="0 0 1180 810" role="group" aria-label={`Cutaway house: ${active.length} workers active, with sleeping quarters, studios, and publishing rooms.`}>
-          <ellipse cx="450" cy="710" rx="340" ry="18" fill="rgba(0,0,0,.045)" />
-          <Tree x={0.1} y={D + 0.2} s={0.75} />
+          <ellipse cx="590" cy="710" rx="460" ry="18" fill="rgba(0,0,0,.045)" />
           {level(3)}{level(2)}{level(1)}
-          <polygon points={poly([at(gx0, gy0), at(gx1, gy0), at(gx1, gy1), at(gx0, gy1)])} fill="#9cc58a" />
-          <polygon points={poly([at(gx0, gy1), at(gx1, gy1), at(gx1, gy1, -8), at(gx0, gy1, -8)])} fill="#7aa86a" />
-          <polygon points={poly([at(gx1, gy0), at(gx1, gy1), at(gx1, gy1, -8), at(gx1, gy0, -8)])} fill="#6a965a" />
           {level(0)}
-          <path d={`M${at(14.2, 2.0).join(",")} L${at(gx0 + 0.2, 2.0).join(",")}`} stroke="#e7dcc8" strokeWidth="10" strokeLinecap="round" />
-          {garden.map((p) => p.el)}
           {travelers.map((b) => bot(b).el)}
           {tip}
         </svg>
