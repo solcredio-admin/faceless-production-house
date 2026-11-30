@@ -6,6 +6,7 @@ from psycopg.types.json import Jsonb
 
 from production import db, latest
 import llm
+from notifications import notify_bot_decision
 
 MIN_CONFIDENCE = 0.9
 
@@ -78,6 +79,8 @@ def review_messages(training, candidate, tags):
 
 def review(payload):
     pid = payload["production_id"]
+    notification = None
+    result = None
     with db() as c:
         setting = c.execute("SELECT value FROM settings WHERE key='review_bot'").fetchone()[0]
         if not setting.get("enabled"):
@@ -186,4 +189,9 @@ def review(payload):
                 "confidence": judgment["confidence"], "reasons": judgment["reasons"], "notes": judgment["notes"],
             })),
         )
-        return {"production_id": pid, **judgment}
+        result = {"production_id": pid, **judgment}
+        if judgment["decision"] in ("approve", "reject"):
+            notification = (pid, channel_name, topic, judgment)
+    if notification:
+        notify_bot_decision(*notification)
+    return result

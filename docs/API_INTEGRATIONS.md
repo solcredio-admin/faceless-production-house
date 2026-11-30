@@ -53,7 +53,7 @@ Researched 2026-11-28. Re-check before each phase that uses an API; these change
 | Wikipedia (categories, extracts, pageviews) | **Live** | 1 req/s, back-off on 429. Generic User-Agent; a contact in the UA (repo URL or dedicated email) would lift throttling. Waiting on your choice. |
 | RSS (MIT Tech Review, Krebs, Ars, Economist, NPR, ScienceDaily, NASA, Phys.org, Smithsonian, HistoryExtra) | **Live** | Headline counts only when it contains the matched article's title. |
 | Pixabay videos | **Live** | Follows https://pixabay.com/api/docs/: 24 h response cache (`pixabay_cache`), X-RateLimit headers, `medium` downloads stored locally, per-channel category, credits in descriptions and the review page. Needs a User-Agent (Cloudflare 1010). |
-| Telegram bot | **Live** | Review videos with links, dead-job alerts, watchdog alerts, daily and weekly reports. |
+| Telegram bot | **Live** | Review videos with links, bot approve/reject decisions, successful video uploads, dead-job alerts, watchdog alerts, daily and weekly reports. |
 | n8n API | **Live** | `FPH WF-001 Research Scheduler` (06:00), synced from `n8n/workflows/` by `scripts/n8n_sync.py`. |
 | YouTube Data + Analytics | **Built, waiting on accounts** | Adapter, OAuth helper (`scripts/youtube_auth.py`, includes the monetary scope), analytics collector. |
 | TikTok / Instagram / Facebook | **Gated** | Adapters refuse to run until accounts and app approvals exist. |

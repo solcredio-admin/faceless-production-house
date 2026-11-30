@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
+from notifications import notify_video_uploaded
 from production import db, latest
 
 SECRETS = os.environ.get("SECRETS_DIR", "/secrets")
@@ -161,12 +162,16 @@ ADAPTERS = {
 
 def publish(payload):
     pub_id = payload["publication_id"]
+    notification = None
+    result = None
     with db() as c:
         row = c.execute(
-            "SELECT pu.production_id, pu.status, pa.platform, pa.credential_ref, pa.settings, ap.render_sha256, ap.metadata_sha256 "
-            "FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id JOIN approvals ap ON ap.id=pu.approval_id WHERE pu.id=%s",
+            "SELECT pu.production_id, pu.status, pa.platform, pa.credential_ref, pa.settings, ap.render_sha256, ap.metadata_sha256, "
+            "ch.name, pa.label FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+            "JOIN approvals ap ON ap.id=pu.approval_id JOIN productions p ON p.id=pu.production_id "
+            "JOIN channels ch ON ch.id=p.channel_id WHERE pu.id=%s",
             (pub_id,)).fetchone()
-        pid, status, platform, cred, acc_settings, r_sha, m_sha = row
+        pid, status, platform, cred, acc_settings, r_sha, m_sha, channel_name, account_label = row
         if status != "scheduled":
             return {"skipped": f"status is {status}"}
         cur = dict(c.execute("SELECT DISTINCT ON (kind) kind, sha256 FROM artifacts WHERE production_id=%s AND kind IN ('render','metadata') "
@@ -195,7 +200,12 @@ def publish(payload):
         c.execute("UPDATE publications SET status=%s, external_video_id=%s, url=%s, error=NULL, detail=%s WHERE id=%s",
                   (res["status"], res["external_id"], res.get("url"),
                    Jsonb({**res.get("sent", {}), "title": meta.get("title")}), pub_id))
-        return {"publication_id": pub_id, "platform": platform, **{k: v for k, v in res.items() if k != "sent"}}
+        result = {"publication_id": pub_id, "platform": platform, **{k: v for k, v in res.items() if k != "sent"}}
+        if platform != "dryrun" and res["status"] in ("processing", "published"):
+            notification = (pid, channel_name, platform, account_label, meta.get("title"), res.get("url"))
+    if notification:
+        notify_video_uploaded(*notification)
+    return result
 
 
 def verify(payload):

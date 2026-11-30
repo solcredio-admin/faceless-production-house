@@ -13,6 +13,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 import handlers
+from notifications import telegram
 
 log = logging.getLogger("fphouse")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -32,8 +33,6 @@ if not any("bot_review" in group.split("+") for group in KINDS):
 ENABLED = {k for group in KINDS for k in group.split("+")}
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
-TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
-TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID")
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
 
 pool = ConnectionPool(DB_URL, min_size=1, max_size=8, open=False)
@@ -94,18 +93,6 @@ def finish(job, ok, result=None, error=None, worker=None):
 def _post(url, body):
     import urllib.request
     urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=10)
-
-
-def telegram(text) -> bool:
-    """Direct to Telegram, so alerts still arrive when n8n is down."""
-    if not (TG_TOKEN and TG_CHAT):
-        return False
-    try:
-        _post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage", {"chat_id": TG_CHAT, "text": text})
-        return True
-    except Exception as e:
-        log.warning("telegram failed: %s", type(e).__name__)  # never log the URL: it contains the token
-        return False
 
 
 def notify(body):

@@ -1,6 +1,13 @@
+import json
 import unittest
+from contextlib import nullcontext
 from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
 from zoneinfo import ZoneInfo
+
+import publishing
 from publishing import next_slot
 
 UTC, MNL = ZoneInfo("UTC"), ZoneInfo("Asia/Manila")
@@ -22,6 +29,53 @@ class Slots(unittest.TestCase):
         taken = [datetime(2026, 11, 28, 12, 0, tzinfo=MNL)]
         self.assertEqual(next_slot(now, ["12:00", "18:00"], "Asia/Manila", taken, 2), datetime(2026, 11, 28, 18, 0, tzinfo=MNL))
         self.assertEqual(next_slot(now, ["12:00", "18:00"], "Asia/Manila", taken, 1).day, 29)
+
+
+class PublishNotifications(unittest.TestCase):
+    def publish(self, platform):
+        with TemporaryDirectory() as directory:
+            video = Path(directory) / "video.mp4"
+            metadata = Path(directory) / "metadata.json"
+            video.write_bytes(b"video")
+            metadata.write_text(json.dumps({"title": "Test upload"}))
+
+            connection = mock.Mock()
+
+            def execute(query, params=None):
+                if query.startswith("SELECT pu.production_id"):
+                    row = ("P-2026-0001", "scheduled", platform, "cred", {}, "render", "metadata", "History", "Main")
+                    return mock.Mock(fetchone=mock.Mock(return_value=row))
+                if query.startswith("SELECT DISTINCT ON"):
+                    return mock.Mock(fetchall=mock.Mock(return_value=[("render", "render"), ("metadata", "metadata")]))
+                if query.startswith("SELECT value FROM settings"):
+                    return mock.Mock(fetchone=mock.Mock(return_value=({"youtube": {}},)))
+                return mock.Mock()
+
+            connection.execute.side_effect = execute
+            adapter = mock.Mock()
+            adapter.upload.return_value = {
+                "external_id": "video-id", "url": "https://example.test/video", "status": "processing", "sent": {},
+            }
+            with (
+                mock.patch.object(publishing, "db", return_value=nullcontext(connection)),
+                mock.patch.object(publishing, "latest", side_effect=lambda _, __, kind: (video if kind == "render" else metadata, {})),
+                mock.patch.dict(publishing.ADAPTERS, {platform: adapter}),
+                mock.patch.object(publishing, "notify_video_uploaded") as notify,
+            ):
+                result = publishing.publish({"publication_id": 1})
+            return result, notify
+
+    def test_real_upload_notifies(self):
+        result, notify = self.publish("youtube")
+        self.assertEqual(result["status"], "processing")
+        notify.assert_called_once_with(
+            "P-2026-0001", "History", "youtube", "Main", "Test upload", "https://example.test/video",
+        )
+
+    def test_dry_run_does_not_notify(self):
+        result, notify = self.publish("dryrun")
+        self.assertEqual(result["status"], "processing")
+        notify.assert_not_called()
 
 
 if __name__ == "__main__":
