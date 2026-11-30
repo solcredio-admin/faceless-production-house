@@ -211,11 +211,15 @@ aside section { margin-top: 0; }
 
 /* ---------- 2.5D office ---------- */
 .floor2 { margin-top: 1rem; }
-.hero { max-width: none; padding: 0 1rem 4rem; }
-.hero section { margin: 0; }
-.hero .floor2 { margin: 0 auto; height: calc(100svh - 7.5rem); min-height: 22rem; display: grid; place-items: center; }
-.hero .floor2 svg { height: 100%; width: auto; max-width: 100%; }
-.hero .note { text-align: center; font-size: 0.72rem; max-width: none; margin: 0.4rem 0 0; }
+.hero { max-width: none; height: calc(100svh - 3.5rem); padding: 0.25rem 0.6rem 1rem; overflow: hidden; }
+.hero .house-screen { height: 100%; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 0.35rem; }
+.house-status { display: flex; align-items: center; gap: 1rem; min-height: 2rem; padding: 0 0.6rem; color: var(--mute); font-size: 0.75rem; }
+.house-status strong { color: var(--chalk); font-size: 0.86rem; letter-spacing: 0.06em; }
+.house-alert { color: var(--stop); font-weight: 600; }
+.hero .floor2 { position: relative; width: 100%; height: 100%; min-height: 0; margin: 0; display: grid; place-items: center; overflow: hidden; border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 40%, #fff 20%, #f5f4f1 100%); }
+.hero .floor2 svg { width: 100%; height: 100%; max-width: none; display: block; }
+.hero .house-caption { max-width: none; margin: 0; color: var(--mute); text-align: center; font-size: 0.72rem; }
 .floor2 polygon { shape-rendering: crispEdges; }
 .corelabel { fill: #fff7d6; font-size: 13px; font-weight: 800; text-anchor: middle; letter-spacing: 0.04em; paint-order: stroke; stroke: #7c2d12; stroke-width: 4px; }
 .core { animation: corepulse 3s ease-in-out infinite; }
@@ -224,6 +228,7 @@ aside section { margin-top: 0; }
 .zlabel { fill: #f6e7ff; font-size: 13px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #3b2554; stroke-width: 3px; }
 .dlabel { fill: #000; font-size: 10.5px; font-weight: 500; text-anchor: middle; font-family: var(--font-sans), sans-serif; }
 .bot2 { transition: transform 1.8s ease-in-out; }
+.bot2.in-transit { transition: transform 0.75s ease-in-out; }
 .bot2 .sprite { transform-box: fill-box; transform-origin: 50% 100%; }
 .m-focused .sprite, .m-intense .sprite { animation: bob 1.4s ease-in-out infinite; }
 .m-focused .arm, .m-intense .arm, .m-stressed .arm { animation: type 0.28s ease-in-out infinite alternate; }
@@ -262,10 +267,13 @@ aside section { margin-top: 0; }
   .strip { grid-template-columns: repeat(4, 1fr); }
   .seg a { border-radius: 0 !important; }
 }
+@media (max-width: 720px) { .hero { height: calc(100svh - 6.5rem); } }
 @media (max-width: 480px) {
   main { padding: 2rem 1rem 5rem; }
   .strip { grid-template-columns: repeat(2, 1fr); }
   .task { grid-template-columns: 1fr; gap: 0.3rem; }
+  .hero { height: calc(100svh - 6.5rem); padding: 0.2rem 0.25rem 0.6rem; }
+  .house-status { gap: 0.55rem; padding: 0 0.35rem; font-size: 0.65rem; }
 }
 
 /* ---------- gallery theme: white page, hairlines, small type, objects floating on white ---------- */
@@ -343,13 +351,7 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 .app-row { display: grid; grid-template-columns: minmax(0, 18rem) 1fr; gap: 1.5rem; padding: 1rem 0.2rem; border-bottom: 1px solid var(--line); }
 @media (max-width: 720px) { .acc-row, .app-row { grid-template-columns: 1fr; } .acc-actions { justify-content: flex-start; } }
 
-/* house camera + walking */
-.hero .floor2 { position: relative; }
-.hero .floor2 svg { cursor: grab; touch-action: none; user-select: none; }
-.hero .floor2 svg:active { cursor: grabbing; }
-.cam { position: absolute; right: 0.5rem; bottom: 0.5rem; display: flex; gap: 0.25rem; z-index: 1; }
-.cam button { font: inherit; font-size: 0.72rem; min-width: 2rem; height: 2rem; padding: 0 0.6rem; background: #fff; color: #000; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
-.cam button:hover { border-color: #000; }
+/* house walking and greetings */
 .bot2 { cursor: help; outline: none; }
 .bot2:focus-visible .sprite { filter: drop-shadow(0 0 2px #000); }
 .tip1 { font-size: 11px; font-weight: 600; fill: #000; font-family: var(--font-sans), sans-serif; }
@@ -361,8 +363,11 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 .walking .arm.l { animation: swing 0.36s ease-in-out infinite !important; }
 .walking .arm.r { animation: swing 0.36s ease-in-out infinite reverse !important; }
 .walking .bubble { opacity: 0; }
+.walking.interacting .bubble { opacity: 1; }
+.bot2.interacting .arm.r { animation: greet 0.28s ease-in-out infinite alternate !important; }
 @keyframes walkbob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
 @keyframes stride { 0% { transform: rotate(24deg); } 50% { transform: rotate(-24deg); } 100% { transform: rotate(24deg); } }
 @keyframes swing { 0% { transform: rotate(-16deg); } 50% { transform: rotate(16deg); } 100% { transform: rotate(-16deg); } }
+@keyframes greet { to { transform: rotate(-65deg); } }
 .arm { transform-box: fill-box; transform-origin: 50% 10%; }
 @media (prefers-reduced-motion: reduce) { .walking .sprite, .walking .leg, .walking .arm { animation: none !important; } }

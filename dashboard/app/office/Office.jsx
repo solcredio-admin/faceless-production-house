@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 
 // 2.5D cutaway house: floors stacked and stepped back, rooms of different sizes, an observatory tower on top.
-// Every bot is a real worker with its own room; its place and mood come from live signals (no AI tokens).
-// Idle bots rest in the garden beside the house and dream about how much they already finished.
-const TW = 52, TH = 26, OX = 112, OY = 400, LH = 84, SLAB = 22, D = 3.4;
+// Every bot maps to a real worker; its workroom and mood come from live signals (no AI tokens).
+// Idle bots sleep in the house's quarters and dream about how much they already finished.
+const TW = 66, TH = 26, OX = 150, OY = 400, LH = 84, SLAB = 22, D = 3.4;
 const iso = (x, y) => [(x - y) * TW / 2 + OX, (x + y) * TH / 2 + OY];
 const at = (x, y, h = 0) => { const [a, b] = iso(x, y); return [a, b - h]; };
 const poly = (pts) => pts.map((q) => q.join(",")).join(" ");
@@ -28,20 +28,20 @@ const STEEL = { top: "#a3a8b0", left: "#7b8088", right: "#5b6068" };
 const RED = { top: "#c0362c", left: "#8a2a22", right: "#6e221c" };
 const BOOKS = ["#b8466a", "#2b6f8a", "#c9a227", "#3f9f5a", "#7a4ab8", "#d9483b"];
 
-// Rooms: level (0 = ground, stepped back as it rises), x position and width in tiles. Uneven on purpose.
-// floor: "planks" | "tiles" | "carpet"; window / lamp add small variations.
+// Rooms follow the production flow: research and writing downstairs, production and publishing above, leadership at the top.
 const ROOMS = [
-  { key: "post", role: "Publisher", match: /-schedule-publish-verify-\d+$/, color: "#e879f9", level: 0, x: 0, w: 3.8, wall: "#e9dcc7", floor: "#a86f42", kind: "planks", window: true },
-  { key: "archive", role: "Archivist", match: /archiver/, color: "#94a3b8", level: 0, x: 3.8, w: 2.8, wall: "#c9cdd2", floor: "#8a8680", kind: "tiles", lamp: true },
-  { key: "workshop", level: 0, x: 6.6, w: 3.2, wall: "#d9b9a0", floor: "#7a726c", kind: "tiles" },
-  { key: "stairs", level: 0, x: 9.8, w: 2.4, wall: "#efe6d6", floor: "#b67b4b", kind: "planks", window: true },
-  { key: "writers", role: "Studio crew", match: /-script-storyboard/, color: "#f2b33d", level: 1, x: 1.4, w: 4.0, wall: "#cfe0d6", floor: "#b67b4b", kind: "planks", lamp: true },
-  { key: "atelier", role: "Art director", match: /-assets-\d+$/, color: "#34d399", level: 1, x: 5.4, w: 3.0, wall: "#f3ead8", floor: "#d6b98c", kind: "planks", window: true },
-  { key: "den", role: "Animator", match: /-animate-\d+$/, color: "#fb923c", level: 1, x: 8.4, w: 3.2, wall: "#ded3ee", floor: "#8a6aa8", kind: "carpet" },
-  { key: "screening", role: "Projectionist", match: /-playback_check-\d+$/, color: "#60a5fa", level: 1, x: 11.6, w: 3.6, wall: "#2b3448", floor: "#7a2e3a", kind: "carpet" },
-  { key: "library", role: "Researcher", match: /-research-\d+$/, color: "#38bdf8", level: 2, x: 2.6, w: 3.6, wall: "#d6e2ef", floor: "#a86f42", kind: "planks", window: true },
-  { key: "study", role: "Fact checker", match: /-topic_qa-\d+$/, color: "#a78bfa", level: 2, x: 6.2, w: 2.6, wall: "#e6e0f0", floor: "#b67b4b", kind: "planks", lamp: true },
-  { key: "office", role: "Producer", match: /-start_production-\d+$/, color: "#f472b6", level: 2, x: 8.8, w: 3.4, wall: "#f2dcdc", floor: "#8a5a3a", kind: "planks", window: true },
+  { key: "library", role: "Researcher", match: /-research-\d+$/, color: "#38bdf8", level: 0, x: 0, w: 3.6, wall: "#d6e2ef", floor: "#a86f42", kind: "planks", window: true },
+  { key: "study", role: "Fact checker", match: /-topic_qa-\d+$/, color: "#a78bfa", level: 0, x: 3.6, w: 2.6, wall: "#e6e0f0", floor: "#b67b4b", kind: "planks", lamp: true },
+  { key: "writers", role: "Studio crew", match: /-script-storyboard/, color: "#f2b33d", level: 0, x: 6.2, w: 4.0, wall: "#cfe0d6", floor: "#b67b4b", kind: "planks", lamp: true },
+  { key: "stairs", level: 0, x: 10.2, w: 2.4, wall: "#efe6d6", floor: "#b67b4b", kind: "planks", window: true },
+  { key: "archive", role: "Archivist", match: /archiver/, color: "#94a3b8", level: 0, x: 12.6, w: 2.8, wall: "#c9cdd2", floor: "#8a8680", kind: "tiles", lamp: true },
+  { key: "quarters", level: 0, x: 15.4, w: 4.8, wall: "#e9dcc7", floor: "#a86f42", kind: "planks", window: true },
+  { key: "atelier", role: "Art director", match: /-assets-\d+$/, color: "#34d399", level: 1, x: 0, w: 3.0, wall: "#f3ead8", floor: "#d6b98c", kind: "planks", window: true },
+  { key: "den", role: "Animator", match: /-animate-\d+$/, color: "#fb923c", level: 1, x: 3.0, w: 3.2, wall: "#ded3ee", floor: "#8a6aa8", kind: "carpet" },
+  { key: "screening", role: "Projectionist", match: /-playback_check-\d+$/, color: "#60a5fa", level: 1, x: 6.2, w: 3.6, wall: "#2b3448", floor: "#7a2e3a", kind: "carpet" },
+  { key: "workshop", level: 1, x: 9.8, w: 3.2, wall: "#d9b9a0", floor: "#7a726c", kind: "tiles" },
+  { key: "post", role: "Publisher", match: /-schedule-publish-verify-\d+$/, color: "#e879f9", level: 1, x: 13.0, w: 3.8, wall: "#e9dcc7", floor: "#a86f42", kind: "planks", window: true },
+  { key: "office", role: "Producer", match: /-start_production-\d+$/, color: "#f472b6", level: 2, x: 4.0, w: 3.4, wall: "#f2dcdc", floor: "#8a5a3a", kind: "planks", window: true },
   { key: "observatory", role: "Analyst", match: /-analytics-portfolio-\d+$/, color: "#facc15", level: 3, x: 6.6, w: 3.0, wall: "#1e2a5a", floor: "#5a4a6a", kind: "tiles" },
 ];
 const ROLES = ROOMS.filter((r) => r.role);
@@ -51,9 +51,22 @@ const rows = [0, 1, 2, 3].map((L) => { const rs = ROOMS.filter((r) => r.level ==
 // Where a working bot walks inside its room (local tile coords at the 3.4-tile reference width).
 const SPOTS = [[1.5, 1.05], [1.0, 2.25], [2.5, 2.45]];
 const FIX = [[1.3, 1.6], [2.3, 1.7], [1.3, 2.6]];
-// The rest garden, on the ground to the right of the house: beds two tiles apart so every dream cloud has room.
-const GARDEN = [15.6, -3.0, 22.4, 2.6];
-const BEDS = [0.4, 2.2, 4.0].flatMap((y, j) => [0.5, 2.5, 4.5].map((x) => [GARDEN[0] + x + (j % 2) * 0.5, GARDEN[1] + y]));
+const STAIR_ROOM = ROOMS.find((r) => r.key === "stairs");
+function commuteRoute(room, bedIndex) {
+  const [bedX, bedY] = REST_BEDS[bedIndex % REST_BEDS.length];
+  const { x0, y0, z, k } = place(room), stairs = place(STAIR_ROOM);
+  const stairX = stairs.x0 + 1.6 * stairs.k, stairY = stairs.y0 + 2.6;
+  const route = [at(bedX, bedY), at(stairX, stairY)];
+  for (let floor = 1; floor <= room.level; floor++) route.push(at(stairX, -floor * D + 2.6, floor * LH));
+  route.push(at(x0 + SPOTS[0][0] * k, y0 + SPOTS[0][1], z));
+  return route;
+}
+const QUARTERS = ROOMS.find((r) => r.key === "quarters");
+const REST_BEDS = Array.from({ length: 12 }, (_, i) => {
+  const col = i % 4, row = Math.floor(i / 4), { x0, k } = place(QUARTERS);
+  return [x0 + (0.35 + col * 0.78) * k, 0.55 + row * 0.88];
+});
+const GARDEN = [20.5, -3.0, 27.3, 2.6];
 const CAMPFIRE = [GARDEN[0] + 1.6, GARDEN[1] + 5.0];
 const BUSY = ["focused", "intense", "stressed"];
 
@@ -73,7 +86,7 @@ export function mood(w) {
   }
   if (w.last_status === "done" && w.last_ago_s != null && w.last_ago_s < 60) return { mood: "happy", face: "😄", say: "just finished a job" };
   if ((w.last_status === "dead" || w.last_status === "failed") && w.last_ago_s != null && w.last_ago_s < 900) return { mood: "upset", face: "😠", say: "a job failed" };
-  return { mood: "sleepy", face: "😴", say: "resting in the garden" };
+  return { mood: "sleepy", face: "😴", say: "sleeping in the quarters" };
 }
 
 // What a resting bot dreams about: the work it already did, so it can rest without guilt.
@@ -134,10 +147,10 @@ function Face({ m }) {
 
 // A little hatted house helper: robe and hat in the role colour, a bell on the hat that blinks red when broken.
 function Bot({ b, onHover }) {
-  const [x, y] = at(b.spot[0], b.spot[1], b.z);
+  const [x, y] = b.position || at(b.spot[0], b.spot[1], b.z);
   return (
-    <g className={`bot2 m-${b.mood}${b.walking ? " walking" : ""}`} style={{ transform: `translate(${x}px, ${y}px)` }} tabIndex={0} role="img"
-       aria-label={`${b.role}: ${b.say}${b.job_target ? ` (${b.job_target})` : ""}`}
+    <g className={`bot2 m-${b.mood}${b.walking ? " walking" : ""}${b.inTransit ? " in-transit" : ""}${b.interacting ? " interacting" : ""}`} style={{ transform: `translate(${x}px, ${y}px)` }} tabIndex={0} role="img"
+       aria-label={`${b.role}: ${b.interacting ? "greeting another worker" : b.say}${b.job_target ? ` (${b.job_target})` : ""}`}
        onMouseEnter={() => onHover(b.name)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(b.name)} onBlur={() => onHover(null)}>
       <rect x="-16" y="-66" width="32" height="70" fill="transparent" />
       <ellipse cx="0" cy="1" rx="11" ry="4" fill="rgba(20,10,10,.25)" />
@@ -161,7 +174,7 @@ function Bot({ b, onHover }) {
           {b.mood === "happy" && <g className="stars" fill="#fde047"><path d="M-22,-56 l2,5 5,0 -4,3 2,5 -5,-3 -5,3 2,-5 -4,-3 5,0z" /><path d="M18,-62 l1.5,4 4,0 -3,2.4 1.5,4 -4,-2.4 -4,2.4 1.5,-4 -3,-2.4 4,0z" /></g>}
         </g>
       </g>
-      {b.mood === "sleepy" ? (
+      {b.mood === "sleepy" && !b.interacting ? (
         <g className="dream">
           <text className="zzz2" x="10" y="-22" fill="#7c3aed" fontSize="11" fontWeight="800">z z</text>
           {b.dream && (
@@ -177,7 +190,7 @@ function Bot({ b, onHover }) {
       ) : (
         <g className="bubble" transform="translate(12,-70)">
           <rect x="-4" y="-17" width="28" height="22" rx="9" fill="#fffaf0" stroke="#e4e4e2" />
-          <text x="10" y="0" textAnchor="middle" fontSize="14">{b.face}</text>
+          <text x="10" y="0" textAnchor="middle" fontSize="14">{b.interacting ? "👋" : b.face}</text>
         </g>
       )}
     </g>
@@ -211,6 +224,12 @@ function Shell({ r, busy, leftOpen }) {
     case "office":
       [[0.4, "#e4572e"], [1.3, "#2b6f8a"]].forEach(([dx, c]) => art.push(wR(dx, dx + 0.7, 36, 64, c, { key: `p${dx}`, stroke: "#fffaf0", strokeWidth: 2.5 })));
       break;
+    case "quarters": {
+      art.push(wR(0.75, 2.65, 50, 66, "#fffaf0", { key: "restsign", stroke: "#a8754b", strokeWidth: 2 }));
+      const [x, y] = at(X(1.7), y0, z + 58);
+      art.push(<text key="restlabel" x={x} y={y} textAnchor="middle" fill="#6e4222" fontSize="8" fontWeight="700">QUARTERS</text>);
+      break;
+    }
     case "writers":
       art.push(wR(0.4, 2.6, 30, 66, "#c08a52", { key: "cork", stroke: "#6e4222", strokeWidth: 3 }));
       [[0.6, 56], [1.1, 44], [1.5, 58], [2.0, 46], [2.2, 58], [0.8, 38]].forEach(([dx, h], i) => art.push(wR(dx, dx + 0.3, h - 8, h, ["#fffaf0", "#fde68a", "#fbcfe8"][i % 3], { key: `c${i}` })));
@@ -330,6 +349,16 @@ function furniture(r, busy) {
       for (let i = 0; i < 6; i++) add(0.5 + i * 0.45 + 1.5, 1.6, B(`st${i}`, 0.4 + i * 0.45, 1.2, 0.45, 1.0, 12 + i * 12, WOOD));
       add(3.0, 2.9, P("pl", "plant", 3.0, 2.9));
       break;
+    case "quarters":
+      for (let i = 0; i < REST_BEDS.length; i++) {
+        const col = i % 4, row = Math.floor(i / 4), x = 0.15 + col * 0.78, y = 0.32 + row * 0.88;
+        add(x + 0.35, y + 0.2, <g key={`bed${i}`}>
+          {B(`frame${i}`, x, y, 0.58, 0.46, 7, WOOD)}
+          <Block x={X(x + 0.04)} y={y0 + y + 0.04} w={0.5 * k} d={0.37} h={10} z={z} top={BOOKS[i % BOOKS.length]} left="#a8754b" right="#8b5e3c" />
+          <Block x={X(x + 0.06)} y={y0 + y + 0.06} w={0.18 * k} d={0.2} h={12} z={z} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" />
+        </g>);
+      }
+      break;
   }
   return out;
 }
@@ -340,53 +369,127 @@ export default function Office() {
   const [tick, setTick] = useState(0);
   const [hover, setHover] = useState(null);
   const [walking, setWalking] = useState(false);
-  const [cam, setCam] = useState({ x: 0, y: 0, s: 1 });
-  const svgRef = useRef(null), drag = useRef(null), touches = useRef(new Map());
+  const [journeys, setJourneys] = useState({});
+  const [encounters, setEncounters] = useState({});
+  const journeyRef = useRef({});
+  const journeyTimers = useRef(new Map());
+  const workerStates = useRef(new Map());
+  const encounterAt = useRef(new Map());
+  const encounterTimers = useRef(new Map());
+  const updateJourney = (name, trip) => {
+    const next = { ...journeyRef.current };
+    if (trip) next[name] = trip;
+    else delete next[name];
+    journeyRef.current = next;
+    setJourneys(next);
+  };
+  const stopJourney = (name) => {
+    const timers = journeyTimers.current.get(name);
+    for (const timer of timers || []) clearTimeout(timer);
+    journeyTimers.current.delete(name);
+    if (journeyRef.current[name]) updateJourney(name, null);
+  };
+  const startJourney = (worker, room, index, direction) => {
+    stopJourney(worker.name);
+    const route = commuteRoute(room, index);
+    if (direction === "to-quarters") route.reverse();
+    const points = [journeyRef.current[worker.name]?.position || route[0], ...route.slice(1)];
+    updateJourney(worker.name, { position: points[0], direction });
+    const timers = [];
+    const stagger = (index % 4) * 220;
+    points.slice(1).forEach((position, step) => {
+      timers.push(setTimeout(() => {
+        updateJourney(worker.name, { ...journeyRef.current[worker.name], position });
+      }, stagger + (step + 1) * 850));
+    });
+    timers.push(setTimeout(() => stopJourney(worker.name), stagger + Math.max(1, points.length - 1) * 850 + 700));
+    journeyTimers.current.set(worker.name, timers);
+  };
   useEffect(() => {
     let alive = true;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const load = () => fetch("/api/workers").then((r) => r.json())
-      .then((d) => { if (alive) { if (d.error) setError(d.error); else { setData(d); setError(null); } } })
+      .then((d) => {
+        if (!alive) return;
+        if (d.error) { setError(d.error); return; }
+        for (const [index, worker] of (d.workers || []).entries()) {
+          const previous = workerStates.current.get(worker.name);
+          const room = ROLES.find((r) => r.match.test(worker.name));
+          if (room && !still) {
+            if (previous === undefined && worker.state === "working") startJourney(worker, room, index, "to-office");
+            else if (previous !== undefined && previous !== "working" && worker.state === "working") startJourney(worker, room, index, "to-office");
+            else if (previous === "working" && worker.state !== "working" && worker.state !== "down") startJourney(worker, room, index, "to-quarters");
+          }
+          if (worker.state === "down") stopJourney(worker.name);
+          workerStates.current.set(worker.name, worker.state);
+        }
+        setData(d);
+        setError(null);
+      })
       .catch((e) => alive && setError(e.message));
     load();
     const t = setInterval(load, 4000);
-    // working bots walk between the spots in their room; nobody walks when the visitor prefers reduced motion
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    // each step: walk for as long as the move takes (matches the 1.8s transition in CSS), then work in place
     const w = still ? null : setInterval(() => { setTick((n) => n + 1); setWalking(true); setTimeout(() => setWalking(false), 1800); }, 3500);
-    return () => { alive = false; clearInterval(t); if (w) clearInterval(w); };
+    return () => {
+      alive = false;
+      clearInterval(t);
+      if (w) clearInterval(w);
+      for (const timers of journeyTimers.current.values()) timers.forEach(clearTimeout);
+      for (const timer of encounterTimers.current.values()) clearTimeout(timer);
+    };
   }, []);
+  useEffect(() => {
+    const moving = Object.entries(journeys);
+    for (let i = 0; i < moving.length; i++) for (let j = i + 1; j < moving.length; j++) {
+      const [aName, a] = moving[i], [bName, b] = moving[j];
+      if (Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1]) > 34) continue;
+      const pair = [aName, bName].sort().join(":");
+      if (Date.now() - (encounterAt.current.get(pair) || 0) < 5000) continue;
+      encounterAt.current.set(pair, Date.now());
+      setEncounters((current) => ({ ...current, [aName]: true, [bName]: true }));
+      const old = encounterTimers.current.get(pair);
+      if (old) clearTimeout(old);
+      encounterTimers.current.set(pair, setTimeout(() => {
+        setEncounters((current) => ({ ...current, [aName]: false, [bName]: false }));
+      }, 1200));
+    }
+  }, [journeys]);
 
-  let bed = 0, fix = 0;
-  const ws = place(ROOMS.find((r) => r.key === "workshop"));
+  let fix = 0;
+  const workshop = ROOMS.find((r) => r.key === "workshop"), ws = place(workshop);
   const bots = (data?.workers || []).map((w, wi) => {
     const r = ROLES.find((x) => x.match.test(w.name));
     if (!r) return null;
     const m = mood(w);
     const { x0, y0, z, k } = place(r);
+    const journey = journeys[w.name];
     let spot, lz = z, lift = 0, level = r.level;
-    if (m.mood === "broken") { const [fx, fy] = FIX[fix++ % FIX.length]; spot = [ws.x0 + fx * ws.k, ws.y0 + fy]; lz = ws.z; level = 0; }
+    if (journey) {
+      spot = [x0 + SPOTS[0][0] * k, y0 + SPOTS[0][1]];
+      return { ...w, ...r, ...m, spot, position: journey.position, z, level, lift, dream: null, walking: true, inTransit: true,
+        direction: journey.direction, interacting: Boolean(encounters[w.name]) };
+    }
+    if (m.mood === "broken") { const [fx, fy] = FIX[fix++ % FIX.length]; spot = [ws.x0 + fx * ws.k, ws.y0 + fy]; lz = ws.z; level = workshop.level; }
     else if (w.state === "working") {
       // walk to the next spot each step, facing the way it is heading (screen x of the new spot vs the last one)
       const [sx, sy] = SPOTS[(tick + wi * 2) % SPOTS.length], [px, py] = SPOTS[(tick + wi * 2 + SPOTS.length - 1) % SPOTS.length];
       spot = [x0 + sx * k, y0 + sy];
-      return { ...w, ...r, ...m, spot, z, level, lift, dream: null, walking, flip: (sx * k - sy) < (px * k - py) };
+      return { ...w, ...r, ...m, spot, z, level, lift, dream: null, walking, flip: (sx * k - sy) < (px * k - py), interacting: Boolean(encounters[w.name]) };
+    } else {
+      const i = wi % REST_BEDS.length;
+      spot = REST_BEDS[i];
+      lz = QUARTERS.level * LH; level = QUARTERS.level; lift = (i % 2) * 6;
     }
-    else if (m.mood === "happy" || m.mood === "upset") spot = [x0 + SPOTS[2][0] * k, y0 + SPOTS[2][1]];
-    else {
-      const i = bed++;
-      spot = i < BEDS.length ? [BEDS[i][0] + 0.6, BEDS[i][1] + 0.45] : [CAMPFIRE[0] - 0.9, CAMPFIRE[1] + 0.9];
-      lz = 0; level = -1; lift = (i % 2) * 16;   // stagger neighbouring dream clouds
-    }
-    return { ...w, ...r, ...m, spot, z: lz, level, lift, dream: dreamOf(w) };
+    return { ...w, ...r, ...m, spot, z: lz, level, lift, dream: dreamOf(w), interacting: Boolean(encounters[w.name]) };
   }).filter(Boolean);
 
   const active = bots.filter((b) => BUSY.includes(b.mood));
   const busyRoles = new Set(active.map((b) => b.role));
-  const bot = (b) => ({ d: b.spot[0] + b.spot[1] + 0.05, el: <Bot key={b.name} b={b} onHover={setHover} /> });
+  const bot = (b) => ({ d: b.position ? b.position[1] : b.spot[0] + b.spot[1] + 0.05, el: <Bot key={b.name} b={b} onHover={setHover} /> });
   const level = (L) => {
     const rooms = ROOMS.filter((r) => r.level === L);
     const { x0, x1 } = rows[L];
-    const pieces = [...rooms.flatMap((r) => furniture(r, busyRoles.has(r.role))), ...bots.filter((b) => b.level === L).map(bot)].sort((a, b) => a.d - b.d);
+    const pieces = [...rooms.flatMap((r) => furniture(r, busyRoles.has(r.role))), ...bots.filter((b) => b.level === L && !b.inTransit).map(bot)].sort((a, b) => a.d - b.d);
     return (
       <g key={`L${L}`}>
         {L > 0 ? <Block x={x0} y={-L * D} w={x1 - x0} d={D} h={L * LH} top="none" left="#e7e2da" right="#d6d0c6" />
@@ -400,13 +503,9 @@ export default function Office() {
     );
   };
 
-  // The rest garden: grass, beds with quilts, a campfire and lanterns. Nobody sleeps at their desk.
+  // The garden is a shared break area; workers sleep in the house's quarters.
   const [gx0, gy0, gx1, gy1] = GARDEN;
   const garden = [
-    ...BEDS.map(([x, y], i) => ({ d: x + y + 1, el: (
-      <g key={`bed${i}`}><Block x={x} y={y} w={1.2} d={0.85} h={8} top="#f1e4d0" left="#a8754b" right="#8b5e3c" />
-        <Block x={x + 0.32} y={y} w={0.88} d={0.85} h={10} top={BOOKS[i % 6]} left="rgba(0,0,0,.25)" right="rgba(0,0,0,.35)" />
-        <Block x={x} y={y + 0.05} w={0.28} d={0.75} h={12} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" /></g>) })),
     { d: CAMPFIRE[0] + CAMPFIRE[1], el: (() => { const [a, b] = at(...CAMPFIRE); return (
       <g key="fire" transform={`translate(${a},${b})`}><ellipse cx="0" cy="0" rx="18" ry="7" fill="#9a928a" />
         <path d="M-12,-2 l24,-6 M-12,-8 l24,6" stroke="#7a4a2a" strokeWidth="4" />
@@ -415,43 +514,16 @@ export default function Office() {
     { d: gx1 - 0.3 + gy0 + 0.3, el: <Prop key="l2" kind="lantern" x={gx1 - 0.3} y={gy0 + 0.3} /> },
     { d: gx1 - 0.6 + gy0 + 0.6, el: <Tree key="t1" x={gx1 - 0.7} y={gy0 + 0.7} s={0.85} /> },
     { d: gx0 + 0.5 + gy0 + 0.5, el: <Tree key="t2" x={gx0 + 0.6} y={gy0 + 0.5} s={0.7} /> },
-    ...bots.filter((b) => b.level === -1).map(bot),
   ].sort((a, b) => a.d - b.d);
 
-  // Camera: drag to pan, wheel or pinch to zoom (around the pointer), buttons and arrow keys for keyboard users.
-  const clampS = (v) => Math.min(3, Math.max(0.8, v));
-  const toView = (e) => { const r = svgRef.current.getBoundingClientRect(); return [(e.clientX - r.left) * 800 / r.width, (e.clientY - r.top) * 740 / r.height]; };
-  const zoomAt = (px, py, f) => setCam((c) => { const s = clampS(c.s * f); return { s, x: px - (px - c.x) * (s / c.s), y: py - (py - c.y) * (s / c.s) }; });
-  useEffect(() => {
-    const el = svgRef.current;
-    if (!el) return;
-    const wheel = (e) => { e.preventDefault(); const [px, py] = toView(e); zoomAt(px, py, Math.exp(-e.deltaY * 0.0015)); };
-    el.addEventListener("wheel", wheel, { passive: false });   // passive:false so the page does not scroll while zooming
-    return () => el.removeEventListener("wheel", wheel);
-  }, []);
-  const down = (e) => { if (e.target.closest?.(".bot2")) return; e.currentTarget.setPointerCapture(e.pointerId); touches.current.set(e.pointerId, toView(e)); drag.current = { pinch: null }; };
-  const move = (e) => {
-    if (!touches.current.has(e.pointerId)) return;
-    const prevPt = touches.current.get(e.pointerId), pt = toView(e);
-    touches.current.set(e.pointerId, pt);
-    if (touches.current.size === 2) {
-      const [a, b] = [...touches.current.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      if (drag.current.pinch) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, dist / drag.current.pinch);
-      drag.current.pinch = dist;
-    } else setCam((c) => ({ ...c, x: c.x + pt[0] - prevPt[0], y: c.y + pt[1] - prevPt[1] }));
-  };
-  const up = (e) => { touches.current.delete(e.pointerId); if (touches.current.size < 2 && drag.current) drag.current.pinch = null; };
-  const key = (e) => {
-    const step = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[e.key];
-    if (step) { e.preventDefault(); setCam((c) => ({ ...c, x: c.x + step[0], y: c.y + step[1] })); }
-    if (e.key === "+" || e.key === "=") zoomAt(400, 370, 1.2);
-    if (e.key === "-") zoomAt(400, 370, 1 / 1.2);
-  };
+  const travelers = bots.filter((b) => b.inTransit).sort((a, b) => a.position[1] - b.position[1]);
 
   const hb = bots.find((b) => b.name === hover);
   const tip = hb && (() => {
-    const [a, b] = at(hb.spot[0], hb.spot[1], hb.z);
-    const l1 = hb.role, l2 = `${hb.say}${hb.job_target ? `, ${hb.job_target.replace(/^P-\d{4}-\d{2}-/, "P-")}` : ""}`;
+    const [a, b] = hb.position || at(hb.spot[0], hb.spot[1], hb.z);
+    const l1 = hb.role;
+    const activity = hb.inTransit ? `walking to ${hb.direction === "to-office" ? "the office" : "the quarters"}` : hb.say;
+    const l2 = `${activity}${hb.job_target ? `, ${hb.job_target.replace(/^P-\d{4}-\d{2}-/, "P-")}` : ""}`;
     const w = Math.max(l1.length * 6.6, l2.length * 5.7) + 20;
     return (
       <g pointerEvents="none" transform={`translate(${a},${b - 96})`}>
@@ -463,18 +535,18 @@ export default function Office() {
   })();
 
   return (
-    <section>
+    <section className="house-screen">
       {error && <p className="error">Can't reach the workers right now: {error}</p>}
       <div className="floor2">
-        <div className="cam" role="toolbar" aria-label="Camera">
-          <button type="button" onClick={() => zoomAt(400, 370, 1.25)} aria-label="Zoom in">+</button>
-          <button type="button" onClick={() => zoomAt(400, 370, 0.8)} aria-label="Zoom out">−</button>
-          <button type="button" onClick={() => setCam({ x: 0, y: 0, s: 1 })} aria-label="Reset view">Reset</button>
+        <div className="house-status">
+          <strong>F.P.House</strong>
+          <span>{active.length} working</span>
+          <span>{data?.jobs.queued || 0} queued</span>
+          {!!data?.jobs.dead && <span className="house-alert">{data.jobs.dead} need attention</span>}
         </div>
-        <svg ref={svgRef} viewBox="0 0 800 740" tabIndex={0} onKeyDown={key} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} role="group" aria-label={`Cutaway house: ${active.length} bots working in their rooms, the rest in the garden. Focus a bot to see what it is doing.`}>
-          <g transform={`translate(${cam.x},${cam.y}) scale(${cam.s})`}>
-          <ellipse cx="400" cy={at(10, D)[1] + SLAB + 6} rx="380" ry="28" fill="rgba(0,0,0,.045)" />
-          <Tree x={-0.9} y={D + 0.2} s={0.75} />
+        <svg viewBox="0 0 1180 810" role="group" aria-label={`Cutaway house: ${active.length} workers active, with sleeping quarters, studios, and publishing rooms.`}>
+          <ellipse cx="585" cy={at(10, D)[1] + SLAB + 6} rx="540" ry="28" fill="rgba(0,0,0,.045)" />
+          <Tree x={0.1} y={D + 0.2} s={0.75} />
           {level(3)}{level(2)}{level(1)}
           <polygon points={poly([at(gx0, gy0), at(gx1, gy0), at(gx1, gy1), at(gx0, gy1)])} fill="#9cc58a" />
           <polygon points={poly([at(gx0, gy1), at(gx1, gy1), at(gx1, gy1, -8), at(gx0, gy1, -8)])} fill="#7aa86a" />
@@ -482,11 +554,11 @@ export default function Office() {
           {level(0)}
           <path d={`M${at(12.2, 2.0).join(",")} L${at(gx0 + 0.2, 2.0).join(",")}`} stroke="#e7dcc8" strokeWidth="10" strokeLinecap="round" />
           {garden.map((p) => p.el)}
+          {travelers.map((b) => bot(b).el)}
           {tip}
-          </g>
         </svg>
       </div>
-      <p className="note">{data ? `${active.length} of ${bots.length} bots working, ${data.jobs.queued || 0} jobs waiting, ${data.jobs.dead || 0} need a human` : "Loading…"}</p>
+      <p className="house-caption">{data ? `${active.length} of ${bots.length} crew on shift · Workers head to their desks when jobs arrive and return to the quarters after.` : "Connecting to the crew…"}</p>
     </section>
   );
 }
