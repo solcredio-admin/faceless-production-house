@@ -30,9 +30,29 @@ class Slots(unittest.TestCase):
         self.assertEqual(next_slot(now, ["12:00", "18:00"], "Asia/Manila", taken, 2), datetime(2026, 11, 28, 18, 0, tzinfo=MNL))
         self.assertEqual(next_slot(now, ["12:00", "18:00"], "Asia/Manila", taken, 1).day, 29)
 
+    def test_approval_volume_fills_five_distinct_slots_then_next_day(self):
+        now = datetime(2026, 11, 28, 0, 0, tzinfo=UTC)
+        times = ["09:00", "12:00", "15:00", "18:00", "21:00"]
+        taken = []
+        for time in times:
+            slot = next_slot(now, times, "Asia/Manila", taken, 5)
+            self.assertEqual(slot.strftime("%H:%M"), time)
+            taken.append(slot)
+        self.assertEqual(
+            next_slot(now, times, "Asia/Manila", taken, 5),
+            datetime(2026, 11, 29, 9, 0, tzinfo=MNL),
+        )
+        self.assertEqual(next_slot(now, times, "Asia/Manila", [], 1).strftime("%H:%M"), "09:00")
+
+    def test_daily_quota_is_limited_to_one_through_five(self):
+        now = datetime(2026, 11, 28, 0, 0, tzinfo=UTC)
+        for quota in (0, 6):
+            with self.assertRaisesRegex(ValueError, "between 1 and 5"):
+                next_slot(now, ["09:00"], "Asia/Manila", [], quota)
+
 
 class PublishNotifications(unittest.TestCase):
-    def publish(self, platform):
+    def publish(self, platform, approver="quality-bot", account_settings=None):
         with TemporaryDirectory() as directory:
             video = Path(directory) / "video.mp4"
             metadata = Path(directory) / "metadata.json"
@@ -43,12 +63,13 @@ class PublishNotifications(unittest.TestCase):
 
             def execute(query, params=None):
                 if query.startswith("SELECT pu.production_id"):
-                    row = ("P-2026-0001", "scheduled", platform, "cred", {}, "render", "metadata", "History", "Main")
+                    row = ("P-2026-0001", "scheduled", platform, "cred", account_settings or {},
+                           "render", "metadata", "History", "Main", approver)
                     return mock.Mock(fetchone=mock.Mock(return_value=row))
                 if query.startswith("SELECT DISTINCT ON"):
                     return mock.Mock(fetchall=mock.Mock(return_value=[("render", "render"), ("metadata", "metadata")]))
                 if query.startswith("SELECT value FROM settings"):
-                    return mock.Mock(fetchone=mock.Mock(return_value=({"youtube": {}},)))
+                    return mock.Mock(fetchone=mock.Mock(return_value=({"youtube": {"privacy": "private"}},)))
                 return mock.Mock()
 
             connection.execute.side_effect = execute
@@ -63,19 +84,29 @@ class PublishNotifications(unittest.TestCase):
                 mock.patch.object(publishing, "notify_video_uploaded") as notify,
             ):
                 result = publishing.publish({"publication_id": 1})
-            return result, notify
+            return result, notify, adapter
 
     def test_real_upload_notifies(self):
-        result, notify = self.publish("youtube")
+        result, notify, _ = self.publish("youtube")
         self.assertEqual(result["status"], "processing")
         notify.assert_called_once_with(
             "P-2026-0001", "History", "youtube", "Main", "Test upload", "https://example.test/video",
         )
 
     def test_dry_run_does_not_notify(self):
-        result, notify = self.publish("dryrun")
+        result, notify, _ = self.publish("dryrun")
         self.assertEqual(result["status"], "processing")
         notify.assert_not_called()
+
+    def test_bot_approval_defaults_youtube_to_public(self):
+        _, _, adapter = self.publish("youtube", approver="quality-bot")
+        self.assertEqual(adapter.upload.call_args.args[3]["privacy"], "public")
+
+    def test_manual_approval_keeps_private_default_and_account_override(self):
+        _, _, manual_adapter = self.publish("youtube", approver="admin")
+        _, _, override_adapter = self.publish("youtube", approver="quality-bot", account_settings={"privacy": "unlisted"})
+        self.assertEqual(manual_adapter.upload.call_args.args[3]["privacy"], "private")
+        self.assertEqual(override_adapter.upload.call_args.args[3]["privacy"], "unlisted")
 
 
 if __name__ == "__main__":

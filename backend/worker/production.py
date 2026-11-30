@@ -125,8 +125,15 @@ def specificity(script):
     return round(n / max(len(words), 1) * 100, 1)
 
 
-def script_qa(script, sheet, cfg, max_similarity_found, profile=None):
+def generation_targets(cfg, profile=None):
+    """Apply the channel's learned quality profile to both generation and QA."""
     prof = {"min_words": cfg["short"]["min_words"], "max_words": cfg["short"]["max_words"], "max_hook_words": 25, "min_specificity": 0, **(profile or {})}
+    target_words = min(max(cfg["short"]["target_words"], prof["min_words"]), prof["max_words"])
+    return prof, target_words
+
+
+def script_qa(script, sheet, cfg, max_similarity_found, profile=None):
+    prof, _ = generation_targets(cfg, profile)
     words = script.split()
     nums_in_script = {n.replace(",", "") for n in NUM.findall(script)}
     first = re.split(r"(?<=[.!?])\s", script, maxsplit=1)[0]
@@ -182,6 +189,7 @@ def script(payload):
 
         facts = "\n".join(f"- {f}" for f in sheet["facts"])
         guidance = learning.channel_lessons(c, ch)
+        quality_profile, target_words = generation_targets(cfg, strat.get("qa"))
         rev = c.execute("SELECT notes, reasons FROM feedback WHERE production_id=%s AND decision='revise' ORDER BY created_at DESC LIMIT 1", (pid,)).fetchone()
         if rev:
             guidance = [f'Revision request for this video: "{rev[0] or ", ".join(rev[1])}"'] + guidance
@@ -189,8 +197,11 @@ def script(payload):
         feedback, attempts = "", []
         for attempt in range(cfg["script_attempts"]):
             prompt = (f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
-                      f"Write narration for a 60-second vertical video, {cfg['short']['target_words']} words "
-                      f"(between {cfg['short']['min_words']} and {cfg['short']['max_words']}).\n"
+                      f"Write narration for a 60-second vertical video, aim for {target_words} words "
+                      f"(between {quality_profile['min_words']} and {quality_profile['max_words']}). "
+                      f"Keep the first sentence to at most {quality_profile['max_hook_words']} words. "
+                      f"Include at least {quality_profile['min_specificity']} concrete-detail points per 100 words, "
+                      "using only names and numbers supported by the fact sheet.\n"
                       f"Hook: {HOOKS[hook]}\nStructure: {TEMPLATES[template]}\n"
                       "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
                       "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
@@ -205,7 +216,7 @@ def script(payload):
             text = clean_script(text)
             sim = c.execute("SELECT coalesce(max(similarity(%s, a.meta->>'text')), 0) FROM artifacts a JOIN productions p ON p.id=a.production_id "
                             "WHERE a.kind='script' AND p.channel_id=%s AND p.id<>%s", (text, ch, pid)).fetchone()[0]
-            ok, checks, stray = script_qa(text, sheet, cfg, sim, strat.get("qa"))
+            ok, checks, stray = script_qa(text, sheet, cfg, sim, quality_profile)
             attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()),
                              "specificity": specificity(text), **usage})
             if ok:
@@ -263,9 +274,9 @@ def storyboard(payload):
             board.append({
                 "scene": i, "narration": text,
                 "est_duration_s": round(len(text.split()) / 2.6, 1),          # replaced by real TTS timing at render
-                "visual": f"Footage or illustration of: {', '.join(keywords)}",
+                "visual": f"Stock footage of: {', '.join(keywords)}",
                 "asset_query": " ".join(keywords[:2]),
-                "asset_type": "diagram" if re.search(r"\b(how|works|step|because|inside)\b", text, re.I) else "stock_footage",
+                "asset_type": "stock_footage",
                 "animation": "slow push-in" if i % 2 else "slow pan",
                 "on_screen_text": " ".join(text.split()[:6]).rstrip(",.;:") if i == 1 else None,
                 "highlight_words": keywords[:2],

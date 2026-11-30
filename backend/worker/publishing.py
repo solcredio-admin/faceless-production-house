@@ -18,12 +18,16 @@ from notifications import notify_video_uploaded
 from production import db, latest
 
 SECRETS = os.environ.get("SECRETS_DIR", "/secrets")
+DEFAULT_PUBLISH_TIMES = ["09:00", "12:00", "15:00", "18:00", "21:00"]
+MAX_DAILY_PUBLICATIONS = 5
 
 
 # ---------- scheduling (pure part is unit-tested) ----------
 
 def next_slot(now, times, tz, taken, per_day, lead_min=30):
-    """Earliest local slot (from `times`, e.g. ["18:00"]) after now+lead that isn't taken and keeps the day's quota."""
+    """Earliest configured local slot after now+lead, respecting a 1–5 post daily quota."""
+    if not 1 <= per_day <= MAX_DAILY_PUBLICATIONS:
+        raise ValueError(f"daily quota must be between 1 and {MAX_DAILY_PUBLICATIONS}")
     zone = ZoneInfo(tz)
     local = now.astimezone(zone)
     taken_days = {}
@@ -35,7 +39,7 @@ def next_slot(now, times, tz, taken, per_day, lead_min=30):
         date = (local + timedelta(days=day)).date()
         if taken_days.get(date, 0) >= per_day:
             continue
-        for hhmm in sorted(times):
+        for hhmm in sorted(set(times)):
             h, m = map(int, hhmm.split(":"))
             slot = datetime(date.year, date.month, date.day, h, m, tzinfo=zone)
             if slot >= local + timedelta(minutes=lead_min) and slot not in taken_set:
@@ -60,7 +64,7 @@ def schedule(payload):
             if c.execute("SELECT 1 FROM publications WHERE production_id=%s AND platform_account_id=%s", (pid, acc_id)).fetchone():
                 continue
             taken = [r[0] for r in c.execute("SELECT scheduled_for FROM publications WHERE platform_account_id=%s AND status NOT IN ('failed','removed','blocked')", (acc_id,))]
-            slot = next_slot(datetime.now(ZoneInfo("UTC")), strat.get("publish_times", ["18:00"]), strat.get("timezone", "Asia/Manila"),
+            slot = next_slot(datetime.now(ZoneInfo("UTC")), strat.get("publish_times", DEFAULT_PUBLISH_TIMES), strat.get("timezone", "Asia/Manila"),
                              taken, quota or 1, cfg.get("min_lead_minutes", 30))
             c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, scheduled_for) VALUES (%s,%s,%s,%s)",
                       (pid, acc_id, approval[0], slot))
@@ -167,11 +171,11 @@ def publish(payload):
     with db() as c:
         row = c.execute(
             "SELECT pu.production_id, pu.status, pa.platform, pa.credential_ref, pa.settings, ap.render_sha256, ap.metadata_sha256, "
-            "ch.name, pa.label FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+            "ch.name, pa.label, ap.reviewer FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
             "JOIN approvals ap ON ap.id=pu.approval_id JOIN productions p ON p.id=pu.production_id "
             "JOIN channels ch ON ch.id=p.channel_id WHERE pu.id=%s",
             (pub_id,)).fetchone()
-        pid, status, platform, cred, acc_settings, r_sha, m_sha, channel_name, account_label = row
+        pid, status, platform, cred, acc_settings, r_sha, m_sha, channel_name, account_label, approver = row
         if status != "scheduled":
             return {"skipped": f"status is {status}"}
         cur = dict(c.execute("SELECT DISTINCT ON (kind) kind, sha256 FROM artifacts WHERE production_id=%s AND kind IN ('render','metadata') "
@@ -184,7 +188,10 @@ def publish(payload):
         video, _ = latest(c, pid, "render")
         meta = json.loads(latest(c, pid, "metadata")[0].read_text())
         cfg = c.execute("SELECT value FROM settings WHERE key='publishing'").fetchone()[0]
-        settings = {**cfg.get(platform, {}), **(acc_settings or {})}
+        account_settings = acc_settings or {}
+        settings = {**cfg.get(platform, {}), **account_settings}
+        if platform == "youtube" and approver == "quality-bot" and not account_settings.get("privacy"):
+            settings["privacy"] = "public"
         c.execute("UPDATE publications SET status='uploading', attempts=attempts+1 WHERE id=%s", (pub_id,))
         c.commit()
         try:

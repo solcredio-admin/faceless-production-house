@@ -46,7 +46,8 @@ export default async function ReviewPage({ params, searchParams }) {
 
         <aside className="decide">
           <ReviewForm key={p.id} id={p.id} status={p.status} statusLabel={STATUS_LABELS[p.status] || p.status} tags={p.tags} labels={TAG_LABELS}
-                      nextId={next} last={p.feedback?.[p.feedback.length - 1] || null} />
+                      nextId={next} last={p.feedback?.[p.feedback.length - 1] || null}
+                      botRejected={p.status === "rejected" && p.bot_reviews?.some((r) => r.decision === "reject")} />
           {p.bot_reviews?.map((r, i) => (
             <section className="panel" key={`${r.created_at}-${i}`}>
               <h2>Quality bot: {r.decision === "abstain" ? "Needs human review" : r.decision}</h2>

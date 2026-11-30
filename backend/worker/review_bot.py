@@ -8,7 +8,13 @@ from production import db, latest
 import llm
 from notifications import notify_bot_decision
 
-MIN_CONFIDENCE = 0.9
+MIN_CONFIDENCE = 0.98
+UNVERIFIABLE_APPROVAL_TAGS = {"good_visuals", "good_voice"}
+REQUIRED_TECHNICAL_CHECKS = {
+    "resolution", "aspect_9_16", "fps", "duration", "audio_present", "loudness",
+    "true_peak", "no_black_frames", "no_frozen_frames", "size", "subtitles",
+}
+REQUIRED_SUBTITLE_CHECKS = {"sync_ok", "within_audio", "reading_speed_ok", "line_length_ok"}
 
 INITIAL_GUIDANCE = [
     "P-0001: reject slow openings and weak hooks; opening graphics must follow the spoken words, not sit as a static header.",
@@ -42,6 +48,9 @@ def parse_judgment(text, tags, threshold=MIN_CONFIDENCE):
             raise ValueError("missing rationale")
         if decision == "approve" and (not reasons or any(not tags[t].get("positive") for t in reasons)):
             raise ValueError("approval needs positive reason tags")
+        if decision == "approve" and UNVERIFIABLE_APPROVAL_TAGS.intersection(reasons):
+            return {"decision": "abstain", "confidence": confidence, "reasons": [],
+                    "notes": "The bot cannot inspect rendered footage or hear narration, so visual or voice quality cannot support approval."}
         if decision == "reject" and (not reasons or any(tags[t].get("positive") for t in reasons)):
             raise ValueError("rejection needs negative reason tags")
         if decision != "abstain" and confidence < threshold:
@@ -53,19 +62,72 @@ def parse_judgment(text, tags, threshold=MIN_CONFIDENCE):
         return {"decision": "abstain", "confidence": 0.0, "reasons": [], "notes": "The bot could not produce a valid, confident decision."}
 
 
+def approval_gate(qa_passed, technical_qa, subtitle_qa):
+    """Fail closed if a critical machine-checked video or subtitle check is absent or false."""
+    if qa_passed is not True:
+        return "Technical video QA is missing or failed."
+    checks = technical_qa.get("checks") if isinstance(technical_qa, dict) else None
+    if not isinstance(checks, dict) or not REQUIRED_TECHNICAL_CHECKS.issubset(checks):
+        return "Technical QA is missing required checks."
+    if any(checks[name] is not True for name in REQUIRED_TECHNICAL_CHECKS):
+        return "At least one technical video QA check did not pass."
+    if not isinstance(subtitle_qa, dict) or not REQUIRED_SUBTITLE_CHECKS.issubset(subtitle_qa):
+        return "Subtitle QA is missing required readability or sync checks."
+    if any(subtitle_qa[name] is not True for name in REQUIRED_SUBTITLE_CHECKS):
+        return "At least one subtitle readability or sync check did not pass."
+    return None
+
+
+def select_training(rows, approval_limit=2, correction_limit=6):
+    """Keep scarce owner approvals as standards while emphasizing recent corrections."""
+    selected, approvals, corrections = [], 0, 0
+    for row in rows:
+        if row[1] == "approve":
+            if approvals >= approval_limit:
+                continue
+            approvals += 1
+        else:
+            if corrections >= correction_limit:
+                continue
+            corrections += 1
+        selected.append(row)
+    return selected
+
+
+def automated_outcome(judgment):
+    """Keep the automated queue moving: uncertain candidates fail the strict publish bar."""
+    if judgment["decision"] != "abstain":
+        return judgment
+    return {
+        "decision": "reject",
+        "confidence": judgment["confidence"],
+        "reasons": [],
+        "notes": f"Auto-rejected because the strict publish bar was not met. {judgment['notes']}",
+    }
+
+
 def review_messages(training, candidate, tags):
     """Build the model input from owner guidance, prior human decisions, and inspectable evidence."""
     tag_guidance = {k: v.get("guidance") for k, v in tags.items() if v.get("guidance")}
     examples = [{"channel": ch, "decision": decision, "reasons": reasons, "notes": (notes or "")[:240]}
-                for ch, decision, reasons, notes in training[:8]]
+                for ch, decision, reasons, notes in select_training(training)]
     system = (
-        "You are a conservative video quality reviewer. The evidence contains text, storyboard descriptions, "
-        "and technical QA, but no video frames. Do not claim to have seen the pixels or infer what stock footage "
-        "actually depicts. If approval or rejection depends on unseen visuals, factual verification, or any "
-        "uncertain judgment, abstain for human review. Never approve a failed or missing technical QA. "
+        "You are an exceptionally strict video quality reviewer. Default to abstain, not approve; approval is rare. "
+        "Approve only when the evidence clearly shows an excellent, publish-ready video: an immediately compelling "
+        "specific hook, accurate and specific narration supported by the supplied facts, a coherent story with no "
+        "filler or meta narration, a memorable ending, and every technical and subtitle check passing. A merely "
+        "acceptable script or a high topic score is not enough. Reject clear quality failures; abstain when evidence "
+        "is incomplete or ambiguous. Evidence includes text, storyboard descriptions, source facts, and technical "
+        "and subtitle QA, but no video frames or audio. Owner examples include scarce approvals plus recent "
+        "corrections, so treat approval examples as a high bar and corrections as explicit disqualifiers. "
+        "Do not claim to have seen the pixels or infer what stock footage "
+        "actually depicts, or heard the narration. If approval depends on unseen visuals, voice quality, factual "
+        "verification beyond the supplied facts, or any uncertain judgment, abstain for human review. Never use "
+        "good_visuals or good_voice as approval evidence. Never approve incomplete, failed, or missing technical "
+        "or subtitle QA. "
         "Use the owner's training examples and reason tags. Return only JSON with keys decision (approve, reject, "
         "or abstain), confidence (0 to 1), reasons (known reason-tag strings), and notes (short evidence-based rationale). "
-        "Approve only with confidence >= 0.90 and positive tags; reject only with confidence >= 0.90 and negative tags."
+        "Approve only with confidence >= 0.98 and positive tags; reject only with confidence >= 0.98 and negative tags."
     )
     user = {
         "owner_initial_training": INITIAL_GUIDANCE,
@@ -87,12 +149,12 @@ def review(payload):
             return {"production_id": pid, "decision": "disabled"}
 
         row = c.execute(
-            "SELECT p.status, ch.name, t.title, t.score FROM productions p "
+            "SELECT p.status, p.channel_id, ch.name, t.title, t.score FROM productions p "
             "JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)
         ).fetchone()
         if not row:
             raise RuntimeError(f"{pid}: production not found")
-        status, channel_name, topic, topic_score = row
+        status, channel_id, channel_name, topic, topic_score = row
         if status != "awaiting_review":
             return {"production_id": pid, "decision": "skipped", "status": status}
 
@@ -114,15 +176,18 @@ def review(payload):
         qa = c.execute(
             "SELECT passed, checks FROM qa_reports WHERE production_id=%s ORDER BY id DESC LIMIT 1", (pid,)
         ).fetchone()
-        if not qa or not qa[0]:
-            judgment = {"decision": "abstain", "confidence": 1.0, "reasons": [],
-                        "notes": "Technical video QA is missing or failed; leaving this for a human."}
+        subtitle_row = c.execute(
+            "SELECT meta FROM artifacts WHERE production_id=%s AND kind='srt' ORDER BY version DESC LIMIT 1", (pid,)
+        ).fetchone()
+        subtitle_qa = subtitle_row[0] if subtitle_row else {}
+        blocker = approval_gate(qa[0] if qa else False, qa[1] if qa else {}, subtitle_qa)
+        if blocker:
+            judgment = {"decision": "abstain", "confidence": 1.0, "reasons": [], "notes": f"{blocker} Leaving this for human review."}
             model = "technical-gate"
         else:
             script = latest(c, pid, "script")[0].read_text()
             board = json.loads(latest(c, pid, "storyboard")[0].read_text())
             facts = json.loads(latest(c, pid, "factsheet")[0].read_text())
-            _, subtitle_qa = latest(c, pid, "srt")
             scene_assets = c.execute(
                 "SELECT kind, meta FROM artifacts WHERE production_id=%s AND kind LIKE 'scene%%_video' ORDER BY kind", (pid,)
             ).fetchall()
@@ -138,7 +203,7 @@ def review(payload):
             }
             training = c.execute(
                 "SELECT channel_id, decision, reasons, notes FROM feedback WHERE reviewer <> 'quality-bot' "
-                "ORDER BY created_at DESC LIMIT 12"
+                "ORDER BY created_at DESC LIMIT 500"
             ).fetchall()
             tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
             config = c.execute("SELECT value->'writer' FROM settings WHERE key='llm'").fetchone()[0]
@@ -149,6 +214,8 @@ def review(payload):
             )
             judgment = parse_judgment(response, tags)
             model = config["model"]
+
+        judgment = automated_outcome(judgment)
 
         # A human may decide while the model is working; never overwrite that decision.
         status_row = c.execute("SELECT status FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()
@@ -182,6 +249,8 @@ def review(payload):
             c.execute("UPDATE productions SET status='rejected', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
             if {"boring_topic", "wrong_niche"} & set(judgment["reasons"]):
                 c.execute("UPDATE topics SET status='rejected' WHERE id=(SELECT topic_id FROM productions WHERE id=%s)", (pid,))
+            import learning
+            learning.calibrate(c, channel_id, judgment["reasons"], relax_on_failures=False)
         c.execute(
             "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES "
             "('quality-bot','production',%s,%s,%s)",

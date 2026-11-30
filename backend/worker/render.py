@@ -1,27 +1,16 @@
 """Phase 5 stages: assets -> render -> video_qa -> metadata -> awaiting_review.
 
-assets:   one original 1080x1920 visual per storyboard scene (brand gradient, kinetic typography, seeded shapes).
-          Ours, so no licensing risk. Licensed stock footage plugs in here once Pexels/Pixabay keys exist.
-render:   FFmpeg. Scene timing from real word timings, slow Ken Burns per scene, narration normalized to
-          the target loudness, word-highlight subtitles (ASS karaoke) burned in.
+assets:   one relevant Pixabay stock video per storyboard scene; missing footage blocks production.
+render:   FFmpeg. Full-frame stock footage cropped to 9:16, scene timing from real word timings, narration
+          normalized to the target loudness, word-highlight subtitles (ASS karaoke) burned in.
 video_qa: ffprobe + ebur128 + blackdetect + freezedetect against settings.render.qa. Failures never reach review.
 metadata: title options (local LLM), description with source attribution, hashtags; then Telegram preview.
 """
-import json, os, random, re, subprocess, textwrap
+import json, os, re, subprocess
 from pathlib import Path
-
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import llm
 from production import db, latest, save_artifact, set_status
-
-FONT_DISPLAY = os.environ.get("FONT_DISPLAY", "/usr/share/fonts/fphouse/Anton-Regular.ttf")
-FONT_SUBS = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-
-
-def hex_rgb(h):
-    h = h.lstrip("#")
-    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def run(cmd, timeout=900):
@@ -32,49 +21,6 @@ def run(cmd, timeout=900):
 
 
 # ---------- assets ----------
-
-def scene_image(text, highlight, brand, seed, size=(1242, 2208), draw_text=False):
-    """Oversized (115%) so the Ken Burns move never shows an edge. Pure function of its inputs."""
-    w, h = size
-    rnd = random.Random(seed)
-    c1, c2 = hex_rgb(brand["bg1"]), hex_rgb(brand["bg2"])
-    img = Image.new("RGB", size)
-    px = ImageDraw.Draw(img)
-    for y in range(h):  # vertical gradient
-        t = y / h
-        px.line([(0, y), (w, y)], fill=tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(3)))
-    shapes = Image.new("RGBA", size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(shapes)
-    accent = hex_rgb(brand["accent"])
-    for _ in range(rnd.randint(5, 9)):  # seeded soft shapes: every scene looks different, same brand
-        r = rnd.randint(120, 520)
-        x, y = rnd.randint(-r, w), rnd.randint(-r, h)
-        d.ellipse([x, y, x + r, y + r], fill=accent + (rnd.randint(14, 34),))
-    for _ in range(rnd.randint(2, 4)):
-        y = rnd.randint(0, h)
-        d.line([(0, y), (w, y + rnd.randint(-300, 300))], fill=accent + (40,), width=rnd.randint(2, 6))
-    img = Image.alpha_composite(img.convert("RGBA"), shapes.filter(ImageFilter.GaussianBlur(6)))
-    if not draw_text:  # text comes from the animation layer, timed to the narration
-        return img.convert("RGB")
-    d = ImageDraw.Draw(img)
-    font = ImageFont.truetype(FONT_DISPLAY, 132)
-    lines = textwrap.wrap(text.upper(), width=12)[:5]
-    y = int(h * 0.38) - len(lines) * 75  # optical centre above the subtitle band
-    hl = {x.upper().strip(".,;:!?") for x in highlight}
-    for line in lines:  # centred kinetic typography; highlight words in accent colour
-        words = line.split()
-        widths = [d.textlength(wd + " ", font=font) for wd in words]
-        x = (w - sum(widths)) / 2
-        for wd, ww in zip(words, widths):
-            color = accent if wd.strip(".,;:!?") in hl else hex_rgb(brand["text"])
-            d.text((x + 4, y + 6), wd, font=font, fill=(0, 0, 0, 120))
-            d.text((x, y), wd, font=font, fill=color)
-            x += ww
-        y += 150
-    d.rounded_rectangle([w / 2 - 90, y + 50, w / 2 + 90, y + 64], radius=7, fill=accent)  # accent rule under the headline
-    return img.convert("RGB")
-
-
 PIXABAY = "https://pixabay.com/api/videos/"
 UA = {"User-Agent": "FPHouse/1.0 (+video research)"}  # Pixabay's Cloudflare blocks Python's default agent (error 1010)
 
@@ -144,18 +90,15 @@ def pixabay_search(c, key, q, category):
     return data
 
 
-def stock_clip(c, pid, sc, used, fallbacks, dur, category=None):
+def stock_clip(c, pid, sc, used, dur, category=None):
     """Search Pixabay for a scene; download one clip to our server (docs recommend storing) and record its licence."""
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
-        return None
+        raise RuntimeError("PIXABAY_API_KEY is required to produce full-stock-footage videos")
     import hashlib, urllib.request
-    queries = [sc.get("asset_query", "")]  # the LLM's concrete footage search only: wrong footage is worse than a branded card
+    queries = [sc.get("asset_query", "")]  # wrong footage is worse than blocking the scene
     for q in [x for x in dict.fromkeys(queries) if x and len(x) > 2]:
-        try:
-            hits = pixabay_search(c, key, q, category).get("hits", [])
-        except Exception:
-            continue
+        hits = pixabay_search(c, key, q, category).get("hits", [])
         h = pick_clip(hits, used, dur, q)
         if not h:
             continue
@@ -178,25 +121,18 @@ def assets(payload):
     pid = payload["production_id"]
     with db() as c:
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
-        brand, strat = c.execute("SELECT ch.strategy->'brand', ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
-        fallbacks = strat.get("stock_fallbacks", [])
+        strat = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
         used, stock = set(), 0
-        made = []
         for sc in board["scenes"]:
-            # Owner feedback: "start the video with graphics and footage immediately": every scene, the hook
-            # included, tries matching footage first; the animated hook text plays on top of it.
-            if stock_clip(c, pid, sc, used, fallbacks, sc.get("est_duration_s", 5), strat.get("pixabay_category")):
-                stock += 1
-            words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", sc["narration"])
-            text = sc.get("on_screen_text") or " ".join(sc["highlight_words"]) or " ".join(words[:4])
-            img = scene_image(text, sc["highlight_words"], brand, seed=f"{pid}-{sc['scene']}")
-            import io
-            buf = io.BytesIO(); img.save(buf, "PNG", optimize=True)
-            path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}", f"assets/scene{sc['scene']:02d}-v{{v}}.png", buf.getvalue(),
-                                    {"source": "generated", "license": "original work (FPHouse)", "text": text})
-            made.append(str(path))
-        set_status(c, pid, "animating", {"scenes": len(made), "stock_clips": stock})
-        return {"production_id": pid, "scene_images": len(made), "stock_clips": stock}
+            clip = stock_clip(c, pid, sc, used, sc.get("est_duration_s", 5), strat.get("pixabay_category"))
+            if not clip:
+                raise RuntimeError(
+                    f"No suitable stock footage for scene {sc['scene']} ({sc.get('asset_query')!r}); "
+                    "refusing to create an animated background."
+                )
+            stock += 1
+        set_status(c, pid, "animating", {"scenes": len(board["scenes"]), "stock_clips": stock})
+        return {"production_id": pid, "scenes": len(board["scenes"]), "stock_clips": stock}
 
 
 # ---------- render ----------
@@ -230,8 +166,11 @@ def scene_times(scenes, words, audio_s):
 
 
 def scene_clip(clips, scene_number):
-    """Use only footage selected for this scene; do not substitute unrelated footage."""
-    return clips.get(f"scene{scene_number:02d}_video")
+    """Require footage selected for this scene; never use a generated background."""
+    clip = clips.get(f"scene{scene_number:02d}_video")
+    if not clip:
+        raise RuntimeError(f"Scene {scene_number} has no stock video; refusing to render a generated background.")
+    return clip
 
 
 def ass_time(t):
@@ -289,21 +228,12 @@ def render(payload):
         clips = {k: p for k, p in c.execute("SELECT DISTINCT ON (kind) kind, path FROM artifacts WHERE production_id=%s AND kind LIKE 'scene%%_video' "
                                             "ORDER BY kind, version DESC", (pid,)).fetchall()}
         for sc, (s, e) in zip(board["scenes"], times):
-            img, _ = latest(c, pid, f"scene{sc['scene']:02d}")
             n = max(1, int(round((e - s) * fps)))
             clip = scene_clip(clips, sc["scene"])
-            if clip:  # stock footage: cover-crop to 9:16, loop if short, slightly darker so subtitles stay readable
-                seg = work / f"seg{sc['scene']:02d}.mp4"
-                dim = -0.17 if sc["scene"] == 1 else -0.09  # darker under the big animated hook text
-                run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                     "-vf", f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness={dim}:saturation=1.05,setsar=1,format=yuv420p",
-                     "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
-                segs.append(seg)
-                continue
-            zoom = "min(1+0.0012*on,1.15)" if sc["scene"] % 2 else "max(1.15-0.0012*on,1.0)"  # alternate push-in / pull-out
             seg = work / f"seg{sc['scene']:02d}.mp4"
-            run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(img), "-frames:v", str(n),
-                 "-vf", f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={fps},setsar=1,format=yuv420p",
+            dim = -0.17 if sc["scene"] == 1 else -0.09  # keep subtitles and timed hook text readable
+            run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
+                 "-vf", f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness={dim}:saturation=1.05,setsar=1,format=yuv420p",
                  "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
             segs.append(seg)
         (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))

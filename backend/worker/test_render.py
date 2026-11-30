@@ -1,4 +1,11 @@
+import json
 import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
+
+import render
 from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip, relevance, scene_clip
 
 CFG = {"width": 1080, "height": 1920, "fps": 30, "subtitle_margin_v": 420,
@@ -53,6 +60,11 @@ class Stock(unittest.TestCase):
     def hit(self, i, w, h, dur=10):
         return {"id": i, "duration": dur, "videos": {"medium": {"url": "u", "width": w, "height": h}}}
 
+    def test_pixabay_key_is_required(self):
+        with mock.patch.dict(render.os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "PIXABAY_API_KEY"):
+                render.stock_clip(None, "P-2026-0001", {"scene": 1}, set(), 5)
+
     def test_prefers_tall_unused_long_enough(self):
         hits = [self.hit(1, 1920, 1080), self.hit(2, 1080, 1920), self.hit(3, 1080, 1920, dur=1), self.hit(4, 720, 1280)]
         self.assertEqual(pick_clip(hits, set(), 5)["id"], 2)
@@ -69,8 +81,24 @@ class Stock(unittest.TestCase):
 
     def test_scene_never_borrows_another_scenes_footage(self):
         clips = {"scene02_video": "/tmp/scene02.mp4"}
-        self.assertIsNone(scene_clip(clips, 1))
+        with self.assertRaisesRegex(RuntimeError, "no stock video"):
+            scene_clip(clips, 1)
         self.assertEqual(scene_clip(clips, 2), "/tmp/scene02.mp4")
+
+    def test_assets_block_when_scene_has_no_matching_stock(self):
+        board = {"scenes": [{"scene": 1, "asset_query": "steam engine", "est_duration_s": 5}]}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "storyboard.json"
+            path.write_text(json.dumps(board))
+            connection = mock.Mock()
+            connection.execute.return_value.fetchone.return_value = ({"pixabay_category": "transportation"},)
+            with (
+                mock.patch.object(render, "db", return_value=nullcontext(connection)),
+                mock.patch.object(render, "latest", return_value=(path, {})),
+                mock.patch.object(render, "stock_clip", return_value=None),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "No suitable stock footage"):
+                    render.assets({"production_id": "P-2026-0001"})
 
 
 if __name__ == "__main__":

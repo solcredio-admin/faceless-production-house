@@ -1,5 +1,5 @@
--- 0022: optional feedback-guided review bot. Human review remains the default.
-INSERT INTO settings (key, value) VALUES ('review_bot', '{"enabled": false}')
+-- 0022: feedback-guided review bot, enabled by default with a private-host admin toggle.
+INSERT INTO settings (key, value) VALUES ('review_bot', '{"enabled": true}')
 ON CONFLICT (key) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS bot_reviews (

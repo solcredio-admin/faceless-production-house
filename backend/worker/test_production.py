@@ -1,5 +1,5 @@
 import unittest
-from production import clean_script, script_qa, specificity
+from production import clean_script, generation_targets, script_qa, specificity
 
 CFG = {"short": {"min_words": 5, "max_words": 60, "target_words": 20}, "banned_phrases": ["in this video"], "max_script_similarity": 0.45}
 SHEET = {"numbers": ["1901", "2"]}
@@ -38,6 +38,14 @@ class Specificity(unittest.TestCase):
         prof = {"min_words": 5, "max_words": 60, "max_hook_words": 3, "min_specificity": 50}
         ok, checks, _ = script_qa("Divers found it in 1901. Two thousand years old, it still puzzles everyone.", SHEET, CFG, 0.1, prof)
         self.assertFalse(checks["short_hook"]); self.assertFalse(checks["specific"])
+
+    def test_learned_profile_sets_generation_targets(self):
+        profile, target = generation_targets(CFG, {
+            "min_words": 10, "max_words": 15, "max_hook_words": 8, "min_specificity": 4,
+        })
+        self.assertEqual(target, 15)
+        self.assertEqual(profile["max_hook_words"], 8)
+        self.assertEqual(profile["min_specificity"], 4)
 
 
 if __name__ == "__main__":

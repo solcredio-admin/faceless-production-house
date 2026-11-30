@@ -25,7 +25,7 @@
 ## Integrity rules
 
 - Approval rows store the sha256 of the exact render and metadata. The scheduler refuses to publish when the hashes differ.
-- The feedback-guided review bot is off by default; only an admin on the private dashboard host can toggle it. Bot decisions are recorded separately from human training feedback, and uncertain reviews remain in the human queue.
+- The feedback-guided review bot is enabled by default; only an admin on the private dashboard host can disable it. Bot decisions are recorded separately from human training feedback, and uncertain reviews remain in the human queue. Confident approvals enter the configured upload schedule; YouTube defaults to private.
 - `publications` has a unique (production, account) constraint, so a duplicate upload is impossible at the database level.
 - The `events` table is append-only (no UPDATE/DELETE grants for the app role).
 

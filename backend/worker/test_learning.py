@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from learning import choose, lessons, tighten, relax, blend, summarize_arms
+from learning import arm_stats, choose, lessons, tighten, relax, blend, summarize_arms
 
 TAGS = {"weak_hook": {"guidance": "Sharper hook."}, "too_generic": {"guidance": "Be specific."},
         "voice": {"guidance": None}, "boring_topic": {"guidance": None},
@@ -49,6 +49,21 @@ class CrossChannel(unittest.TestCase):
     def test_other_channels_count_half(self):
         self.assertEqual(blend({"question": (0, 1)}, {"question": (0, 2), "story": (2, 0)}),
                          {"question": (0, 2.0), "story": (1.0, 0.0)})
+
+    def test_confident_bot_decisions_have_fractional_bandit_weight(self):
+        class Rows:
+            def __init__(self, rows): self.rows = rows
+            def fetchall(self): return self.rows
+
+        class Conn:
+            def execute(self, query, params):
+                if "FROM feedback" in query:
+                    return Rows([(True, "story", 1, 0)])
+                if "FROM bot_reviews" in query:
+                    return Rows([(True, "story", 0.25, 0.25)])
+                return Rows([])
+
+        self.assertEqual(arm_stats(Conn(), "CH01", "template")["story"], (1.25, 0.25))
 
 
 class QACalibration(unittest.TestCase):

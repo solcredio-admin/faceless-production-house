@@ -34,9 +34,14 @@ export default function ReviewBotToggle({ initialEnabled }) {
         <span>{busy ? "Saving…" : enabled ? "On" : "Off"}</span>
       </label>
       <p className="note">
-        Uses your past review feedback, the script/storyboard and technical QA. It cannot inspect video frames;
-        uncertain or visual-only judgments stay in the human queue. Bot approvals enter the existing schedule
-        (YouTube remains private by default).
+        When on, it reviews waiting videos using your past feedback, script/storyboard and technical QA.
+        High-confidence passes are approved and queued for upload at the next channel slot when a publishing account
+        is enabled, filling up to five different times per day as approvals arrive; rejects are recorded.
+        Confident bot decisions tune future hook/template choices and rejection tags tighten script QA.
+        Uncertain decisions fail closed as rejects so the queue keeps moving. Turn it off to review new videos yourself;
+        rejected bot decisions can also be reopened from their detail page.
+        It cannot inspect video frames or hear narration, so it will not approve based on unverified visual/audio quality.
+        Bot-approved YouTube uploads are public by default; an explicit account privacy setting takes precedence.
       </p>
       {error && <p className="error" role="alert">{error}</p>}
     </section>

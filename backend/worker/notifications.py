@@ -41,6 +41,24 @@ def notify_bot_decision(production_id, channel, topic, judgment):
     return telegram(text)
 
 
+def notify_review_decision(production_id, channel, topic, decision, reviewer, reasons=(), notes=None):
+    if decision not in ("approve", "reject"):
+        return False
+    details = []
+    if reasons:
+        details.append(f"Reasons: {', '.join(reasons)}")
+    if notes:
+        details.append(f"Notes: {notes[:1200]}")
+    detail_text = "\n\n" + "\n".join(details) if details else ""
+    text = (
+        f"FPHouse video {decision.upper()} by {reviewer}\n"
+        f"Production: {production_id}\n"
+        f"Channel: {channel}\n"
+        f"Topic: {topic}{detail_text}"
+    )
+    return telegram(text)
+
+
 def notify_video_uploaded(production_id, channel, platform, account, title, url):
     text = (
         f"FPHouse video uploaded\n"

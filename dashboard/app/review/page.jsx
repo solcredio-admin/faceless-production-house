@@ -41,7 +41,7 @@ export default async function ReviewQueue({ searchParams }) {
         <h1>{status === "posted" ? "Posted videos" : "Review videos"}</h1>
         <p className="lede">{status === "posted"
           ? "Approved videos by channel and publishing destination, with posting status and available performance data."
-          : "Human review is the default. Your decisions and comments shape the next batch."}</p>
+          : "The quality bot is on by default: strong passes are scheduled automatically, and uncertain videos fail closed. Turn it off to review videos yourself."}</p>
       </header>
       {botAdmin && (botError
         ? <p className="error">Couldn't load the quality bot setting: {botError}</p>

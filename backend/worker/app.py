@@ -13,7 +13,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 import handlers
-from notifications import telegram
+from notifications import notify_review_decision, telegram
 
 log = logging.getLogger("fphouse")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -341,6 +341,10 @@ class ReviewIn(BaseModel):
     user_id: int | None = None   # set by the dashboard from the login session; the browser can't choose it
 
 
+class ManualReviewIn(BaseModel):
+    actor: str = Field(min_length=1, max_length=100)
+
+
 class ReviewBotIn(BaseModel):
     enabled: bool
 
@@ -587,9 +591,27 @@ def update_review_bot(b: ReviewBotIn, actor: str = "admin"):
     return {"enabled": bool(row[0].get("enabled"))}
 
 
+@app.post("/productions/{pid}/manual-review", dependencies=[Depends(auth)])
+def reopen_for_manual_review(pid: str, r: ManualReviewIn):
+    with pool.connection() as c:
+        row = c.execute(
+            "UPDATE productions p SET status='awaiting_review', updated_at=now() WHERE p.id=%s AND p.status='rejected' "
+            "AND EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.decision='reject') RETURNING p.id",
+            (pid,),
+        ).fetchone()
+        if not row:
+            exists = c.execute("SELECT 1 FROM productions WHERE id=%s", (pid,)).fetchone()
+            if not exists:
+                raise HTTPException(404, "no such production")
+            raise HTTPException(409, "only bot-rejected videos can be reopened for manual review")
+        event(c, r.actor, "production", pid, "manual_review_reopened")
+    return {"production_id": pid, "status": "awaiting_review"}
+
+
 @app.post("/productions/{pid}/review", dependencies=[Depends(auth)])
 def review(pid: str, r: ReviewIn):
     """Record a human decision; it shapes the next scripts, templates, hooks and topics (learning.py)."""
+    notification = None
     with pool.connection() as c:
         tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
         bad = [t for t in r.reasons if t not in tags]
@@ -600,10 +622,14 @@ def review(pid: str, r: ReviewIn):
         positive = [t for t in r.reasons if tags[t].get("positive")]
         if r.decision != "approve" and positive and len(positive) == len(r.reasons) and not r.notes:
             raise HTTPException(422, "a revise/reject needs at least one 'what's wrong' reason or a comment")
-        row = c.execute("SELECT channel_id, status, template, hook_type, topic_id, persona, voice_speed FROM productions WHERE id=%s", (pid,)).fetchone()
+        row = c.execute(
+            "SELECT p.channel_id, p.status, p.template, p.hook_type, p.topic_id, p.persona, p.voice_speed, ch.name, t.title "
+            "FROM productions p JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s",
+            (pid,),
+        ).fetchone()
         if not row:
             raise HTTPException(404, "no such production")
-        ch, status, template, hook, topic_id, persona, speed = row
+        ch, status, template, hook, topic_id, persona, speed, channel_name, topic = row
         c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id) "
                   "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id))
         topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
@@ -632,6 +658,11 @@ def review(pid: str, r: ReviewIn):
         event(c, r.reviewer, "production", pid, f"review_{r.decision}", {"reasons": r.reasons, "from": status, "to": new})
         import learning
         qa_profile = learning.calibrate(c, ch, r.reasons if r.decision != "approve" else ())  # QA learns from this review
+        if status == "awaiting_review" and new in ("approved", "rejected"):
+            decision = "approve" if new == "approved" else "reject"
+            notification = (pid, channel_name, topic, decision, r.reviewer, r.reasons, r.notes)
+    if notification:
+        notify_review_decision(*notification)
     return {"production_id": pid, "decision": r.decision, "status": new, "qa_profile": qa_profile}
 
 

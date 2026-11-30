@@ -11,7 +11,7 @@ CREATE TABLE channels (
   audience        text,
   strategy        jsonb NOT NULL DEFAULT '{}',      -- keywords, excluded subjects, formats, templates
   voice_profile   jsonb NOT NULL DEFAULT '{}',      -- tts engine, voice id, speed
-  daily_quota     int  NOT NULL DEFAULT 1,
+  daily_quota     int  NOT NULL DEFAULT 5 CHECK (daily_quota BETWEEN 1 AND 5),
   monthly_budget_usd numeric(10,2) NOT NULL DEFAULT 0,
   pause_reason    text,
   created_at      timestamptz NOT NULL DEFAULT now()

@@ -12,7 +12,7 @@ const DECISIONS = {
 const IN_PRODUCTION = ["queued", "scripting", "script_qa", "storyboard", "tts", "subtitles", "assets", "animating",
   "rendering", "video_qa", "metadata", "staging", "revision"];
 
-function StatusPanel({ status, statusLabel, last, labels, nextId }) {
+function StatusPanel({ status, statusLabel, last, labels, nextId, botRejected, reopen, busy, error }) {
   const reasons = (last?.reasons || []).map((r) => labels[r] || r).join(", ");
   let title, body;
   if (IN_PRODUCTION.includes(status)) {
@@ -37,12 +37,21 @@ function StatusPanel({ status, statusLabel, last, labels, nextId }) {
     <section className="panel" aria-live="polite">
       <h2>{title}</h2>
       {body && <p className="note">{body}</p>}
+      {status === "rejected" && botRejected && (
+        <>
+          <p className="note">The bot made this decision automatically. You can reopen it for your own review.</p>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="btn" type="button" disabled={busy} onClick={reopen}>
+            {busy ? "Reopening…" : "Reopen for manual review"}
+          </button>
+        </>
+      )}
       {nextId ? <Link className="btn" href={`/review/${nextId}?autoplay=1`}>Review the next video</Link> : <Link className="btn" href="/review">Back to the queue</Link>}
     </section>
   );
 }
 
-export default function ReviewForm({ id, status, statusLabel, tags, labels, nextId, last }) {
+export default function ReviewForm({ id, status, statusLabel, tags, labels, nextId, last, botRejected }) {
   const router = useRouter();
   const [decision, setDecision] = useState("reject");
   const [picked, setPicked] = useState([]);
@@ -52,6 +61,19 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
   const options = decision === "approve" ? tags.good : tags.bad;
   const toggle = (t) => setPicked((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
   const choose = (d) => { setDecision(d); setPicked([]); };
+
+  async function reopen() {
+    setState({ busy: true, error: null, done: null });
+    try {
+      const res = await fetch(`/api/review/${id}/reopen`, { method: "POST" });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Couldn't reopen this video.");
+      setState({ busy: false, error: null, done: null });
+      router.refresh();
+    } catch (e) {
+      setState({ busy: false, error: e.message, done: null });
+    }
+  }
 
   async function submit(e) {
     e.preventDefault();
@@ -69,7 +91,8 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
   }
 
   if (status !== "awaiting_review" && !state.done) {
-    return <StatusPanel status={status} statusLabel={statusLabel} last={last} labels={labels} nextId={nextId} />;
+    return <StatusPanel status={status} statusLabel={statusLabel} last={last} labels={labels} nextId={nextId}
+                        botRejected={botRejected} reopen={reopen} busy={state.busy} error={state.error} />;
   }
   if (state.done) {
     return (

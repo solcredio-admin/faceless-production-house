@@ -11,8 +11,9 @@ ALTER TABLE publications ADD CONSTRAINT publications_status_check CHECK (status 
   ('scheduled','uploading','processing','published','failed','removed','blocked'));
 CREATE INDEX IF NOT EXISTS publications_due ON publications (scheduled_for) WHERE status = 'scheduled';
 
--- Default schedule: one Short a day per channel at 18:00 Manila time (changeable per channel).
-UPDATE channels SET strategy = strategy || '{"publish_times": ["18:00"], "timezone": "Asia/Manila"}'::jsonb WHERE NOT strategy ? 'publish_times';
+-- Default schedule: up to five Shorts a day per channel at distinct Manila times (changeable per channel).
+UPDATE channels SET strategy = strategy || '{"publish_times": ["09:00", "12:00", "15:00", "18:00", "21:00"], "timezone": "Asia/Manila"}'::jsonb
+WHERE NOT strategy ? 'publish_times';
 
 INSERT INTO settings (key, value) VALUES ('publishing', '{
   "min_lead_minutes": 30,

@@ -1,9 +1,9 @@
-"""Self-improvement from reviewer feedback (and later, real performance).
+"""Self-improvement from owner feedback, bot decisions, and published performance.
 
 1. lessons(): recent feedback for a channel -> concrete instructions for the next scripts
    (tag guidance, most frequent first, plus the reviewer's latest notes verbatim).
 2. choose(): Thompson-sampling bandit over templates / hook types. Reward today = approval;
-   in Phase 7 the same arms get rewarded by views, watch time and revenue, so earners get scaled.
+   confident bot decisions count lightly; 7-day audience scores add a performance reward.
 3. topic_penalty_sql(): topics similar to ones rejected as boring / off-niche sink in the queue.
 No LLM here: pure bookkeeping and statistics.
 """
@@ -25,7 +25,7 @@ def lessons(rows, tag_cfg, notes_in_prompt=5):
 
 
 def choose(options, stats, rng=random):
-    """stats: {option: (wins, losses)}. Sample Beta(1+w, 1+l) per option, pick the max.
+    """stats: weighted {option: (wins, losses)}. Sample Beta(1+w, 1+l) per option, pick the max.
     Untried options get Beta(1,1), so they still get tested. Pure, unit-tested."""
     best, best_draw = None, -1.0
     for o in options:
@@ -57,8 +57,8 @@ def summarize_arms(stats, options):
 
 
 def arm_stats(conn, channel_id, column):
-    """Approvals vs revise/reject per arm: this channel fully, other channels at half weight
-    (template/hook lessons transfer; personas are channel-specific so they don't)."""
+    """Human decisions count fully, bot decisions at 0.25 weight, audience scores fractionally.
+    Other channels transfer at half weight except for channel-specific personas."""
     assert column in ("template", "hook_type", "persona", "voice_speed")
     rows = conn.execute(
         f"SELECT channel_id = %s, {column}, count(*) FILTER (WHERE decision='approve'), count(*) FILTER (WHERE decision<>'approve') "
@@ -66,6 +66,18 @@ def arm_stats(conn, channel_id, column):
     key = (lambda v: float(v)) if column == "voice_speed" else (lambda v: v)
     own = {key(r[1]): (r[2], r[3]) for r in rows if r[0]}
     others = {key(r[1]): (r[2], r[3]) for r in rows if not r[0]}
+    bot = conn.execute(
+        f"SELECT p.channel_id = %s, p.{column}, "
+        "sum(CASE WHEN br.decision='approve' THEN 0.25 ELSE 0 END), "
+        "sum(CASE WHEN br.decision='reject' THEN 0.25 ELSE 0 END) "
+        "FROM bot_reviews br JOIN productions p ON p.id=br.production_id "
+        "JOIN LATERAL (SELECT sha256 FROM artifacts WHERE production_id=p.id AND kind='render' "
+        "ORDER BY version DESC LIMIT 1) current_render ON current_render.sha256=br.render_sha256 "
+        f"WHERE br.decision IN ('approve','reject') AND br.confidence >= 0.98 "
+        "AND br.notes NOT LIKE 'Auto-rejected because the strict publish bar was not met.%' "
+        f"AND p.{column} IS NOT NULL GROUP BY 1, 2", (channel_id,)).fetchall()
+    own = add(own, {key(r[1]): (float(r[2]), float(r[3])) for r in bot if r[0]})
+    others = add(others, {key(r[1]): (float(r[2]), float(r[3])) for r in bot if not r[0]})
     # Audience reward (Phase 7): each published video's 7-day percentile score s adds s/100 wins and 1-s/100 losses.
     perf = conn.execute(
         f"SELECT p.channel_id = %s, p.{column}, sum(ms.score) / 100.0, sum(100 - ms.score) / 100.0 FROM metrics_snapshots ms "
@@ -138,8 +150,8 @@ def relax(profile, fail_rates, threshold=0.6):
     return p
 
 
-def calibrate(conn, channel_id, reasons=()):
-    """Tighten from a new review, relax from recent attempt failure rates; persist + log if changed."""
+def calibrate(conn, channel_id, reasons=(), relax_on_failures=True):
+    """Tighten from review reasons; only human reviews may loosen repeated draft-failure checks."""
     from psycopg.types.json import Jsonb
     strat = conn.execute("SELECT strategy FROM channels WHERE id=%s", (channel_id,)).fetchone()[0]
     before = strat.get("qa")
@@ -149,11 +161,14 @@ def calibrate(conn, channel_id, reasons=()):
         "SELECT a.meta->'attempts' FROM artifacts a JOIN productions p ON p.id=a.production_id "
         "WHERE p.channel_id=%s AND a.kind='script' ORDER BY a.created_at DESC LIMIT 10", (channel_id,)) for a in (m or [])]
     rates = {k: sum(1 for a in attempts if not a["checks"].get(k, True)) / len(attempts) for k in ("specific", "short_hook", "length")} if len(attempts) >= 5 else {}
-    after = relax(tighten(before, reasons), rates)
+    after = tighten(before, reasons)
+    if relax_on_failures:
+        after = relax(after, rates)
     if after != before:
         conn.execute("UPDATE channels SET strategy = jsonb_set(strategy, '{qa}', %s) WHERE id=%s", (Jsonb(after), channel_id))
         conn.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('qa-calibrator','channel',%s,'qa_calibrated',%s)",
-                     (channel_id, Jsonb({"before": before, "after": after, "reasons": list(reasons), "fail_rates": rates})))
+                     (channel_id, Jsonb({"before": before, "after": after, "reasons": list(reasons), "fail_rates": rates,
+                                         "source": "human-review" if relax_on_failures else "quality-bot"})))
     return after
 
 

@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from review_bot import parse_judgment, review_messages
+from review_bot import approval_gate, automated_outcome, parse_judgment, review_messages, select_training
 
 
 TAGS = {
@@ -14,7 +14,7 @@ TAGS = {
 
 class Judgment(unittest.TestCase):
     def test_confident_supported_decision_is_accepted(self):
-        raw = json.dumps({"decision": "approve", "confidence": 0.95,
+        raw = json.dumps({"decision": "approve", "confidence": 0.99,
                           "reasons": ["good_pacing"], "notes": "The narration is clear and passes QA."})
         self.assertEqual(parse_judgment(raw, TAGS)["decision"], "approve")
 
@@ -26,11 +26,55 @@ class Judgment(unittest.TestCase):
         self.assertEqual(parse_judgment(low, TAGS)["decision"], "abstain")
         self.assertEqual(parse_judgment(mismatch, TAGS)["decision"], "abstain")
 
+    def test_stricter_confidence_and_unseen_media_cannot_approve(self):
+        borderline = json.dumps({"decision": "approve", "confidence": 0.97,
+                                 "reasons": ["good_pacing"], "notes": "The narration is clear."})
+        unseen = json.dumps({"decision": "approve", "confidence": 0.99,
+                             "reasons": ["good_visuals"], "notes": "The visuals look relevant."})
+        self.assertEqual(parse_judgment(borderline, TAGS)["decision"], "abstain")
+        self.assertEqual(parse_judgment(unseen, TAGS)["decision"], "abstain")
+
+    def test_automated_mode_rejects_unresolved_reviews(self):
+        outcome = automated_outcome({"decision": "abstain", "confidence": 0.4,
+                                     "reasons": [], "notes": "Visual quality is unavailable."})
+        self.assertEqual(outcome["decision"], "reject")
+        self.assertEqual(outcome["confidence"], 0.4)
+        self.assertIn("strict publish bar", outcome["notes"])
+        approved = {"decision": "approve", "confidence": 0.99, "reasons": ["good_pacing"], "notes": "Strong."}
+        self.assertIs(automated_outcome(approved), approved)
+
     def test_unparseable_or_unknown_tags_abstain(self):
         invalid = json.dumps({"decision": "reject", "confidence": 1.0,
                               "reasons": ["invented"], "notes": "Unsupported reason."})
         self.assertEqual(parse_judgment("not json", TAGS)["decision"], "abstain")
         self.assertEqual(parse_judgment(invalid, TAGS)["decision"], "abstain")
+
+
+class ApprovalGate(unittest.TestCase):
+    TECHNICAL = {"checks": {
+        "resolution": True, "aspect_9_16": True, "fps": True, "duration": True,
+        "audio_present": True, "loudness": True, "true_peak": True, "no_black_frames": True,
+        "no_frozen_frames": True, "size": True, "subtitles": True,
+    }}
+    SUBTITLES = {"sync_ok": True, "within_audio": True, "reading_speed_ok": True, "line_length_ok": True}
+
+    def test_all_critical_checks_are_required(self):
+        self.assertIsNone(approval_gate(True, self.TECHNICAL, self.SUBTITLES))
+        bad_subtitles = {**self.SUBTITLES, "reading_speed_ok": False}
+        self.assertIn("subtitle", approval_gate(True, self.TECHNICAL, bad_subtitles).lower())
+        missing_check = {"checks": {"resolution": True}}
+        self.assertIn("technical", approval_gate(True, missing_check, self.SUBTITLES).lower())
+
+
+class Training(unittest.TestCase):
+    def test_examples_emphasize_corrections_and_keep_rare_approvals(self):
+        rows = [("CH", "approve", [], "accepted")]
+        rows += [("CH", "reject", [], f"rejected {i}") for i in range(7)]
+        rows += [("CH", "approve", [], "accepted earlier")]
+        selected = select_training(rows)
+        self.assertEqual(sum(row[1] == "approve" for row in selected), 2)
+        self.assertEqual(sum(row[1] != "approve" for row in selected), 6)
+        self.assertEqual([row[3] for row in selected if row[1] != "approve"][-1], "rejected 5")
 
 
 class Prompt(unittest.TestCase):
@@ -40,6 +84,8 @@ class Prompt(unittest.TestCase):
         prompt = "\n".join(m["content"] for m in messages)
         self.assertIn("P-0009", prompt)
         self.assertIn("no video frames", prompt)
+        self.assertIn("approval is rare", prompt)
+        self.assertIn("confidence >= 0.98", prompt)
         self.assertIn("Footage did not match.", prompt)
 
 
