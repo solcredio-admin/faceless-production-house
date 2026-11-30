@@ -55,7 +55,7 @@ Because we know the script, the subtitle step aligns ASR word timings to the **s
 | Orchestrator | **Existing n8n** on emeruth | Already running; no second instance. Workflows only call the worker API and poll job status. No rendering inside n8n. |
 | Database | **New Postgres 17** container for FPHouse | Separate from n8n's SQLite and from other apps' Postgres. |
 | Queue | **Postgres `jobs` table with `SELECT … FOR UPDATE SKIP LOCKED`** | One fewer service than Redis; plenty for tens of jobs/day. Redis only if measured contention appears. |
-| Workers | **One Python service** (FastAPI API + worker loop), job types `research`, `llm`, `tts`, `asr`, `render`, `qa` | One codebase, one image. Concurrency per job type set in config (CPU-heavy jobs run one at a time). |
+| Workers | **One Python service** (FastAPI API + independent worker pools) | One codebase and image. Script/storyboard, Kokoro TTS/subtitles, and render run in separate single-concurrency pools; the render-only pool is Studio Crew. This lets stages progress across different videos without making the render worker write scripts or generate speech. |
 | Dashboard | **Next.js** (the current progress dashboard grows into it) | Already deployed; same repo. |
 | Storage | emeruth `/srv/fphouse/work` (scratch), **TrueNAS share** for archive | NAS outage only pauses archiving; active renders never write to the NAS. |
 | Notifications | Telegram bot via n8n | Already in the brief; free. |
