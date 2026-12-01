@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { shouldReturnToQuarters } from "../../lib/worker-room.mjs";
 
 // Isometric production village. Workers stay in their assigned huts until their idle timer expires.
-const TW = 52, TH = 18, OX = 590, OY = 400, LH = 72, SLAB = 20, D = 3.4;
+const TW = 52, TH = 18, OX = 590, OY = 250, LH = 72, SLAB = 20, D = 3.4;
 const iso = (x, y) => [(x - y) * TW / 2 + OX, (x + y) * TH / 2 + OY];
 const at = (x, y, h = 0) => { const [a, b] = iso(x, y); return [a, b - h]; };
 const poly = (pts) => pts.map((q) => q.join(",")).join(" ");
@@ -643,7 +643,7 @@ export default function Office() {
       <div className="floor2">
         <svg viewBox="0 0 1180 810" role="group" aria-label={`Isometric production village: ${rooms.length} dedicated worker huts, ${active.length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
           <rect className="village-backdrop" x="0" y="0" width="1180" height="810" />
-          <ellipse cx="590" cy="786" rx="500" ry="19" fill="rgba(0,0,0,.32)" />
+          <ellipse cx="590" cy="636" rx="500" ry="19" fill="rgba(0,0,0,.2)" />
           <Block x={-1} y={-1} w={ROOM_COLUMNS * ROOM_SPACING + 2} d={groundDepth} h={SLAB} z={-SLAB}
             top="#56b849" left="#9b653b" right="#6e482c" className="village-island" />
           {paths.map((tile, index) => (
