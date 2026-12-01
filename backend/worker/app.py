@@ -1,7 +1,7 @@
 """FPHouse worker: job API for n8n + a Postgres-backed job runner.
 
 n8n POSTs /jobs and polls /jobs/{id}. Runners claim jobs with SKIP LOCKED, run each one in a
-child process (so a hung job can be killed at its timeout), retry with backoff, and dead-letter
+child process (so a hung job can be killed at its timeout), retry immediately, and dead-letter
 after max_attempts. Heartbeats go to the workers table; a reaper requeues jobs whose worker died.
 """
 import hmac, json, logging, multiprocessing as mp, os, socket, threading, time
@@ -36,11 +36,6 @@ NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for de
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
 
 pool = ConnectionPool(DB_URL, min_size=1, max_size=8, open=False)
-
-
-def backoff(attempts: int) -> int:
-    """Seconds before retry n: 30, 60, 120 ... capped at 1 h."""
-    return min(30 * 2 ** max(attempts - 1, 0), 3600)
 
 
 def migrate():
@@ -81,9 +76,9 @@ def finish(job, ok, result=None, error=None, worker=None):
             event(c, worker, "job", job["id"], "done")
             return
         dead = job["attempts"] >= job["max_attempts"]
-        c.execute("UPDATE jobs SET status=%s, error=%s, run_after=now() + make_interval(secs => %s), "
+        c.execute("UPDATE jobs SET status=%s, error=%s, run_after=now(), "
                   "finished_at=CASE WHEN %s THEN now() END WHERE id=%s",
-                  ("dead" if dead else "queued", error, backoff(job["attempts"]), dead, job["id"]))
+                  ("dead" if dead else "queued", error, dead, job["id"]))
         event(c, worker, "job", job["id"], "dead" if dead else "retry", {"error": error, "attempt": job["attempts"]})
     if dead:
         log.error("job %s dead: %s", job["id"], error)

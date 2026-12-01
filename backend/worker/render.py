@@ -1,6 +1,6 @@
 """Phase 5 stages: assets -> render -> video_qa -> metadata -> awaiting_review.
 
-assets:   one relevant Pixabay stock video per storyboard scene; missing footage blocks production.
+assets:   one Pixabay stock video per storyboard scene; fallback searches pick the nearest available footage.
 render:   FFmpeg. Full-frame stock footage cropped to 9:16, scene timing from real word timings, narration
           normalized to the target loudness, word-highlight subtitles (ASS karaoke) burned in.
 video_qa: ffprobe + ebur128 + blackdetect + freezedetect against settings.render.qa. Failures never reach review.
@@ -44,8 +44,7 @@ def relevance(query, tags):
 
 
 def pick_clip(hits, used, min_s, query="", min_relevance=0.5):
-    """Only clips whose tags match the scene's search (owner: visuals must match the context; no footage beats
-    wrong footage). Then prefer tall clips, long enough, not used yet. Pure, unit-tested."""
+    """Choose a strong tag match first; the caller falls back to nearest footage if none qualifies."""
     ok = [h for h in hits if h["id"] not in used and h.get("duration", 0) >= min_s * 0.6
           and (not query or relevance(query, h.get("tags", "")) >= min_relevance)]
     if not ok:
@@ -54,6 +53,23 @@ def pick_clip(hits, used, min_s, query="", min_relevance=0.5):
         v = h["videos"].get("medium") or {}
         return v.get("width") or 1, v.get("height") or 1
     return max(ok, key=lambda h: (relevance(query, h.get("tags", "")) if query else 0, size(h)[1] / size(h)[0], min(size(h)[1], 1920)))
+
+
+def nearest_clip(hits, used, min_s, queries):
+    """Choose the closest available footage when none meets the normal tag threshold."""
+    by_id = {h["id"]: h for h in hits if h.get("duration", 0) > 0}
+    if not by_id:
+        return None
+    available = [h for h in by_id.values() if h["id"] not in used]
+    candidates = available or list(by_id.values())
+
+    def score(hit):
+        size = hit["videos"].get("medium") or {}
+        width, height = size.get("width") or 1, size.get("height") or 1
+        match = max((relevance(q, hit.get("tags", "")) for q in queries), default=0)
+        return match, min(hit.get("duration", 0), min_s), height / width, min(height, 1920)
+
+    return max(candidates, key=score)
 
 
 _rate = {"remaining": 100, "reset_at": 0.0}
@@ -90,31 +106,67 @@ def pixabay_search(c, key, q, category):
     return data
 
 
-def stock_clip(c, pid, sc, used, dur, category=None):
-    """Search Pixabay for a scene; download one clip to our server (docs recommend storing) and record its licence."""
+def stock_queries(scene, fallback_terms=()):
+    """Try the descriptive query first, then keywords, nouns, and channel fallbacks."""
+    query = (scene.get("asset_query") or "").strip()
+    keywords = (scene.get("keyword_query") or "").strip()
+    source = keywords or query
+    terms = [word.lower() for word in re.findall(r"[A-Za-z]+", source)
+             if len(word) > 2 and word.lower() not in STOPWORDS]
+    if not keywords:
+        terms = terms[:1]
+    candidates = []
+    seen = set()
+    for candidate in (query, keywords, *terms, *(fallback_terms or ())):
+        candidate = candidate.strip() if isinstance(candidate, str) else ""
+        normalized = candidate.casefold()
+        if candidate and len(candidate) > 2 and normalized not in seen:
+            candidates.append(candidate)
+            seen.add(normalized)
+    return candidates
+
+
+def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=()):
+    """Search Pixabay, then use the nearest eligible clip if no exact match exists."""
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
         raise RuntimeError("PIXABAY_API_KEY is required to produce full-stock-footage videos")
     import hashlib, urllib.request
-    queries = [sc.get("asset_query", "")]  # wrong footage is worse than blocking the scene
-    for q in [x for x in dict.fromkeys(queries) if x and len(x) > 2]:
-        hits = pixabay_search(c, key, q, category).get("hits", [])
-        h = pick_clip(hits, used, dur, q)
-        if not h:
-            continue
-        v = h["videos"]["medium"]  # 1920x1080 (or 1080x1920 for vertical clips); "large" is usually 4K: too big for 1080p output
-        data = urllib.request.urlopen(urllib.request.Request(v["url"], headers=UA), timeout=120).read()
-        sha = hashlib.sha256(data).hexdigest()
-        path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4", data,
-                                {"source": "pixabay", "query": q, "pixabay_id": h["id"], "page": h.get("pageURL"), "user": h.get("user"),
-                                 "license": "Pixabay Content License", "width": v.get("width"), "height": v.get("height")})
-        aid = c.execute("INSERT INTO assets (provider, provider_id, url, license, attribution, sha256, path) VALUES ('pixabay',%s,%s,%s,%s,%s,%s) "
-                        "ON CONFLICT (sha256) DO UPDATE SET path=EXCLUDED.path RETURNING id",
-                        (str(h["id"]), h.get("pageURL"), "Pixabay Content License", f"Video by {h.get('user', 'unknown')} on Pixabay", sha, str(path))).fetchone()[0]
-        c.execute("INSERT INTO production_assets VALUES (%s,%s) ON CONFLICT DO NOTHING", (pid, aid))
-        used.add(h["id"])
-        return path
-    return None
+    queries = stock_queries(sc, fallback_terms)
+    scene_queries = stock_queries(sc)
+    channel_queries = [q for q in queries if q not in scene_queries]
+    primary_query = (sc.get("asset_query") or "").strip()
+    fallback_hits, selected, query = [], None, scene_queries[0] if scene_queries else ""
+    for q in scene_queries:
+        hits = pixabay_search(c, key, q, category if q == primary_query else None).get("hits", [])
+        selected = pick_clip(hits, used, dur, q)
+        if selected:
+            query = q
+            break
+        fallback_hits.extend(hits)
+    if not selected:
+        for q in channel_queries:
+            hits = pixabay_search(c, key, q, None).get("hits", [])
+            fallback_hits.extend(hits)
+    if not selected:
+        selected = nearest_clip(fallback_hits, used, dur, scene_queries)
+        if selected:
+            query = "nearest available"
+    if not selected:
+        return None
+
+    v = selected["videos"]["medium"]  # 1920x1080 (or 1080x1920 for vertical clips); "large" is usually 4K: too big for 1080p output
+    data = urllib.request.urlopen(urllib.request.Request(v["url"], headers=UA), timeout=120).read()
+    sha = hashlib.sha256(data).hexdigest()
+    path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4", data,
+                            {"source": "pixabay", "query": query, "pixabay_id": selected["id"], "page": selected.get("pageURL"), "user": selected.get("user"),
+                             "license": "Pixabay Content License", "width": v.get("width"), "height": v.get("height")})
+    aid = c.execute("INSERT INTO assets (provider, provider_id, url, license, attribution, sha256, path) VALUES ('pixabay',%s,%s,%s,%s,%s,%s) "
+                    "ON CONFLICT (sha256) DO UPDATE SET path=EXCLUDED.path RETURNING id",
+                    (str(selected["id"]), selected.get("pageURL"), "Pixabay Content License", f"Video by {selected.get('user', 'unknown')} on Pixabay", sha, str(path))).fetchone()[0]
+    c.execute("INSERT INTO production_assets VALUES (%s,%s) ON CONFLICT DO NOTHING", (pid, aid))
+    used.add(selected["id"])
+    return path
 
 
 def assets(payload):
@@ -124,11 +176,12 @@ def assets(payload):
         strat = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
         used, stock = set(), 0
         for sc in board["scenes"]:
-            clip = stock_clip(c, pid, sc, used, sc.get("est_duration_s", 5), strat.get("pixabay_category"))
+            clip = stock_clip(c, pid, sc, used, sc.get("est_duration_s", 5), strat.get("pixabay_category"),
+                              strat.get("stock_fallbacks", []))
             if not clip:
                 raise RuntimeError(
-                    f"No suitable stock footage for scene {sc['scene']} ({sc.get('asset_query')!r}); "
-                    "refusing to create an animated background."
+                    f"No Pixabay stock footage was returned for scene {sc['scene']} ({sc.get('asset_query')!r}) "
+                    "or its scene/channel fallback searches."
                 )
             stock += 1
         set_status(c, pid, "animating", {"scenes": len(board["scenes"]), "stock_clips": stock})
@@ -166,10 +219,10 @@ def scene_times(scenes, words, audio_s):
 
 
 def scene_clip(clips, scene_number):
-    """Require footage selected for this scene; never use a generated background."""
+    """Require stock footage selected for this scene."""
     clip = clips.get(f"scene{scene_number:02d}_video")
     if not clip:
-        raise RuntimeError(f"Scene {scene_number} has no stock video; refusing to render a generated background.")
+        raise RuntimeError(f"Scene {scene_number} has no selected stock footage.")
     return clip
 
 

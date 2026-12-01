@@ -79,13 +79,101 @@ class Stock(unittest.TestCase):
         self.assertEqual(relevance("steam engines", "steam engine, train"), 1.0)
         self.assertEqual(relevance("kill switch stopped", "flower, stop, nature"), 0.0)   # loose prefixes don't count
 
+    def test_stock_clip_falls_back_to_scene_noun(self):
+        queries = []
+        police = {**self.hit(5, 1080, 1920), "tags": "police officers"}
+        police["videos"]["medium"]["url"] = "https://example.test/police.mp4"
+
+        def search(_connection, _key, query, _category):
+            queries.append(query)
+            return {"hits": [police] if query == "police" else []}
+
+        connection = mock.Mock()
+        connection.execute.return_value.fetchone.return_value = (1,)
+        with (
+            mock.patch.dict(render.os.environ, {"PIXABAY_API_KEY": "test-key"}),
+            mock.patch.object(render, "pixabay_search", side_effect=search),
+            mock.patch.object(render, "save_artifact", return_value=(Path("/tmp/police.mp4"), {})),
+            mock.patch("urllib.request.urlopen") as download,
+        ):
+            download.return_value.read.return_value = b"police clip"
+            path = render.stock_clip(
+                connection, "P-2026-0001",
+                {"scene": 1, "asset_query": "Police officers reviewing maps", "keyword_query": "Police officers"},
+                set(), 5,
+            )
+
+        self.assertEqual(path, Path("/tmp/police.mp4"))
+        self.assertEqual(queries, ["Police officers reviewing maps", "Police officers", "police"])
+
+    def test_stock_clip_uses_channel_fallback_after_scene_terms(self):
+        requests = []
+        people = {**self.hit(6, 1080, 1920), "tags": "people"}
+        people["videos"]["medium"]["url"] = "https://example.test/people.mp4"
+
+        def search(_connection, _key, query, category):
+            requests.append((query, category))
+            return {"hits": [people] if query == "people" else []}
+
+        connection = mock.Mock()
+        connection.execute.return_value.fetchone.return_value = (1,)
+        with (
+            mock.patch.dict(render.os.environ, {"PIXABAY_API_KEY": "test-key"}),
+            mock.patch.object(render, "pixabay_search", side_effect=search),
+            mock.patch.object(render, "save_artifact", return_value=(Path("/tmp/people.mp4"), {})),
+            mock.patch("urllib.request.urlopen") as download,
+        ):
+            download.return_value.read.return_value = b"people clip"
+            path = render.stock_clip(
+                connection, "P-2026-0003",
+                {"scene": 3, "asset_query": "Police officers reviewing maps", "keyword_query": "Police officers"},
+                set(), 5, "science", ["people"],
+            )
+
+        self.assertEqual(path, Path("/tmp/people.mp4"))
+        self.assertEqual(requests[-1], ("people", None))
+
+    def test_stock_clip_uses_nearest_footage_when_tags_do_not_match(self):
+        hits = {
+            "Police officers reviewing maps": [{**self.hit(1, 720, 1280), "tags": "city street"}],
+            "Police officers": [{**self.hit(2, 1080, 1920), "tags": "people walking"}],
+            "police": [{**self.hit(3, 1920, 1080), "tags": "street market"}],
+            "officers": [{**self.hit(4, 720, 1280), "tags": "crosswalk"}],
+        }
+        for entries in hits.values():
+            for entry in entries:
+                entry["videos"]["medium"]["url"] = f"https://example.test/{entry['id']}.mp4"
+
+        connection = mock.Mock()
+        connection.execute.return_value.fetchone.return_value = (1,)
+        with (
+            mock.patch.dict(render.os.environ, {"PIXABAY_API_KEY": "test-key"}),
+            mock.patch.object(render, "pixabay_search", side_effect=lambda _c, _k, q, _cat: {"hits": hits[q]}),
+            mock.patch.object(render, "save_artifact", return_value=(Path("/tmp/nearest.mp4"), {})),
+            mock.patch("urllib.request.urlopen") as download,
+        ):
+            download.return_value.read.return_value = b"nearest clip"
+            used = set()
+            path = render.stock_clip(
+                connection, "P-2026-0002",
+                {"scene": 2, "asset_query": "Police officers reviewing maps", "keyword_query": "Police officers"},
+                used, 5,
+            )
+
+        self.assertEqual(path, Path("/tmp/nearest.mp4"))
+        self.assertEqual(used, {2})
+
+    def test_nearest_stock_clip_can_be_shorter_than_the_scene(self):
+        clip = {**self.hit(8, 1080, 1920, dur=1), "tags": "police"}
+        self.assertEqual(render.nearest_clip([clip], set(), 5, ["police"])["id"], 8)
+
     def test_scene_never_borrows_another_scenes_footage(self):
         clips = {"scene02_video": "/tmp/scene02.mp4"}
-        with self.assertRaisesRegex(RuntimeError, "no stock video"):
+        with self.assertRaisesRegex(RuntimeError, "no selected stock footage"):
             scene_clip(clips, 1)
         self.assertEqual(scene_clip(clips, 2), "/tmp/scene02.mp4")
 
-    def test_assets_block_when_scene_has_no_matching_stock(self):
+    def test_assets_fail_with_clear_error_when_no_stock_is_available(self):
         board = {"scenes": [{"scene": 1, "asset_query": "steam engine", "est_duration_s": 5}]}
         with TemporaryDirectory() as directory:
             path = Path(directory) / "storyboard.json"
@@ -97,7 +185,7 @@ class Stock(unittest.TestCase):
                 mock.patch.object(render, "latest", return_value=(path, {})),
                 mock.patch.object(render, "stock_clip", return_value=None),
             ):
-                with self.assertRaisesRegex(RuntimeError, "No suitable stock footage"):
+                with self.assertRaisesRegex(RuntimeError, "No Pixabay stock footage"):
                     render.assets({"production_id": "P-2026-0001"})
 
 
