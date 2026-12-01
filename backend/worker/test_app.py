@@ -10,6 +10,27 @@ import app
 
 
 class RetryTiming(unittest.TestCase):
+    def test_quality_bot_waits_five_minutes_after_entering_review(self):
+        query = next(sql for kind, sql in app.STAGES if kind == "bot_review")
+        self.assertIn("p.updated_at <= now() - interval '5 minutes'", query)
+
+    def test_rejected_productions_sort_by_updated_time_and_return_relative_video_path(self):
+        connection = mock.Mock()
+        connection.execute.return_value.fetchall.return_value = [
+            ("P-2026-0001", "CH01", "Topic", "rejected", "story", "question", None,
+             "/work/projects/P-2026-0001", None, "/work/projects/P-2026-0001/render/video.mp4"),
+            ("P-2026-0002", "CH02", "Other topic", "awaiting_review", "explainer", "imagine", None,
+             "/work/projects/P-2026-0002", None, "/outside/video.mp4"),
+        ]
+        with mock.patch.object(app.pool, "connection", return_value=nullcontext(connection)):
+            productions = app.productions(status="rejected")
+
+        statement, params = connection.execute.call_args.args
+        self.assertIn("CASE WHEN p.status='rejected' THEN p.updated_at", statement)
+        self.assertEqual(params, ("rejected", "rejected", 50))
+        self.assertEqual(productions[0]["video"], "render/video.mp4")
+        self.assertIsNone(productions[1]["video"])
+
     def test_failed_attempt_is_queued_immediately(self):
         connection = mock.Mock()
         with (

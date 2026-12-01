@@ -30,7 +30,7 @@ const TASK_GROUPS = [
   {
     title: "Review and publish",
     tasks: [
-      { code: "bot_review", title: "Review video quality", description: "Apply the strict, feedback-guided review bar to script, storyboard, facts, and technical checks. Uncertain results do not pass; the bot cannot approve based only on visual or voice quality it cannot inspect." },
+      { code: "bot_review", title: "Review video quality", description: "After a five-minute human review window, apply the strict, feedback-guided review bar to script, storyboard, facts, and technical checks. Uncertain results do not pass; the bot cannot approve based only on visual or voice quality it cannot inspect." },
       { code: "schedule", title: "Schedule approved videos", description: "Choose the next available posting slot for each enabled account, respecting the channel's daily limit and timezone." },
       { code: "publish", title: "Upload at the scheduled time", description: "Upload the approved video and its metadata to the connected platform account." },
       { code: "verify", title: "Verify the upload", description: "Check the platform's processing result and record the published link or a clear failure reason." },

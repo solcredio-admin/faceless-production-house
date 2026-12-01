@@ -149,14 +149,17 @@ def review(payload):
             return {"production_id": pid, "decision": "disabled"}
 
         row = c.execute(
-            "SELECT p.status, p.channel_id, ch.name, t.title, t.score FROM productions p "
+            "SELECT p.status, p.channel_id, ch.name, t.title, t.score, "
+            "p.updated_at <= now() - interval '5 minutes' FROM productions p "
             "JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)
         ).fetchone()
         if not row:
             raise RuntimeError(f"{pid}: production not found")
-        status, channel_id, channel_name, topic, topic_score = row
+        status, channel_id, channel_name, topic, topic_score, review_due = row
         if status != "awaiting_review":
             return {"production_id": pid, "decision": "skipped", "status": status}
+        if not review_due:
+            return {"production_id": pid, "decision": "waiting", "reason": "human review window"}
 
         render_sha = c.execute(
             "SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)

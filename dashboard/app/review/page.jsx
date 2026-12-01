@@ -41,7 +41,7 @@ export default async function ReviewQueue({ searchParams }) {
         <h1>{status === "posted" ? "Posted videos" : "Review videos"}</h1>
         <p className="lede">{status === "posted"
           ? "Approved videos by channel and publishing destination, with posting status and available performance data."
-          : "The quality bot is on by default: strong passes are scheduled automatically, and uncertain videos fail closed. Turn it off to review videos yourself."}</p>
+          : "Rendered videos appear here as soon as they pass QA. When enabled, the quality bot waits five minutes for your review, then makes its approve or reject decision."}</p>
       </header>
       {botAdmin && (botError
         ? <p className="error">Couldn't load the quality bot setting: {botError}</p>
@@ -94,12 +94,16 @@ export default async function ReviewQueue({ searchParams }) {
       ) : (
         <ul className="queue">
           {items.map((p) => (
-            <li key={p.id}>
-              <Link href={`/review/${p.id}`}>
+            <li key={p.id} className={status === "awaiting_review" && p.video ? "queue-item queue-item-preview" : "queue-item"}>
+              <Link href={`/review/${p.id}`} className="queue-link">
                 <span className="q-channel">{p.channel_id}</span>
                 <span className="q-title">{p.topic}</span>
-                <span className="q-meta">{p.id} · {p.template} · {p.hook_type}</span>
+                <span className="q-meta">{p.id} · {p.template} · {p.hook_type}{status === "awaiting_review" ? ` · arrived ${formatDate(p.updated_at)}` : ""}</span>
               </Link>
+              {status === "awaiting_review" && p.video && (
+                <video className="queue-preview" controls playsInline preload="metadata" src={`/media/${p.id}/${p.video}`}
+                       aria-label={`Preview video: ${p.topic}`} />
+              )}
             </li>
           ))}
         </ul>

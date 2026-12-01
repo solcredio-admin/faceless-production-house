@@ -32,7 +32,7 @@ const BOOKS = ["#b8466a", "#2b6f8a", "#c9a227", "#3f9f5a", "#7a4ab8", "#d9483b"]
 const ROOMS = [
   { key: "library", role: "Researcher", match: /-research-\d+$/, color: "#38bdf8", level: 0, x: 0, w: 3.6, wall: "#d6e2ef", floor: "#a86f42", kind: "planks", window: true },
   { key: "study", role: "Fact checker", match: /-topic_qa-\d+$/, color: "#a78bfa", level: 0, x: 3.6, w: 2.6, wall: "#e6e0f0", floor: "#b67b4b", kind: "planks", lamp: true },
-  { key: "writers", role: "Script crew", match: /-script-storyboard/, color: "#f2b33d", level: 0, x: 6.2, w: 4.0, wall: "#cfe0d6", floor: "#b67b4b", kind: "planks", lamp: true },
+  { key: "writers", role: "Script crew", match: /-(?:script|storyboard)-\d+$/, color: "#f2b33d", level: 0, x: 6.2, w: 4.0, wall: "#cfe0d6", floor: "#b67b4b", kind: "planks", lamp: true },
   { key: "archive", role: "Archivist", match: /archiver/, color: "#94a3b8", level: 0, x: 10.2, w: 2.8, wall: "#c9cdd2", floor: "#8a8680", kind: "tiles", lamp: true },
   { key: "stairs", level: 0, x: 13.0, w: 2.4, wall: "#efe6d6", floor: "#b67b4b", kind: "planks", window: true },
   { key: "quarters", level: 0, x: 15.4, w: 4.8, wall: "#e9dcc7", floor: "#a86f42", kind: "planks", window: true },

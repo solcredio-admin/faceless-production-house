@@ -21,8 +21,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 DB_URL = os.environ["DATABASE_URL"]
 TOKEN = os.environ["WORKER_TOKEN"]
 HOST = os.environ.get("WORKER_HOST", socket.gethostname())
-# "kind:concurrency,..." CPU-heavy kinds stay at 1 so they never fight over the 5 cores.
-# "a+b:1" is one runner that claims either kind: CPU-heavy stages share it so they never run at the same time.
+# "kind:concurrency,..." sets runners per job kind. "a+b:1" shares one runner between two kinds.
 KINDS = dict((k, int(n)) for k, n in (p.split(":") for p in os.environ.get("WORKER_KINDS", "noop:1,sleep:1,fail:1").split(",")))
 if not any("bot_review" in group.split("+") for group in KINDS):
     heavy = next((group for group in KINDS if "metadata" in group.split("+")), None)
@@ -203,7 +202,7 @@ STAGES = [
 
 STAGES += [
     ("bot_review", "SELECT jsonb_build_object('production_id', p.id) FROM productions p JOIN settings s ON s.key='review_bot' "
-                   "WHERE p.status='awaiting_review' AND (s.value->>'enabled')::boolean "
+                   "WHERE p.status='awaiting_review' AND p.updated_at <= now() - interval '5 minutes' AND (s.value->>'enabled')::boolean "
                    "AND NOT EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.render_sha256=("
                    "SELECT a.sha256 FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY a.version DESC LIMIT 1))")
 ]
@@ -264,6 +263,7 @@ def feeder(stop):
         try:
             with pool.connection() as c:
                 interval = int(c.execute("SELECT value->>'feeder_interval_s' FROM settings WHERE key='pipeline'").fetchone()[0])
+            interval = min(interval, 60)  # Keep the five-minute review delay accurate.
             for kind, payload in feed_once():
                 log.info("feeder queued %s %s", kind, payload)
         except Exception:
@@ -665,11 +665,20 @@ def review(pid: str, r: ReviewIn):
 def productions(status: str | None = None, limit: int = 50):
     with pool.connection() as c:
         rows = c.execute(
-            "SELECT p.id, p.channel_id, t.title, p.status, p.template, p.hook_type, p.updated_at, "
-            "(SELECT meta->>'text' FROM artifacts a WHERE a.production_id=p.id AND a.kind='script' ORDER BY version DESC LIMIT 1) "
-            "FROM productions p JOIN topics t ON t.id=p.topic_id WHERE (%s::text IS NULL OR p.status=%s) ORDER BY p.created_at DESC LIMIT %s",
+            "SELECT p.id, p.channel_id, t.title, p.status, p.template, p.hook_type, p.updated_at, p.storage_path, "
+            "(SELECT meta->>'text' FROM artifacts a WHERE a.production_id=p.id AND a.kind='script' ORDER BY version DESC LIMIT 1), "
+            "(SELECT path FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY version DESC LIMIT 1) "
+            "FROM productions p JOIN topics t ON t.id=p.topic_id WHERE (%s::text IS NULL OR p.status=%s) "
+            "ORDER BY CASE WHEN p.status='rejected' THEN p.updated_at ELSE p.created_at END DESC, p.id DESC LIMIT %s",
             (status, status, min(limit, 200))).fetchall()
-    return [dict(zip(["id", "channel_id", "topic", "status", "template", "hook_type", "updated_at", "script"], r)) for r in rows]
+    fields = ["id", "channel_id", "topic", "status", "template", "hook_type", "updated_at", "storage_path", "script", "render_path"]
+    productions = []
+    for row in rows:
+        item = dict(zip(fields, row))
+        storage_path, render_path = item.pop("storage_path"), item.pop("render_path")
+        item["video"] = render_path[len(storage_path) + 1:] if storage_path and render_path and render_path.startswith(storage_path + "/") else None
+        productions.append(item)
+    return productions
 
 
 @app.get("/published", dependencies=[Depends(auth)])

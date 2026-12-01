@@ -1,6 +1,9 @@
 import json
 import unittest
+from contextlib import nullcontext
+from unittest import mock
 
+import review_bot
 from review_bot import approval_gate, automated_outcome, parse_judgment, review_messages, select_training
 
 
@@ -87,6 +90,21 @@ class Prompt(unittest.TestCase):
         self.assertIn("approval is rare", prompt)
         self.assertIn("confidence >= 0.98", prompt)
         self.assertIn("Footage did not match.", prompt)
+
+    def test_quality_bot_does_not_decide_during_human_review_window(self):
+        connection = mock.Mock()
+        connection.execute.return_value.fetchone.side_effect = [
+            ({"enabled": True},),
+            ("awaiting_review", "CH01", "History", "Topic", 80, False),
+        ]
+        with (
+            mock.patch.object(review_bot, "db", return_value=nullcontext(connection)),
+            mock.patch.object(review_bot.llm, "complete") as complete,
+        ):
+            result = review_bot.review({"production_id": "P-2026-0001"})
+
+        self.assertEqual(result["decision"], "waiting")
+        complete.assert_not_called()
 
 
 if __name__ == "__main__":
