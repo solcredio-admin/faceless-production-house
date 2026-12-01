@@ -141,7 +141,7 @@ export default function WorkerGuide() {
       <section className="worker-live">
         <header className="worker-section-head">
           <h2>Live worker status</h2>
-          <p className="note">Refreshes every 5 seconds. Completion counts show today's and all-time successful jobs.</p>
+          <p className="note">Refreshes every 5 seconds. Each worker has a task-themed room and returns to the sleeping quarters after 15 idle minutes. Completion counts show today's and all-time successful jobs.</p>
         </header>
         {error && <p className="error">Couldn't load live worker status: {error}</p>}
         {!workers && !error && <p className="note">Connecting to the worker service...</p>}

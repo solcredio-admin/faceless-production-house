@@ -2,6 +2,7 @@ import Link from "next/link";
 import { currentUser, isPublicHost } from "../../lib/session";
 import { worker, STATUS_LABELS } from "../../lib/worker";
 import ReviewBotToggle from "./ReviewBotToggle";
+import VideoDisclosure from "./VideoDisclosure";
 
 export const dynamic = "force-dynamic";
 
@@ -94,15 +95,14 @@ export default async function ReviewQueue({ searchParams }) {
       ) : (
         <ul className="queue">
           {items.map((p) => (
-            <li key={p.id} className={status === "awaiting_review" && p.video ? "queue-item queue-item-preview" : "queue-item"}>
+            <li key={p.id} className="queue-item">
               <Link href={`/review/${p.id}`} className="queue-link">
                 <span className="q-channel">{p.channel_id}</span>
                 <span className="q-title">{p.topic}</span>
                 <span className="q-meta">{p.id} · {p.template} · {p.hook_type}{status === "awaiting_review" ? ` · arrived ${formatDate(p.updated_at)}` : ""}</span>
               </Link>
               {status === "awaiting_review" && p.video && (
-                <video className="queue-preview" controls playsInline preload="metadata" src={`/media/${p.id}/${p.video}`}
-                       aria-label={`Preview video: ${p.topic}`} />
+                <VideoDisclosure src={`/media/${p.id}/${p.video}`} title={p.topic} />
               )}
             </li>
           ))}
