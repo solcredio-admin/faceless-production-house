@@ -274,10 +274,54 @@ def heal(c):
     return rows
 
 
+# Last resort when healing keeps failing: a channel with RESET_AFTER_FAILS productions failed for good within
+# RESET_WINDOW_H and nothing reaching review in that time clears its in-flight pipeline, so start_production
+# refills it with fresh topics. At most once per window per channel; productions with a running job are left alone.
+RESET_AFTER_FAILS, RESET_WINDOW_H = 3, 12
+IN_FLIGHT_DONE = ("published", "rejected", "failed", "approved", "scheduled", "awaiting_review")
+
+
+def should_reset(fails, reviewed, recent_reset):
+    return fails >= RESET_AFTER_FAILS and reviewed == 0 and not recent_reset
+
+
+def reset_channel(c, ch, reason):
+    """Fail every in-flight production of a channel (except ones mid-job) and clear their waiting jobs."""
+    pids = [r[0] for r in c.execute(
+        "SELECT p.id FROM productions p WHERE p.channel_id=%s AND p.status <> ALL(%s) AND NOT EXISTS ("
+        "SELECT 1 FROM jobs j WHERE j.payload->>'production_id'=p.id AND j.status='running')", (ch, list(IN_FLIGHT_DONE))).fetchall()]
+    if pids:
+        c.execute("UPDATE jobs SET status='failed', error=coalesce(error, 'pipeline reset') "
+                  "WHERE status IN ('queued','dead') AND payload->>'production_id' = ANY(%s)", (pids,))
+        c.execute("UPDATE productions SET status='failed', updated_at=now() WHERE id = ANY(%s)", (pids,))
+        for pid in pids:
+            event(c, "feeder", "production", pid, "pipeline_reset", {"reason": reason})
+    event(c, "feeder", "channel", ch, "pipeline_reset", {"reason": reason, "productions": pids})
+    log.warning("pipeline reset %s: %s (%d productions)", ch, reason, len(pids))
+    telegram(f"FPHouse: {ch} pipeline reset ({reason}). {len(pids)} in-flight productions cleared; starting fresh topics.")
+    return pids
+
+
+def reset_stalled(c):
+    rows = c.execute(
+        "SELECT ch.id, "
+        " (SELECT count(*) FROM events e JOIN productions p ON p.id=e.entity_id WHERE e.entity='production' AND e.action='auto_failed' "
+        "   AND p.channel_id=ch.id AND e.at > now() - make_interval(hours => %s)), "
+        " (SELECT count(*) FROM events e JOIN productions p ON p.id=e.entity_id WHERE e.entity='production' AND e.action='awaiting_review' "
+        "   AND p.channel_id=ch.id AND e.at > now() - make_interval(hours => %s)), "
+        " EXISTS (SELECT 1 FROM events e WHERE e.entity='channel' AND e.entity_id=ch.id AND e.action='pipeline_reset' "
+        "   AND e.at > now() - make_interval(hours => %s)) "
+        "FROM channels ch WHERE ch.status='active'", (RESET_WINDOW_H,) * 3).fetchall()
+    for ch, fails, reviewed, recent in rows:
+        if should_reset(fails, reviewed, recent):
+            reset_channel(c, ch, f"{fails} productions failed after self-heal in {RESET_WINDOW_H} h, none reached review")
+
+
 def feed_once():
     queued = []
     with pool.connection() as c:
         heal(c)
+        reset_stalled(c)
         for kind, sql in STAGES:
             if kind not in ENABLED:
                 continue  # stage not enabled on this worker
@@ -829,6 +873,15 @@ def list_jobs(status: str | None = None, limit: int = 50):
         rows = c.execute(f"SELECT {JOB_COLS} FROM jobs WHERE (%s::text IS NULL OR status=%s) ORDER BY id DESC LIMIT %s",
                          (status, status, min(limit, 500))).fetchall()
     return [job_dict(r) for r in rows]
+
+
+@app.post("/channels/{channel_id}/reset", dependencies=[Depends(auth)])
+def reset_channel_now(channel_id: str):
+    """Manual pipeline reset: clear a channel's in-flight productions and start fresh."""
+    with pool.connection() as c:
+        if not c.execute("SELECT 1 FROM channels WHERE id=%s", (channel_id,)).fetchone():
+            raise HTTPException(404, "unknown channel")
+        return {"channel_id": channel_id, "cleared": reset_channel(c, channel_id, "manual reset")}
 
 
 @app.post("/jobs/{job_id}/retry", dependencies=[Depends(auth)])

@@ -80,3 +80,14 @@ class ReworkTargetTest(unittest.TestCase):
         fed = {sql.split("status='")[1].split("'")[0] for kind, sql in app.STAGES if "FROM productions WHERE status='" in sql}
         self.assertEqual(set(app.STAGE_STATUS), set(app.REWORK))
         self.assertTrue(set(app.REWORK.values()) <= fed, set(app.REWORK.values()) - fed)
+
+
+class ResetProtocolTest(unittest.TestCase):
+    def test_resets_only_when_healing_keeps_failing_and_nothing_reaches_review(self):
+        self.assertTrue(app.should_reset(app.RESET_AFTER_FAILS, 0, False))
+        self.assertFalse(app.should_reset(app.RESET_AFTER_FAILS - 1, 0, False))
+        self.assertFalse(app.should_reset(10, 1, False))   # something still gets through: keep healing
+        self.assertFalse(app.should_reset(10, 0, True))    # at most once per window
+
+    def test_awaiting_review_counts_as_finished_for_the_reset(self):
+        self.assertIn("awaiting_review", app.IN_FLIGHT_DONE)
