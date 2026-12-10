@@ -1,6 +1,6 @@
 {
   "project": "Faceless Production House",
-  "updated": "2026-11-28",
+  "updated": "2026-12-11",
   "currentPhase": 8,
   "decisions": [
     {
@@ -10,8 +10,8 @@
     },
     {
       "title": "Create the publishing accounts",
-      "detail": "Business Google account, 4 YouTube brand channels, Google Cloud project 'fphouse-publisher' with an OAuth desktop client. Steps and name ideas are in docs/ACCOUNTS.md.",
-      "status": "todo"
+      "detail": "YouTube is connected for CH01 to CH03. CH04 still needs its channel connected on the Accounts page.",
+      "status": "done"
     },
     {
       "title": "Allow a contact in research requests?",
@@ -420,12 +420,17 @@
         {
           "title": "Automatic production and QA rejection",
           "status": "done",
-          "note": "Script, media, subtitle-sync and playback QA stop bad videos before review."
+          "note": "Script, media, subtitle-sync and playback QA stop bad videos before review. A failed stage is reworked automatically from the stage that can fix it; after 3 tries the video is dropped so its channel keeps moving."
         },
         {
           "title": "Monitoring, heartbeats and reboot recovery",
           "status": "done",
           "note": "Watchdog every 10 minutes (database, LLM, media, disks, storage cap, dead jobs, stalls, silent workers), alerting once on open and once on resolve. Full-stack restart tested: jobs requeued, nothing lost."
+        },
+        {
+          "title": "Self-healing pipeline",
+          "status": "done",
+          "note": "Dead stages are reworked automatically. If healing keeps failing on a channel (3 videos dropped in 12 hours, none reaching review), its pipeline is cleared and restarts from fresh topics, with a Telegram alert."
         },
         {
           "title": "Daily and weekly reports",
@@ -439,8 +444,8 @@
         },
         {
           "title": "Publishing under human approval",
-          "status": "blocked",
-          "note": "Every video still needs your approval (addendum rule). Real uploads wait on the YouTube accounts."
+          "status": "done",
+          "note": "YouTube uploads are live for CH01 to CH03 (16 videos so far). CH04 has no YouTube account enabled yet. Approvals come from you or the review bot."
         }
       ]
     }
@@ -658,10 +663,10 @@
     }
   ],
   "metrics": {
-    "videosProduced": 8,
-    "videosPublished": 0,
+    "videosProduced": 223,
+    "videosPublished": 16,
     "paidTokenSpendUsd": 0,
-    "narratedDrafts": 16
+    "narratedDrafts": 281
   },
   "findings": [
     {
@@ -679,6 +684,7 @@
     {
       "area": "Autonomous operation (Phase 8)",
       "items": [
+        "11 December: production had stalled for three days. Dark footage was rendered as pure black and failed QA, and the stuck videos filled every in-flight slot. Render is fixed, and stuck videos now heal or drop out on their own.",
         "The system now runs itself: production, QA, archiving, housekeeping, monitoring and reports, with no one watching.",
         "The watchdog's first real alert caught 3 script jobs that my redeploys had interrupted. They were retried and the alert resolves on its own.",
         "Restart test: all 8 FPHouse containers came back by themselves, and the 2 interrupted jobs were requeued without loss.",
@@ -763,7 +769,7 @@
     {
       "area": "Strategy",
       "items": [
-        "All four channels are active. The stress test allows up to 40 videos in progress per channel; normal pace is 2.",
+        "All four channels are active. The stress test allows up to 40 videos in progress per channel; normal pace is 2. Topic threshold is 60 (lowered from 62 on 11 December so History and Science keep producing).",
         "Make long-form 16:9 from the start and cut Shorts from the same research (long-form format still to build).",
         "Cost per 30 videos: about $0 in cash and under $1 of electricity."
       ]

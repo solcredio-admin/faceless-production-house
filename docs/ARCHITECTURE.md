@@ -4,7 +4,7 @@ This replaces the Phase 1 proposal; the decisions held, and the details below ar
 
 ## In one paragraph
 
-Everything runs on **emeruth**, plus **TrueNAS** as the archive. A single Python **worker** holds the job queue (Postgres, `SKIP LOCKED`) and a **feeder** that, every 5 minutes, queues work for any stage whose input pool has items. Stages run around the clock and each fills the pool the next one pulls from. CPU-heavy stages share one runner so they never compete for the 5 cores. The local **LLM** (llama.cpp, Qwen3 4B) writes scripts from verified fact sheets. **Kokoro** speaks, **faster-whisper** times the subtitles, and **FFmpeg** renders with an ASS animation layer. Finished videos go to TrueNAS and are **test-played from the NAS**. The feedback-guided review bot processes waiting videos by default; an admin can disable it for manual review. High-confidence approvals enter the configured publishing schedule, while uncertain decisions fail closed and can be reopened manually. Bot-approved YouTube uploads are public by default unless the account has an explicit privacy setting; manually approved videos retain the configured default. YouTube may still force private uploads until its API project passes audit. Reviews and 7-day audience analytics inform subsequent scripts and bandit choices; updates are bounded and require a minimum sample. **n8n** is the backup scheduler; a watchdog and daily/weekly reports go to Telegram.
+Everything runs on **emeruth**, plus **TrueNAS** as the archive. A single Python **worker** holds the job queue (Postgres, `SKIP LOCKED`) and a **feeder** that, every minute, queues work for any stage whose input pool has items. Stages run around the clock and each fills the pool the next one pulls from. CPU-heavy stages share one runner so they never compete for the 5 cores. The local **LLM** (llama.cpp, Qwen3 4B) writes scripts from verified fact sheets. **Kokoro** speaks, **faster-whisper** times the subtitles, and **FFmpeg** renders with an ASS animation layer. Finished videos go to TrueNAS and are **test-played from the NAS**. The feedback-guided review bot processes waiting videos by default; an admin can disable it for manual review. High-confidence approvals enter the configured publishing schedule, while uncertain decisions fail closed and can be reopened manually. Bot-approved YouTube uploads are public by default unless the account has an explicit privacy setting; manually approved videos retain the configured default. YouTube may still force private uploads until its API project passes audit. Reviews and 7-day audience analytics inform subsequent scripts and bandit choices; updates are bounded and require a minimum sample. **n8n** is the backup scheduler; a watchdog and daily/weekly reports go to Telegram.
 
 ## Diagram
 
@@ -12,7 +12,7 @@ Everything runs on **emeruth**, plus **TrueNAS** as the archive. A single Python
 flowchart LR
   subgraph emeruth["emeruth (Hyper-V VM on calveron · 5 vCPU · 17 GiB)"]
     direction TB
-    FEED["feeder (every 5 min)<br/>queues the next stage when its pool has work"]
+    FEED["feeder (every minute)<br/>queues the next stage when its pool has work"]
     W["fphouse-worker<br/>FastAPI + job runners"]
     PG[("fphouse-db · Postgres 17<br/>data · job queue · audit log")]
     LLM["llm · llama.cpp<br/>Qwen3 4B Q4 (private)"]
@@ -63,6 +63,17 @@ flowchart LR
 | analytics → portfolio | 24 h/48 h/7 d/28 d snapshots, percentile scores, GROW/OPTIMIZE/PAUSE; 7-day audience patterns update bounded script QA targets and bandit rewards for subsequent batches | Minimum 10 videos for portfolio verdicts; medians |
 | watchdog → report | Health every 10 min; daily 20:00 and weekly Monday 09:00 | Alerts once on open, once on resolve |
 
+## Recovery: self-heal, then reset
+
+A production never waits for a human because one stage failed.
+
+1. **Retry:** a failed job retries immediately, up to its attempt limit (media QA runs once, render twice, the rest three times).
+2. **Self-heal:** 10 minutes after a production stage dead-letters, the feeder sends the production back to the stage that can change the outcome. Video QA and subtitle-sync failures redo the narration (`tts`), missing footage redoes the `storyboard`, and everything else (script QA, LLM or network outages, a full disk) reruns its own stage. Each rework is an `auto_rework` event.
+3. **Give up on one video:** after 3 reworks the production is `failed` (`auto_failed` event and a Telegram message). Failed productions don't count toward the in-flight cap, so one bad video can't block its channel.
+4. **Reset the channel:** if 3 or more productions of a channel fail for good within 12 hours and none reaches review, the feeder clears that channel's in-flight productions (skipping any with a running job) and `start_production` refills it from fresh topics. This runs at most once per 12 hours per channel, logs a `pipeline_reset` event and sends a Telegram alert. Manual trigger: `POST /channels/{id}/reset` on the worker API.
+
+Problems a reset can't fix (no topic above the threshold, the LLM down for hours) still show up in the watchdog and the daily report.
+
 ## Where things live
 
 | Thing | Location |
@@ -101,3 +112,9 @@ $0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Ma
 - **Pool rule fixed:** research tops up based on the same pool production draws from (QA-passed, unused, at or above the production threshold).
 - **Verified:** n8n's 06:00 run succeeded; History run scored 14 above-the-bar topics (for example Costa Concordia, 81k views).
 - **Open:** Wikipedia throttles anonymous bots; a contact in the User-Agent would lift it. Disaster topics are now common in History; consider routing them to human review for advertiser suitability.
+
+## Production stall and resilience (2026-12-11)
+
+- **What happened:** from 8 December nothing new started. All 97 in-flight productions sat behind dead jobs that waited for a human, and they still held slots under the stress-test cap (40 per channel), so CH01 and CH02 were full. CH03 and CH04 had no topic at the 62 threshold.
+- **Main cause:** render darkened every scene with a flat brightness offset, which crushed dark stock footage to pure black and failed media QA (`no_black_frames`) on about 40 videos. Render now scales luma above black (`lutyuv`); `colorlevels` was tried and segfaults in this FFmpeg build.
+- **Fixes:** the self-heal and reset protocol above; `min_topic_score` lowered to 60 (owner, 2026-12-11).
