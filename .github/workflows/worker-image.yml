@@ -6,6 +6,7 @@ on:
     paths:
       - "backend/worker/**"
       - "database/migrations/**"
+      - "styles/**"
       - ".github/workflows/worker-image.yml"
   workflow_dispatch:
 

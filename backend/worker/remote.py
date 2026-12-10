@@ -1,0 +1,131 @@
+"""Render jobs executed by a remote worker (the Mac, worker/mac). The VM stays the only database client:
+claim -> inputs + files -> heartbeat -> upload the MP4 (or fail). Same jobs table, reaper and self-heal as local runners.
+"""
+import hashlib, json
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from motion_plan import build_plan
+from production import latest, save_artifact, set_status
+
+DEFAULT_STYLE = "vox-explainer"  # until channels.strategy.style is set
+MAX_UPLOAD = 300 * 1024 * 1024
+
+
+class Worker(BaseModel):
+    worker: str = Field(min_length=1, max_length=100)
+    host: str = Field("remote", max_length=100)
+    error: str = Field("", max_length=4000)
+
+
+def file_ref(c, pid, kind):
+    row = c.execute("SELECT id, sha256 FROM artifacts WHERE production_id=%s AND kind=%s ORDER BY version DESC LIMIT 1", (pid, kind)).fetchone()
+    return {"id": row[0], "sha256": row[1]} if row else None
+
+
+def render_inputs(c, pid):
+    """Everything a renderer needs. Music and SFX are optional: they appear once such artifacts exist."""
+    cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
+    strategy = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+    board = json.loads(latest(c, pid, "storyboard")[0].read_text())
+    words = json.loads(latest(c, pid, "words")[0].read_text())
+    audio_s = float(latest(c, pid, "narration")[1]["duration_s"])
+    footage = []
+    for scene in board["scenes"]:
+        ref = file_ref(c, pid, f"scene{scene['scene']:02d}_video")
+        if not ref:
+            raise RuntimeError(f"scene {scene['scene']} has no selected stock footage")
+        footage.append({"scene": scene["scene"], **ref})
+    cues = []
+    if file_ref(c, pid, "sfx_cues"):  # [{"at_s": 1.5, "kind": "<artifact kind of the sound>", "gain_db": -6}]
+        for cue in json.loads(latest(c, pid, "sfx_cues")[0].read_text()):
+            ref = file_ref(c, pid, cue["kind"])
+            if not ref:
+                raise RuntimeError(f"SFX cue names {cue['kind']!r}, which has no file")
+            cues.append({"at_s": cue["at_s"], "gain_db": cue.get("gain_db", 0), "file": ref})
+    style_id = strategy.get("style") or DEFAULT_STYLE
+    return {"production_id": pid, "style_id": style_id, "render": cfg, "brand": strategy["brand"], "storyboard": board,
+            "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
+            "music": file_ref(c, pid, "music"), "sfx": cues, "motion_plan": build_plan(style_id, board, words, audio_s)}
+
+
+def router(pool, auth, claim, finish, set_worker, remote_kinds):
+    api = APIRouter(prefix="/remote", dependencies=[Depends(auth)])
+
+    def owned(c, job_id, worker):
+        """The job, only while this worker still holds it (the reaper may have given it away)."""
+        row = c.execute("SELECT id, kind, payload, attempts, max_attempts FROM jobs WHERE id=%s AND status='running' "
+                        "AND worker=%s FOR UPDATE", (job_id, worker)).fetchone()
+        if not row:
+            raise HTTPException(409, "job is not running under this worker")
+        return dict(zip(["id", "kind", "payload", "attempts", "max_attempts"], row))
+
+    @api.post("/claim")
+    def claim_job(w: Worker):
+        if "render" not in remote_kinds:
+            raise HTTPException(409, "remote rendering is not enabled (REMOTE_KINDS)")
+        job = claim(w.worker, "render", w.host)
+        return {"job": job}
+
+    @api.get("/jobs/{job_id}/inputs")
+    def inputs(job_id: int, worker: str):
+        with pool.connection() as c:
+            pid = owned(c, job_id, worker)["payload"]["production_id"]
+            try:
+                return render_inputs(c, pid)
+            except (RuntimeError, ValueError, KeyError) as e:
+                raise HTTPException(422, f"{type(e).__name__}: {e}")
+
+    @api.get("/jobs/{job_id}/files/{artifact_id}")
+    def download(job_id: int, artifact_id: int, worker: str):
+        with pool.connection() as c:
+            pid = owned(c, job_id, worker)["payload"]["production_id"]
+            row = c.execute("SELECT path FROM artifacts WHERE id=%s AND production_id=%s", (artifact_id, pid)).fetchone()
+        if not row:
+            raise HTTPException(404, "no such file for this job")
+        return FileResponse(row[0])
+
+    @api.post("/jobs/{job_id}/heartbeat")
+    def heartbeat(job_id: int, w: Worker):
+        with pool.connection() as c:
+            owned(c, job_id, w.worker)
+            c.execute("UPDATE jobs SET heartbeat_at=now() WHERE id=%s", (job_id,))
+            set_worker(c, w.worker, "render", "working", job_id, w.host)
+        return {"ok": True}
+
+    @api.post("/jobs/{job_id}/fail")
+    def failed(job_id: int, w: Worker):
+        with pool.connection() as c:
+            job = owned(c, job_id, w.worker)
+        finish(job, False, error=w.error or "remote render failed", worker=w.worker)
+        return {"ok": True}
+
+    def complete(job_id, worker, sha256, nas_path, encoder, data):
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise HTTPException(422, "upload does not match its sha256")
+        with pool.connection() as c:
+            done = c.execute("SELECT result FROM jobs WHERE id=%s AND status='done' AND worker=%s", (job_id, worker)).fetchone()
+            if done and done[0].get("sha256") == sha256:
+                return done[0]  # the worker retried after losing our reply
+            job = owned(c, job_id, worker)
+            pid = job["payload"]["production_id"]
+            status = c.execute("SELECT status FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()[0]
+            if status != "rendering":
+                raise HTTPException(409, f"production is {status}, not rendering")
+            _, version = save_artifact(c, pid, "render", "renders/final-v{v}.mp4", data,
+                                       {"renderer": worker, "encoder": encoder, "nas_path": nas_path})
+            set_status(c, pid, "video_qa", {"render_version": version})
+        result = {"production_id": pid, "version": version, "sha256": sha256, "mb": round(len(data) / 1e6, 1)}
+        finish(job, True, result=result, worker=worker)
+        return result
+
+    @api.put("/jobs/{job_id}/output")
+    async def output(job_id: int, worker: str, sha256: str, request: Request, nas_path: str = "", encoder: str = ""):
+        if int(request.headers.get("content-length") or MAX_UPLOAD + 1) > MAX_UPLOAD:
+            raise HTTPException(413, "upload too large or length unknown")
+        return await run_in_threadpool(complete, job_id, worker, sha256, nas_path[:500], encoder[:50], await request.body())
+
+    return api

@@ -226,6 +226,29 @@ def scene_clip(clips, scene_number):
     return clip
 
 
+def footage_filter(clip, scene_number, W, H, fps):
+    """Crop a stock clip to the frame and darken it enough for on-screen text."""
+    # Darken by scaling luma above black, not subtracting: a flat offset crushed dark footage to black (colorlevels segfaults here).
+    dim = 0.83 if scene_number == 1 else 0.91  # keep subtitles and timed hook text readable
+    return (f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},"
+            f"lutyuv=y=16+(val-16)*{dim},eq=saturation=1.05,setsar=1,format=yuv420p")
+
+
+def caption_groups(timed):
+    """timed: [(word, start, end)]. One line per group, none during the opening sentence (the hook is shown instead)."""
+    grouped, cur = [], []
+    for t in timed:  # same grouping as the SRT, but keep per-word times for karaoke
+        if cur and (len(" ".join(x[0] for x in cur + [t])) > 24 or t[2] - cur[0][1] > 3.0):  # one line at 60 px
+            grouped.append(cur); cur = []
+        cur.append(t)
+        if re.search(r"[.!?][\"'\u201d]?$", t[0]):
+            grouped.append(cur); cur = []
+    if cur:
+        grouped.append(cur)
+    hook_end = next((e for w, _, e in timed if re.search(r"[.!?][\"'\u201d]?$", w)), 0.0)
+    return [g for g in grouped if g[0][1] >= hook_end - 0.05]  # owner feedback: the hook is the caption at the start
+
+
 def ass_time(t):
     h, r = divmod(t, 3600); m, s = divmod(r, 60)
     return f"{int(h)}:{int(m):02d}:{s:05.2f}"
@@ -284,26 +307,13 @@ def render(payload):
             n = max(1, int(round((e - s) * fps)))
             clip = scene_clip(clips, sc["scene"])
             seg = work / f"seg{sc['scene']:02d}.mp4"
-            # Darken by scaling luma above black, not subtracting: a flat offset crushed dark footage to black (colorlevels segfaults here).
-            dim = 0.83 if sc["scene"] == 1 else 0.91  # keep subtitles and timed hook text readable
             run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                 "-vf", f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},lutyuv=y=16+(val-16)*{dim},eq=saturation=1.05,setsar=1,format=yuv420p",
+                 "-vf", footage_filter(clip, sc["scene"], W, H, fps),
                  "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
             segs.append(seg)
         (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))
         script_words = latest(c, pid, "script")[0].read_text().split()
-        timed = [(w["w"], w["s"], w["e"]) for w in words]
-        grouped, cur = [], []
-        for t in timed:  # same grouping as the SRT, but keep per-word times for karaoke
-            if cur and (len(" ".join(x[0] for x in cur + [t])) > 24 or t[2] - cur[0][1] > 3.0):  # one line at 60 px
-                grouped.append(cur); cur = []
-            cur.append(t)
-            if re.search(r"[.!?][\"'\u201d]?$", t[0]):
-                grouped.append(cur); cur = []
-        if cur:
-            grouped.append(cur)
-        hook_end = next((e for w, _, e in timed if re.search(r"[.!?][\"'\u201d]?$", w)), 0.0)
-        grouped = [g for g in grouped if g[0][1] >= hook_end - 0.05]  # owner feedback: the hook is the caption at the start
+        grouped = caption_groups([(w["w"], w["s"], w["e"]) for w in words])
         ass = work / "subs.ass"
         ass.write_text(ass_subtitles(grouped, brand, cfg))
         try:
@@ -391,6 +401,12 @@ def video_qa(payload):
 
 # ---------- metadata ----------
 
+def no_dashes(text):
+    """Owner rule: no em/en dashes in titles. A joined en dash (1914\u20131918) becomes a hyphen, any other a comma."""
+    text = re.sub(r"(?<=\w)\u2013(?=\w)", "-", text)
+    return re.sub(r"\s*[\u2014\u2013]\s*", ", ", text).strip(" ,")
+
+
 def metadata(payload):
     pid = payload["production_id"]
     with db() as c:
@@ -401,8 +417,8 @@ def metadata(payload):
             {"role": "system", "content": "You write honest, specific YouTube Shorts titles. No clickbait that the video does not deliver."},
             {"role": "user", "content": f"Script:\n{script_text}\n\nWrite 3 alternative titles, each under 60 characters, one per line, no numbering, no quotes, no emojis, no hashtags."}],
             max_tokens=120, production_id=pid, task="titles", temperature=0.7)
-        titles = [re.sub(r'^[\s\-\d.)"\']+|["\']+$', "", t).strip() for t in text.splitlines()]
-        titles = [t for t in titles if 10 <= len(t) <= 70][:3] or [sheet["topic"][:60]]
+        titles = [no_dashes(re.sub(r'^[\s\-\d.)"\']+|["\']+$', "", t).strip()) for t in text.splitlines()]
+        titles = [t for t in titles if 10 <= len(t) <= 70][:3] or [no_dashes(sheet["topic"])[:60]]
         first = " ".join(re.split(r"(?<=[.!?])\s+", script_text)[:2])
         tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", w) for w in [niche.split("-")[0], sheet["article"].split("(")[0], "shorts", "learn"] if w]
         creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id WHERE pa.production_id=%s", (pid,))]

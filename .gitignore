@@ -11,3 +11,4 @@ samples/
 .venv/
 secrets/
 .claude/
+__pycache__/

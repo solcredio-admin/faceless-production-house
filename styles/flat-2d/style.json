@@ -1,0 +1,44 @@
+{
+  "id": "flat-2d",
+  "name": "Flat 2D cutouts",
+  "pacing": {
+    "tempo": "medium",
+    "words_per_minute": 155
+  },
+  "shot_length_s": {
+    "min": 2.5,
+    "max": 6
+  },
+  "palette": {
+    "bg": "#9fd3e0",
+    "text": "#17324d",
+    "accent": "#f4a259",
+    "secondary": "#4f7c59"
+  },
+  "fonts": {
+    "display": "Anton",
+    "body": "DejaVu Sans"
+  },
+  "transitions": [
+    "crossfade",
+    "slide"
+  ],
+  "camera_moves": ["pan-left", "pan-right"],
+  "text_animations": [
+    "fade-up",
+    "label-pop"
+  ],
+  "vfx": [
+    "parallax",
+    "paper-grain"
+  ],
+  "sfx_pack": "paper-foley",
+  "voiceover": {
+    "engine": "kokoro",
+    "voice": "bm_lewis",
+    "speed": 1.0
+  },
+  "aspect_ratio": "9:16",
+  "render_engine": "eevee",
+  "motion": "motion/graph.txt"
+}

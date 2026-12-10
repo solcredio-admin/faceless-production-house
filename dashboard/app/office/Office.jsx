@@ -68,6 +68,13 @@ const ROOM_DECOR = [
 const place = (r) => ({ x0: r.x, y0: r.y, z: 0, k: r.w / D });
 const roomDecor = (kind = "") => ROOM_DECOR.find(([token]) => kind.includes(token))?.[1] || "utility";
 const roomLabel = (kind = "") => ROOM_LABELS[kind] || kind.split("+").map((part) => part.replaceAll("_", " ")).join(" & ") || "Worker Hut";
+// No two rooms line up: offsets cycle through five values per axis (period 5 vs 4 columns), so any two rooms sharing a row
+// or a column differ by at least a fifth of the range on x, depth and width.
+// Bounds keep every room clear of the paths (row path at +7.3, centre path between columns 1 and 2).
+export function scatter(index, column, row) {
+  const f = (step) => ((index + 1) * step) % 1;
+  return { x: column * ROOM_SPACING - 1.0 + f(0.4) * 1.6, y: row * ROOM_SPACING + f(0.6) * 2.2, w: ROOM_WIDTH - 0.6 + f(0.8) * 1.0 };
+}
 function workerRooms(workers) {
   const totals = new Map(), seen = new Map();
   for (const worker of workers) totals.set(worker.kind, (totals.get(worker.kind) || 0) + 1);
@@ -85,9 +92,7 @@ function workerRooms(workers) {
       decorKey,
       color: ROOM_COLORS[index % ROOM_COLORS.length],
       level: 0,
-      x: column * ROOM_SPACING,
-      y: row * ROOM_SPACING,
-      w: ROOM_WIDTH,
+      ...scatter(index, column, row),
       floor: ROOM_FLOORS[decorKey] || LOT_FILLS[index % LOT_FILLS.length],
     };
   });

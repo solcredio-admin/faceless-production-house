@@ -52,6 +52,7 @@ services:
       WORKER_TOKEN: ${WORKER_TOKEN:?set in .env}
       WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1,research:1,topic_qa:1,start_production:1,assets:1,animate:1,playback_check:1,schedule+publish+verify:1,script:2,storyboard:1,tts+subtitles:1,render:1,video_qa+metadata+bot_review:1,analytics+portfolio:1,watchdog+report:1}
       WORKER_HOST: emeruth
+      REMOTE_KINDS: ${REMOTE_KINDS:-}            # 'render' hands rendering to the Mac worker (worker/mac)
       DASHBOARD_URL: https://review.solcredio.net   # review links (Telegram)
       ADMIN_URL: https://fphouse.ts.solcredio.net   # watchdog/report links (tailnet)
       HF_HOME: /models/hf                         # model cache must be writable; the rest of the FS is read-only

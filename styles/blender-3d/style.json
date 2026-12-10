@@ -1,0 +1,44 @@
+{
+  "id": "blender-3d",
+  "name": "3D scene with camera moves",
+  "pacing": {
+    "tempo": "slow",
+    "words_per_minute": 150
+  },
+  "shot_length_s": {
+    "min": 3,
+    "max": 8
+  },
+  "palette": {
+    "bg": "#0b1020",
+    "text": "#f1f5f9",
+    "accent": "#38bdf8",
+    "secondary": "#f472b6"
+  },
+  "fonts": {
+    "display": "Anton",
+    "body": "DejaVu Sans"
+  },
+  "transitions": [
+    "cut",
+    "zoom"
+  ],
+  "camera_moves": ["orbit", "push-in"],
+  "text_animations": [
+    "fade-up",
+    "tracked-label"
+  ],
+  "vfx": [
+    "depth-of-field",
+    "soft-glow"
+  ],
+  "sfx_pack": "deep-whooshes",
+  "voiceover": {
+    "engine": "kokoro",
+    "voice": "bm_george",
+    "speed": 0.95
+  },
+  "aspect_ratio": "9:16",
+  "render_engine": "eevee",
+  "motion": "motion/scene.py"
+}
