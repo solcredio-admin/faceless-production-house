@@ -64,3 +64,19 @@ class RetryTiming(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReworkTargetTest(unittest.TestCase):
+    def test_qa_failures_go_back_to_a_stage_that_changes_the_input(self):
+        self.assertEqual(app.rework_target("video_qa", 0), "tts")
+        self.assertEqual(app.rework_target("subtitles", 1), "tts")
+        self.assertEqual(app.rework_target("assets", 0), "storyboard")
+        self.assertEqual(app.rework_target("script", 2), "scripting")
+
+    def test_gives_up_after_max_reworks_so_the_slot_frees(self):
+        self.assertEqual(app.rework_target("video_qa", app.MAX_REWORKS), "failed")
+
+    def test_every_healed_stage_has_a_status_the_feeder_queues(self):
+        fed = {sql.split("status='")[1].split("'")[0] for kind, sql in app.STAGES if "FROM productions WHERE status='" in sql}
+        self.assertEqual(set(app.STAGE_STATUS), set(app.REWORK))
+        self.assertTrue(set(app.REWORK.values()) <= fed, set(app.REWORK.values()) - fed)

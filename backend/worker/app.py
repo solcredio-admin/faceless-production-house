@@ -238,15 +238,51 @@ MAX_ATTEMPTS = {"video_qa": 1, "render": 2, "bot_review": 3}
 PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
+# Self-healing: a dead production stage is reworked from the earliest stage that can change its outcome
+# (a QA failure needs new input, not the same check again). After MAX_REWORKS the production is failed,
+# which frees its in-flight slot so a stuck video can never stall a channel.
+STAGE_STATUS = {"script": "scripting", "storyboard": "storyboard", "tts": "tts", "subtitles": "subtitles", "assets": "assets",
+                "animate": "animating", "render": "rendering", "video_qa": "video_qa", "metadata": "metadata", "playback_check": "staging"}
+REWORK = {"script": "scripting", "storyboard": "storyboard", "tts": "tts", "subtitles": "tts", "assets": "storyboard",
+          "animate": "animating", "render": "rendering", "video_qa": "tts", "metadata": "metadata", "playback_check": "staging"}
+MAX_REWORKS, HEAL_AFTER_MIN = 3, 10
+
+
+def rework_target(kind, reworks):
+    """Where a production goes after its `kind` stage dead-lettered, given how many reworks it already had."""
+    return "failed" if reworks >= MAX_REWORKS else REWORK[kind]
+
+
+def heal(c):
+    rows = c.execute(
+        "SELECT DISTINCT ON (p.id) j.id, j.kind, p.id, left(j.error, 300), (SELECT count(*) FROM events e WHERE e.entity='production' "
+        "  AND e.entity_id=p.id AND e.action='auto_rework') "
+        "FROM jobs j JOIN productions p ON p.id = j.payload->>'production_id' "
+        "WHERE j.status='dead' AND j.kind = ANY(%s) AND p.status = (%s::jsonb)->>j.kind "
+        "AND coalesce(j.finished_at, j.heartbeat_at, j.created_at) < now() - make_interval(mins => %s) "  # reaper sets no finished_at
+        "ORDER BY p.id, j.id DESC",
+        (list(STAGE_STATUS), Jsonb(STAGE_STATUS), HEAL_AFTER_MIN)).fetchall()
+    for jid, kind, pid, error, n in rows:
+        target = rework_target(kind, n)
+        c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND kind=%s AND payload->>'production_id'=%s", (kind, pid))  # unblocks the feeder
+        c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (target, pid))
+        detail = {"job_id": jid, "stage": kind, "to": target, "rework": n + 1, "error": error}
+        event(c, "feeder", "production", pid, "auto_rework" if target != "failed" else "auto_failed", detail)
+        log.info("healer %s %s", pid, detail)
+        if target == "failed":
+            telegram(f"FPHouse: {pid} failed for good after {n} reworks at {kind}.\n{error}")
+    return rows
+
+
 def feed_once():
     queued = []
     with pool.connection() as c:
+        heal(c)
         for kind, sql in STAGES:
             if kind not in ENABLED:
                 continue  # stage not enabled on this worker
             for (payload,) in c.execute(sql).fetchall():
-                # A production stage that dead-lettered waits for a human (retry from the dead-letter queue),
-                # instead of being re-queued forever.
+                # A dead production stage is not re-queued as is; heal() reworks or fails it.
                 busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND (status IN ('queued','running') "
                                  "OR (status='dead' AND (payload ? 'production_id' OR payload ? 'publication_id')))", (kind, Jsonb(payload))).fetchone()
                 if not busy:
