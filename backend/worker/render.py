@@ -284,9 +284,10 @@ def render(payload):
             n = max(1, int(round((e - s) * fps)))
             clip = scene_clip(clips, sc["scene"])
             seg = work / f"seg{sc['scene']:02d}.mp4"
-            dim = -0.17 if sc["scene"] == 1 else -0.09  # keep subtitles and timed hook text readable
+            # Darken by scaling, not subtracting: a flat brightness offset crushed dark footage to pure black and failed media QA.
+            dim = 0.83 if sc["scene"] == 1 else 0.91  # keep subtitles and timed hook text readable
             run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                 "-vf", f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},eq=brightness={dim}:saturation=1.05,setsar=1,format=yuv420p",
+                 "-vf", f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},colorlevels=romax={dim}:gomax={dim}:bomax={dim},eq=saturation=1.05,setsar=1,format=yuv420p",
                  "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
             segs.append(seg)
         (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))
