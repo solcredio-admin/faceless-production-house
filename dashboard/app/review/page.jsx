@@ -2,6 +2,7 @@ import Link from "next/link";
 import { currentUser, isPublicHost } from "../../lib/session";
 import { worker, STATUS_LABELS } from "../../lib/worker";
 import ReviewBotToggle from "./ReviewBotToggle";
+import Topics from "../topics/Topics";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ export async function generateMetadata({ searchParams }) {
 }
 
 const TABS = ["awaiting_review", "approved", "rejected", "posted"];
+const LABELS = { ...STATUS_LABELS, topics: "Topics" };
 const formatDate = (value) => new Date(value).toLocaleString("en-PH", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila",
 });
@@ -19,10 +21,12 @@ export default async function ReviewQueue({ searchParams }) {
   const { status = "awaiting_review" } = await searchParams;
   const user = await currentUser();
   const botAdmin = user?.role === "admin" && !(await isPublicHost());
-  let items = [], error = null;
+  const topicsTab = botAdmin && status === "topics";
+  let items = [], error = null, queue = null;
   let botEnabled = false, botError = null;
   try {
-    items = status === "posted"
+    if (topicsTab) queue = await worker("/topic-queue");
+    else items = status === "posted"
       ? await worker("/published?limit=500")
       : await worker(`/productions?status=${encodeURIComponent(status)}&limit=200`);
   } catch (e) {
@@ -38,8 +42,8 @@ export default async function ReviewQueue({ searchParams }) {
   return (
     <main>
       <header className="masthead small">
-        <h1>{status === "posted" ? "Posted videos" : "Review videos"}</h1>
-        <p className="lede">{status === "posted"
+        <h1>{status === "posted" ? "Posted videos" : topicsTab ? "Topics" : "Review videos"}</h1>
+        <p className="lede">{topicsTab ? "Approved topics are produced first. Rejected topics are never produced." : status === "posted"
           ? "Approved videos by channel and publishing destination, with posting status and available performance data."
           : "Rendered videos appear here as soon as they pass QA. When enabled, the quality bot waits five minutes for your review, then makes its approve or reject decision."}</p>
       </header>
@@ -47,18 +51,19 @@ export default async function ReviewQueue({ searchParams }) {
         ? <p className="error">Couldn't load the quality bot setting: {botError}</p>
         : <ReviewBotToggle initialEnabled={botEnabled} />)}
       <nav className="tabs" aria-label="Filter">
-        {TABS.map((t) => (
+        {(botAdmin ? [...TABS, "topics"] : TABS).map((t) => (
           <Link key={t} href={`/review?status=${t}`} className={t === status ? "tab on" : "tab"} aria-current={t === status ? "page" : undefined}>
-            {STATUS_LABELS[t]}
+            {LABELS[t]}
           </Link>
         ))}
       </nav>
       {error && <p className="error">Couldn't reach the worker: {error}. Check that the fphouse worker container is running.</p>}
-      {!error && items.length === 0 && (
+      {topicsTab && queue && <Topics required={queue.required} topics={queue.topics} />}
+      {!error && !topicsTab && items.length === 0 && (
         <p className="note">{status === "awaiting_review" ? "Nothing waiting. New videos arrive here and in Telegram as soon as they pass QA." :
           status === "posted" ? "No approved or posted videos yet." : "None yet."}</p>
       )}
-      {status === "posted" ? (
+      {topicsTab ? null : status === "posted" ? (
         <ul className="posted-list">
           {items.map((p) => (
             <li className="panel posted-item" key={`${p.production_id}-${p.publication_id || "approved"}`}>

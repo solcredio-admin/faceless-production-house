@@ -514,3 +514,30 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 @keyframes drip { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
 @keyframes sway { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
 @media (prefers-reduced-motion: reduce) { .led-face *, .bot2 .orbit { animation: none !important; } }
+
+/* upload dock + drop veil */
+.drop-veil { position: fixed; inset: 0; z-index: 60; display: grid; place-content: center; text-align: center; background: color-mix(in srgb, var(--slate) 82%, transparent); border: 2px dashed var(--chalk); margin: 0.8rem; border-radius: 12px; pointer-events: none; font-size: 1.6rem; }
+.dock { position: fixed; right: 1rem; bottom: 1rem; z-index: 50; display: grid; gap: 0.6rem; width: min(22rem, calc(100vw - 2rem)); }
+.dock-item { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0.8rem 0.9rem; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }
+.dock-name { margin: 0 0 0.4rem; font-weight: 500; overflow-wrap: anywhere; }
+.dock-item .inline-form { flex-wrap: nowrap; }
+.dock-item .inline-form .field, .dock-item .inline-form label { min-width: 0; flex: 1; }
+.dock-item select { width: 100%; }
+.dock-item .btn { margin-top: 0; }
+
+/* dashboard */
+.funnel { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 1px; list-style: none; padding: 0; margin: 0.6rem 0; background: var(--line); border: 1px solid var(--line); }
+.funnel li { background: var(--slate); padding: 0.5rem 0.7rem; display: flex; justify-content: space-between; gap: 0.5rem; color: var(--mute); }
+.funnel li.on { color: var(--chalk); } .funnel li.on strong { color: var(--go); }
+.scroll { overflow-x: auto; }
+.sec { margin: 2rem 0 0.8rem; font-size: 1rem; }
+
+/* user dropdown */
+.usermenu { position: relative; }
+.user-btn { font: inherit; color: var(--chalk); background: none; border: 0; padding: 0.35rem 0.2rem; cursor: pointer; }
+.menu { position: absolute; right: 0; top: calc(100% + 0.4rem); z-index: 70; min-width: 0; width: max-content; display: grid; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0.3rem; box-shadow: 0 8px 28px rgb(0 0 0 / 0.3); }
+.menu a, .menu .link, .menu .mac-toggle { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; width: 100%; text-align: right; border: 0; border-radius: 6px; padding: 0.5rem 0.7rem; background: none; font: inherit; font-size: inherit; color: var(--chalk); cursor: pointer; text-decoration: none; }
+.menu a:hover, .menu .link:hover, .menu .mac-toggle:hover { background: var(--hover); }
+.menu a.on { background: var(--hover); box-shadow: none; }
+.menu .mac-toggle { white-space: normal; }
+.foot a { pointer-events: auto; }

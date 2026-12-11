@@ -1,5 +1,5 @@
 "use client";
-import { useSend } from "../niches/Niches";
+import { useSend } from "../useSend";
 
 export default function Topics({ required, topics }) {
   const [send, error] = useSend();

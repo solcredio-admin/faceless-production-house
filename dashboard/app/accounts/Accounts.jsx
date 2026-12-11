@@ -1,10 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ChannelControls, DeployChannel } from "./ChannelForms";
 
 const NAME = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", dryrun: "Test (dry run)" };
 
-export default function Accounts({ initial, connected, error: firstError }) {
+export default function Accounts({ initial, niches, styles, connected, error: firstError }) {
   const [data, setData] = useState(initial);
+  useEffect(() => setData(initial), [initial]);   // a channel deployed above shows up in the lists below
   const [error, setError] = useState(firstError);
   const [notice, setNotice] = useState(connected ? `Connected ${connected}. Turn publishing on when you're ready.` : null);
 
@@ -36,6 +38,20 @@ export default function Accounts({ initial, connected, error: firstError }) {
     <>
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="ok-note" role="status">{notice}</p>}
+
+      <section>
+        <h2>Channels</h2>
+        <ul className="rows">
+          {niches.map((n) => (
+            <li key={n.id} className="acc-row">
+              <span className="acc-name">{n.name} <span className="note">{n.id}{n.description ? ` · ${n.description}` : ""}</span></span>
+              <span className={`status ${n.status === "active" ? "s-active" : n.status === "paused" ? "s-blocked" : "s-todo"}`}>{n.status}</span>
+              <span className="acc-actions"><ChannelControls niche={n} styles={styles} /></span>
+            </li>
+          ))}
+        </ul>
+        <DeployChannel styles={styles} />
+      </section>
 
       <section>
         <h2>Add an account</h2>

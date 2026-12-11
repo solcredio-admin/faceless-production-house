@@ -7,6 +7,9 @@ import NavLink from "./NavLink";
 import SignOut from "./SignOut";
 import Logo from "./Logo";
 import ThemeToggle from "./ThemeToggle";
+import UserMenu from "./UserMenu";
+import UploadDock from "./UploadDock";
+import { worker } from "../lib/worker";
 import "./globals.css";
 
 const sans = Geist({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-sans" });
@@ -16,6 +19,13 @@ export const metadata = { title: { default: "Faceless Production House", templat
 export default async function RootLayout({ children }) {
   const user = await currentUser();
   const admin = user?.role === "admin" && !(await isPublicHost());
+  let dock = null;
+  if (admin) {
+    try {
+      const [{ niches }, files] = await Promise.all([worker("/niches"), worker("/inbox")]);
+      dock = { niches, inbox: files.filter((f) => f.status === "inbox") };
+    } catch {}   // worker down: no dock, the pages show their own error
+  }
   const theme = (await cookies()).get("theme")?.value;
   return (
     <html lang="en" className={sans.variable} data-theme={theme === "dark" || theme === "light" ? theme : undefined} suppressHydrationWarning>
@@ -23,25 +33,26 @@ export default async function RootLayout({ children }) {
         <a className="skip" href="#content">Skip to content</a>
         <header className="top">
           <nav className="corner left" aria-label="Sections">
-            {user && <NavLink href="/review">Review</NavLink>}
-            {admin && <NavLink href="/inbox">Upload</NavLink>}
-            {admin && <NavLink href="/niches">Niches</NavLink>}
-            {admin && <NavLink href="/topics">Topics</NavLink>}
-            {admin && <NavLink href="/portfolio">Portfolio</NavLink>}
+            {admin && <NavLink href="/portfolio">Overview</NavLink>}
             {admin && <NavLink href="/accounts">Accounts</NavLink>}
-            {admin && <NavLink href="/reports">Reports</NavLink>}
+            {user && <NavLink href="/review">Review</NavLink>}
           </nav>
           <Link href={admin ? "/" : "/review"} className="mark" aria-label="Faceless Production House, home"><Logo /></Link>
           <nav className="corner right" aria-label="Account">
-            {admin && <MacToggle />}
-            {admin && <NavLink href="/build">Build</NavLink>}
-            {admin && <NavLink href="/users">Users</NavLink>}
-            {user && <NavLink href="/account">{user.username}</NavLink>}
-            {user && <SignOut />}
-            <ThemeToggle />
+            {user && (
+              <UserMenu name={user.username}>
+                <NavLink href="/account">Account settings</NavLink>
+                {admin && <NavLink href="/users">User management</NavLink>}
+                {admin && <NavLink href="/build">Build progress</NavLink>}
+                {admin && <MacToggle />}
+                <ThemeToggle />
+                <SignOut />
+              </UserMenu>
+            )}
           </nav>
         </header>
         <div id="content">{children}</div>
+        {dock && <UploadDock {...dock} />}
         <footer className="foot">
           <span>Faceless video studio, run by bots</span>
           <span><Link href="/privacy">Privacy</Link> · <Link href="/terms">Terms</Link></span>

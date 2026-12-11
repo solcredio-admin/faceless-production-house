@@ -1,19 +1,14 @@
 import { worker } from "../../lib/worker";
 
-export const dynamic = "force-dynamic";
-export const metadata = { title: "Reports and alerts" };
-
-export default async function Reports() {
-  let d, error = null;
-  try { d = await worker("/reports"); } catch (e) { error = e.message; }
-  if (error) return <main><h1>Reports</h1><p className="error">Couldn't reach the worker: {error}</p></main>;
+// Watchdog alerts plus the daily and weekly reports, shown at the bottom of the Overview.
+export default async function ReportsSection() {
+  let d;
+  try { d = await worker("/reports"); } catch (e) { return <p className="error">Couldn't load reports: {e.message}</p>; }
   const open = d.alerts.filter((a) => a.state === "open");
   return (
-    <main>
-      <header className="masthead small">
-        <h1>Reports and alerts</h1>
-        <p className="lede">A daily report at 20:00 and a weekly business report on Mondays at 09:00 (Manila), also sent to Telegram. The watchdog checks everything every 10 minutes.</p>
-      </header>
+    <>
+      <h2 className="sec">Reports and alerts</h2>
+      <p className="note">A daily report at 20:00 and a weekly business report on Mondays at 09:00 (Manila), also sent to Telegram. The watchdog checks everything every 10 minutes.</p>
       <section>
         <h2>Watchdog</h2>
         {open.length === 0 ? <p className="note">Everything is healthy.</p> : (
@@ -40,6 +35,6 @@ export default async function Reports() {
           </div>
         )}
       </section>
-    </main>
+    </>
   );
 }

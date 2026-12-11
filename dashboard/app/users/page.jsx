@@ -3,7 +3,7 @@ import { worker } from "../../lib/worker";
 import Users from "./Users";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Users" };
+export const metadata = { title: "User management" };
 
 export default async function UsersPage() {
   const me = await currentUser();
@@ -11,7 +11,7 @@ export default async function UsersPage() {
   return (
     <main>
       <header className="masthead small">
-        <h1>Users</h1>
+        <h1>User management</h1>
         <p className="lede">Admins see every tab. Reviewers see only Review, here or at review.solcredio.net.</p>
       </header>
       <Users initial={users} me={me?.username} />
