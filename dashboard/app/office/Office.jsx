@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldReturnToQuarters } from "../../lib/worker-room.mjs";
-import { buildTown, findPath, hash, key, neighbors } from "../../lib/town.mjs";
+import { buildTown, hash, key, neighbors, stepBots } from "../../lib/town.mjs";
+import { DizzyStars, Face } from "./faces";
 import { Asset, at, Block, poly, Texture } from "./scenery";
 import { Prop, roomTheme } from "./rooms";
 import WorkflowCanvas from "./WorkflowCanvas";
@@ -33,7 +34,7 @@ const roomLabel = (kind = "") => ROOM_LABELS[kind] || kind.split("+").map((part)
 const ART_HUE = 32;
 const theme = (i) => { const hue = Math.round(ART_HUE + i * 137.5) % 360; return { hue, color: `hsl(${hue} 92% 54%)` }; };
 
-const BUSY = ["focused", "intense", "stressed"];
+const BUSY = ["excited", "focused", "intense", "stressed", "dizzy"];
 
 const JOB = {
   research: "researching", topic_qa: "checking topics", start_production: "starting a video", script: "writing a script",
@@ -46,15 +47,24 @@ export function mood(w) {
   if (w.state === "off") return { mood: "sleepy", face: "😴", say: "switched off, sleeping" };
   if (w.state === "down") return { mood: "broken", face: "🔧", say: "not checking in" };
   if (w.state === "working") {
-    if ((w.queued || 0) > 10) return { mood: "stressed", face: "😅", say: `${JOB[w.job_kind] || w.job_kind}, ${w.queued} jobs waiting` };
-    if ((w.job_seconds || 0) > 240) return { mood: "intense", face: "😤", say: `${JOB[w.job_kind] || w.job_kind}, long job` };
-    return { mood: "focused", face: "😐", say: JOB[w.job_kind] || w.job_kind };
+    const job = JOB[w.job_kind] || w.job_kind;
+    if ((w.queued || 0) > 25 || (w.job_seconds || 0) > 600) return { mood: "dizzy", face: "😵", say: `${job}, overworked` };
+    if ((w.queued || 0) > 10) return { mood: "stressed", face: "😅", say: `${job}, ${w.queued} jobs waiting` };
+    if ((w.job_seconds || 0) > 240) return { mood: "intense", face: "😤", say: `${job}, long job` };
+    if (w.job_seconds != null && w.job_seconds < 20) return { mood: "excited", face: "🤩", say: `starting: ${job}` };
+    return { mood: "focused", face: "😐", say: job };
   }
   if (shouldReturnToQuarters(w)) return { mood: "sleepy", face: "😴", say: "sleeping in the quarters" };
-  if (w.last_status === "done" && w.last_ago_s != null && w.last_ago_s < 60) return { mood: "happy", face: "😄", say: "just finished a job" };
+  if (w.last_status === "done" && w.last_ago_s != null && w.last_ago_s < 60) {
+    if (w.done_today >= 50) return { mood: "love", face: "😍", say: "loving this day" };
+    if (w.done_today >= 20) return { mood: "proud", face: "🌟", say: "on a roll" };
+    return { mood: "happy", face: "😄", say: "just finished a job" };
+  }
   if ((w.last_status === "dead" || w.last_status === "failed") && w.last_ago_s != null && w.last_ago_s < 900) return { mood: "upset", face: "😠", say: "a job failed" };
   const minutes = Number.isFinite(w.last_ago_s) ? Math.max(1, Math.ceil((900 - w.last_ago_s) / 60)) : null;
-  return { mood: "idle", face: "…", say: minutes == null ? "idle in workroom" : `idle · quarters in ${minutes}m` };
+  const say = minutes == null ? "idle in workroom" : `idle · quarters in ${minutes}m`;
+  if (w.last_ago_s > 480) return { mood: "bored", face: "🥱", say };
+  return { mood: "idle", face: "…", say };
 }
 
 // What a resting bot dreams about: the work it already did, so it can rest without guilt.
@@ -71,6 +81,9 @@ const BOT_W = 44, BOT_H = BOT_W * sw.height / sw.width;
 function Bot({ b, onHover }) {
   const [x, y] = center(b.pos[0], b.pos[1], b.z);
   const [fx, fy] = center(b.from[0], b.from[1], b.fromZ);
+  // what is happening to the bot right now shows over its general mood
+  const calm = !["sleepy", "broken", "dizzy", "upset"].includes(b.mood);
+  const expression = calm && b.blocked ? "annoyed" : calm && b.greeting ? "wink" : b.mood === "idle" && b.moving ? "looking" : b.mood;
   return (
     <g className={`bot2 m-${b.mood}`} transform={`translate(${x},${y})`} tabIndex={0} role="img"
        aria-label={`${b.role}: ${b.say}${b.dream ? ` (${b.dream})` : ""}${b.job_target ? ` (${b.job_target})` : ""}`}
@@ -82,10 +95,12 @@ function Bot({ b, onHover }) {
           {/* the orange parts are a separate layer, hue-shifted to this worker's colour */}
           {SPRITES[b.facing].map((img, i) => <image key={i} href={img.src} x={-BOT_W / 2} y={8 - BOT_H} width={BOT_W} height={BOT_H}
             style={i ? { filter: `hue-rotate(${b.hue - ART_HUE}deg)` } : undefined} />)}
+          <Face kind={expression} facing={b.facing} />
         </g>
-        {b.mood === "sleepy"
-          ? <text className="zzz2" x="12" y="-40" fill="#6d28d9" fontSize="11" fontWeight="800">z</text>
-          : (b.greeting || !b.moving) && b.mood !== "idle" && <text x="17" y="-42" fontSize="12">{b.greeting ? "👋" : b.face}</text>}
+        {b.mood === "dizzy" && <DizzyStars />}
+        {b.mood === "sleepy" && !b.moving && <text className="zzz2" x="12" y="-40" fill="#8b5cf6" fontSize="11" fontWeight="800">zZ</text>}
+        {/* facing away the screen is hidden, so the mood floats above instead */}
+        {(b.facing === "ne" || b.facing === "nw") && !["idle", "sleepy"].includes(b.mood) && <text x="17" y="-42" fontSize="12">{b.face}</text>}
       </g>
     </g>
   );
@@ -206,26 +221,29 @@ function RoomSign({ room, label, task, color }) {
 
 const facingFor = ([ax, ay], [bx, by]) => (bx > ax ? "se" : by > ay ? "sw" : bx < ax ? "nw" : "ne");
 
-// One tick of the town: every bot takes at most one hop towards where it belongs.
+// One tick of the town: decide where each bot is headed, then let them all take a hop without colliding.
 function advance(town, bots, workers, still) {
-  return Object.fromEntries(workers.map((w, i) => {
-    const asleep = shouldReturnToQuarters(w), target = asleep ? town.beds[i] : town.rooms[i].spot;
+  const taken = new Set(Object.values(bots).map((b) => key(...b.pos)));
+  const plan = workers.map((w, i) => {
+    const asleep = shouldReturnToQuarters(w), home = asleep ? town.beds[i] : town.rooms[i].spot;
     const bot = bots[w.name];
-    if (!bot || still || !town.cells.has(key(...bot.pos))) return [w.name, { pos: target, from: target, facing: "sw", path: [] }];
-    let path = bot.path;
-    if (w.state === "down") path = [];
-    else if (w.state === "working" || asleep) {
-      if (key(...(path.at(-1) || bot.pos)) !== key(...target)) path = findPath(town.cells, bot.pos, target);
-    } else if (!path.length) {
-      if (town.cells.get(key(...bot.pos)).room !== i) path = findPath(town.cells, bot.pos, target);
-      else if (Math.random() < 0.15) {
-        const near = neighbors(town.cells, bot.pos).filter((c) => town.cells.get(key(...c)).room === i);
-        path = near.slice(Math.floor(Math.random() * near.length)).slice(0, 1);
+    if (!bot || still || !town.cells.has(key(...bot.pos))) return { pos: home, target: home, facing: "sw" };
+    let target = home;
+    if (w.state === "down") target = null;
+    else if (w.state !== "working" && !asleep && town.cells.get(key(...bot.pos)).room === i) {
+      // idle in its own room: finish the stroll it is on, now and then start another
+      target = bot.target && town.cells.get(key(...bot.target))?.room === i ? bot.target : bot.pos;
+      if (key(...target) === key(...bot.pos) && Math.random() < 0.15) {
+        const near = neighbors(town.cells, bot.pos).filter((c) => town.cells.get(key(...c)).room === i && !taken.has(key(...c)));
+        target = near[Math.floor(Math.random() * near.length)] || bot.pos;
       }
     }
-    const [next, ...rest] = path;
-    if (!next) return [w.name, { ...bot, from: bot.pos, path, facing: w.state === "working" || asleep ? "sw" : bot.facing }];
-    return [w.name, { pos: next, from: bot.pos, facing: facingFor(bot.pos, next), path: rest }];
+    return { ...bot, target, atWork: w.state === "working" || asleep };
+  });
+  return Object.fromEntries(stepBots(town.cells, plan).map((b, i) => {
+    const moved = key(...b.from) !== key(...b.pos);
+    const facing = moved ? facingFor(b.from, b.pos) : b.atWork && !b.blocked ? "sw" : b.facing;
+    return [workers[i].name, { ...b, facing }];
   }));
 }
 
@@ -272,7 +290,7 @@ export default function Office() {
     const from = here && town.cells.has(key(...here.from)) ? here.from : pos;
     const moving = key(...pos) !== key(...from);
     return { ...w, ...m, ...theme(i), role: totals.get(w.kind) > 1 ? `${label} #${ordinal}` : label, ...roomTheme(w.kind || ""),
-      busy: BUSY.includes(m.mood), pos, from, moving, facing: here?.facing || "sw",
+      busy: BUSY.includes(m.mood), pos, from, moving, blocked: Boolean(here?.blocked), facing: here?.facing || "sw",
       z: town.cells.get(key(...pos)).z, fromZ: town.cells.get(key(...from)).z,
       dream: shouldReturnToQuarters(w) ? dreamOf(w) : null };
   });

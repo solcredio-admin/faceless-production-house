@@ -122,6 +122,8 @@ function furnish(room, shape, cells, rand) {
   const free = shape.filter((c) => !c.cross).map((c) => ({ x: room.x + c.dx, y: room.y + c.dy }));
   const place = (spot, prop) => { Object.assign(cells.get(key(spot.x, spot.y)), { blocked: true, prop }); free.splice(free.indexOf(spot), 1); };
   place(free.find((c) => c.x === cx - 1 && c.y === cy - 1) || free[0], "desk");
+  // the ring round the work spot stays clear, so others can always walk round whoever stands there
+  for (let i = free.length - 1; i >= 0; i--) if (Math.abs(free[i].x - cx) <= 1 && Math.abs(free[i].y - cy) <= 1) free.splice(i, 1);
   free.sort((a, b) => a.x + a.y - b.x - b.y);
   const count = Math.min(6, Math.ceil(free.length * 0.55));
   for (let i = 0; i < count && free.length; i++) place(free[i < 3 ? 0 : Math.floor(rand() * free.length)], `t${i}`);
@@ -141,15 +143,70 @@ export function neighbors(cells, [x, y]) {
   });
 }
 
-// Breadth-first shortest path; returns the steps after `from`.
-export function findPath(cells, from, to) {
+// Breadth-first shortest path; returns the steps after `from`. Cells in `avoid` are not crossed (the goal still counts).
+export function findPath(cells, from, to, avoid) {
   const goal = key(...to), came = new Map([[key(...from), null]]), queue = [from];
   for (let i = 0; i < queue.length && !came.has(goal); i++) {
     for (const next of neighbors(cells, queue[i])) {
-      if (!came.has(key(...next))) { came.set(key(...next), queue[i]); queue.push(next); }
+      const k = key(...next);
+      if (!came.has(k) && (k === goal || !avoid?.has(k))) { came.set(k, queue[i]); queue.push(next); }
     }
   }
   const path = [];
   if (came.has(goal)) for (let at = to; came.get(key(...at)); at = came.get(key(...at))) path.unshift(at);
   return path;
+}
+
+// Every block of the trail (not part of any room) that `start` belongs to.
+function trailFrom(cells, start) {
+  const seen = new Set([key(...start)]), queue = [start];
+  for (let i = 0; i < queue.length; i++) for (const next of neighbors(cells, queue[i])) {
+    if (cells.get(key(...next)).room === null && !seen.has(key(...next))) { seen.add(key(...next)); queue.push(next); }
+  }
+  return seen;
+}
+
+const DETOUR = 8, YIELD_AFTER = 3, SQUEEZE_AFTER = 20;
+
+// One tick: each bot { pos, target, wait } takes at most one hop, never onto another bot.
+// They walk round each other where there is room, queue at a trail while someone is coming across it,
+// and step aside when two meet head on. `target: null` means stay put.
+export function stepBots(cells, bots) {
+  const out = bots.map((b) => ({ ...b, from: b.pos, blocked: false }));
+  const at = new Map(out.map((b, i) => [key(...b.pos), i]));
+  const route = (b) => (b.target && key(...b.pos) !== key(...b.target) ? findPath(cells, b.pos, b.target) : []);
+  const move = (i, to) => {
+    const b = out[i];
+    if (at.get(key(...b.pos)) === i) at.delete(key(...b.pos));
+    at.set(key(...to), i);
+    Object.assign(b, { pos: to, wait: 0 });
+  };
+  // whoever has waited longest goes first
+  for (const i of out.map((_, i) => i).sort((a, b) => (out[b].wait || 0) - (out[a].wait || 0) || a - b)) {
+    const b = out[i], direct = route(b);
+    if (!direct.length) { b.wait = 0; continue; }
+    const others = new Set(at.keys());
+    others.delete(key(...b.pos));
+    const around = findPath(cells, b.pos, b.target, others);
+    let next = around.length && around.length <= direct.length + DETOUR ? around[0] : direct[0];
+    const blocker = at.get(key(...next));
+    const entering = cells.get(key(...next)).room === null && cells.get(key(...b.pos)).room !== null;
+    const trail = entering && blocker === undefined && trailFrom(cells, next);
+    const oncoming = trail && out.some((o, j) => j !== i && trail.has(key(...o.pos)) && route(o).some((c) => key(...c) === key(...next)));
+    if (blocker === undefined && (!oncoming || (b.wait || 0) >= SQUEEZE_AFTER)) { move(i, next); continue; }
+    b.blocked = true;
+    b.wait = (b.wait || 0) + 1;
+    if (blocker === undefined) continue; // queueing for the trail
+    const theirs = route(out[blocker]);
+    const headOn = theirs.some((c) => key(...c) === key(...b.pos));
+    // head on: the later bot gives way first, the earlier one only if that did not clear it
+    if (headOn && b.wait >= (i > blocker ? YIELD_AFTER : YIELD_AFTER * 2)) {
+      const aside = neighbors(cells, b.pos).filter((c) => !at.has(key(...c)));
+      const spot = aside.find((c) => !theirs.some((t) => key(...t) === key(...c))) || aside[0];
+      if (spot) { move(i, spot); continue; }
+    }
+    // shortcut: a bot parked where there is no way round gets squeezed past, so nobody waits forever
+    if (b.wait >= SQUEEZE_AFTER) move(i, next);
+  }
+  return out;
 }
