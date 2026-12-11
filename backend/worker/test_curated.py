@@ -291,7 +291,7 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(self.one("SELECT detail->>'sha256' FROM events WHERE action=%s LIMIT 1", action), action)
 
         # a curated review neither counts for the automatic pipeline's stall alarm nor retunes the channel's script QA
-        with self.db() as c:
+        with mock.patch.dict(os.environ, {"WORK_DIR": str(self.tmp)}), mock.patch.object(ops, "_probe", return_value=True), self.db() as c:
             self.assertIsNone(ops.checks(c, c.execute("SELECT value FROM settings WHERE key='ops'").fetchone()[0])["pipeline_stall"])
             app.reset_stalled(c)
             self.assertIsNone(analytics.calibrate_from_audience(c, "CH05"))
