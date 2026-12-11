@@ -1,11 +1,12 @@
 """Research job: collect candidate topics for one channel, score them deterministically, store evidence.
 
-Sources (no API keys needed): Wikipedia category members (evergreen subjects) and curated RSS feeds
-(timely subjects, linked to a Wikipedia article so demand can be measured). Demand and momentum come
-from Wikimedia pageviews. Competition comes from YouTube when YOUTUBE_API_KEY is set, else it stays "not measured" (neutral 50).
+Sources: Wikipedia category members (evergreen subjects), curated RSS feeds and the most viewed recent YouTube
+videos in the channel's categories (timely subjects, each linked to a Wikipedia article so demand can be
+measured). Demand and momentum come from Wikimedia pageviews. YouTube (trending and competition) is read with
+YOUTUBE_API_KEY or a connected channel's sign-in; without either, Wikipedia and RSS still work.
 No LLM anywhere in this file.
 """
-import json, math, os, random, re, time, urllib.parse, urllib.request
+import html, json, math, os, random, re, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
@@ -201,32 +202,64 @@ def competition_score(top_views):
     return round(clamp(100 - 20 * (math.log10(median + 1) - 2)), 1)
 
 
-def youtube_top_views(title, key):
-    def get(path, params):
-        req = urllib.request.Request(f"https://www.googleapis.com/youtube/v3/{path}?" + urllib.parse.urlencode(params),
-                                     headers={"x-goog-api-key": key})  # header, so the key never appears in an error URL
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return json.loads(r.read())
-    since = (date.today() - timedelta(days=90)).isoformat() + "T00:00:00Z"
-    found = get("search", {"part": "id", "q": title, "type": "video", "order": "viewCount", "publishedAfter": since, "maxResults": 10})
-    ids = [i["id"]["videoId"] for i in found.get("items", [])]
+_auth = [0.0, None]   # (checked at, request headers); a sign-in token lasts an hour
+
+
+def youtube_auth(c):
+    """Headers for Data API reads: the API key, else a connected channel's sign-in, else None."""
+    key = os.environ.get("YOUTUBE_API_KEY")
+    if key:
+        return {"x-goog-api-key": key}   # header, so the key never appears in an error URL
+    if time.time() - _auth[0] < 1800:
+        return _auth[1]
+    from publishing import YouTube
+    _auth[0], _auth[1] = time.time(), None
+    for (ref,) in c.execute("SELECT credential_ref FROM platform_accounts WHERE platform='youtube' ORDER BY id").fetchall():
+        try:
+            _auth[1] = {"Authorization": f"Bearer {YouTube().token({'credential_ref': ref})}"}
+            break
+        except Exception:
+            continue   # expired or not connected: the watchdog already alerts
+    return _auth[1]
+
+
+def youtube_get(path, params, auth):
+    req = urllib.request.Request(f"https://www.googleapis.com/youtube/v3/{path}?" + urllib.parse.urlencode(params), headers=auth)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read())
+
+
+def youtube_search(query, auth, days, **extra):
+    since = (date.today() - timedelta(days=days)).isoformat() + "T00:00:00Z"
+    return youtube_get("search", {"q": query, "type": "video", "order": "viewCount", "publishedAfter": since, **extra}, auth).get("items", [])
+
+
+def youtube_trending(query, auth):
+    """(title, link, published) of the most viewed English videos of the last two weeks matching the query."""
+    found = youtube_search(query, auth, 14, part="snippet", relevanceLanguage="en", maxResults=25)
+    return [(html.unescape(i["snippet"]["title"]), f"https://www.youtube.com/watch?v={i['id']['videoId']}",
+             date.fromisoformat(i["snippet"]["publishedAt"][:10])) for i in found]
+
+
+def youtube_top_views(title, auth):
+    ids = [i["id"]["videoId"] for i in youtube_search(title, auth, 90, part="id", maxResults=10)]
     if not ids:
         return []
-    return [int(i["statistics"].get("viewCount", 0)) for i in get("videos", {"part": "statistics", "id": ",".join(ids)})["items"]]
+    return [int(i["statistics"].get("viewCount", 0)) for i in youtube_get("videos", {"part": "statistics", "id": ",".join(ids)}, auth)["items"]]
 
 
 def competition(c, title):
-    """The competition component. Never fails research: no key, no quota or an outage all stay neutral."""
+    """The competition component. Never fails research: no sign-in, no quota or an outage all stay neutral."""
     neutral = lambda why: {"score": 50.0, "evidence": f"not measured: {why}", "measured": False}
-    key = os.environ.get("YOUTUBE_API_KEY")
-    if not key:
-        return neutral("needs YouTube Data API key")
+    auth = youtube_auth(c)
+    if not auth:
+        return neutral("connect a YouTube channel or set a Data API key")
     used = c.execute("SELECT count(*) FROM topics WHERE created_at > now() - interval '24 hours' "
                      "AND (score_breakdown->'components'->'competition'->>'measured')::boolean").fetchone()[0]
     if used >= COMPETITION_PER_DAY:
         return neutral("today's YouTube quota budget is used")
     try:
-        views = youtube_top_views(title, key)
+        views = youtube_top_views(title, auth)
     except Exception as e:
         return neutral(f"YouTube request failed ({type(e).__name__})")
     return {"score": competition_score(views), "measured": True,
@@ -268,11 +301,21 @@ def run(payload):
         for title, link, pub in rss_items(feed):
             if norm(title) not in known:
                 cands.append((title, "rss", None, link, pub))
+    youtube_note = None
+    categories = strat.get("wikipedia_categories", [])
+    with psycopg.connect(os.environ["DATABASE_URL"]) as c:
+        auth = youtube_auth(c)
+    if auth and categories:
+        try:   # 100 quota units per channel run
+            cands += [(t, "youtube", None, link, pub) for t, link, pub in youtube_trending("|".join(categories[:4]), auth)]
+        except Exception as e:
+            youtube_note = f"trending not read ({type(e).__name__})"
 
     excluded = [w.lower() for w in strat.get("excluded", [])]
     lengths = page_lengths([a for _, k, a, _, _ in cands if a])
     stats = {"channel": ch_id, "candidates": len(cands), "inserted": 0, "duplicates": 0, "excluded": 0, "no_data": 0, "by_class": {},
-             "fresh_articles": len(fresh), "pool_checked": len(pool), "above_audience_bar": len(ranked)}
+             "fresh_articles": len(fresh), "pool_checked": len(pool), "above_audience_bar": len(ranked),
+             "youtube": youtube_note or ("read" if auth else "not connected")}
 
     with psycopg.connect(os.environ["DATABASE_URL"]) as c:
         for cand in cands:
@@ -289,6 +332,17 @@ def run(payload):
 
 def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_title=None):
             title, kind, article, src, pub = cand
+            trending = None
+            if kind == "youtube":   # the topic is the encyclopedic subject, not the video's clickbait title
+                article = search_article(title)
+                if not article or LIST_ARTICLE.match(article) or not mapping_ok(title, article):
+                    stats["no_data"] += 1
+                    return
+                trending = src
+                if any(w in title.lower() for w in excluded):
+                    stats["excluded"] += 1
+                    return
+                title, src = article, f"https://en.wikipedia.org/wiki/{urllib.parse.quote(article.replace(' ', '_'))}"
             n = norm(title)
             hit = next((w for w in excluded if w in title.lower()), None)
             if hit:
@@ -302,8 +356,8 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_ti
                 article = search_article(title)
                 if article and not mapping_ok(title, article):
                     article = None  # wrong match would borrow someone else's demand; leave unmeasured
-                if article and article not in lengths:
-                    lengths.update(page_lengths([article]))
+            if article and article not in lengths:
+                lengths.update(page_lengths([article]))
             views = (views_by_title or {}).get(article) or (pageviews(article) if article else [])
             if not views:
                 stats["no_data"] += 1
@@ -316,8 +370,8 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_ti
                 "evergreen": {"score": 80.0 if kind == "wikipedia" else 40.0, "evidence": "encyclopedic subject" if kind == "wikipedia" else "news item", "measured": False},
                 "originality": {"score": round(100 * (1 - sim), 1), "evidence": f"max similarity to existing topics {sim:.2f}", "measured": True},
                 "feasibility": {"score": 70.0, "evidence": "default for explainer format", "measured": False},
-                "reliability": {"score": clamp(lengths.get(article, 0) / 1000) if kind == "wikipedia" else 70.0,
-                                "evidence": f"article length {lengths.get(article, 0):,} bytes" if kind == "wikipedia" else "curated publisher feed", "measured": kind == "wikipedia"},
+                "reliability": {"score": clamp(lengths.get(article, 0) / 1000) if kind != "rss" else 70.0,
+                                "evidence": f"article length {lengths.get(article, 0):,} bytes" if kind != "rss" else "curated publisher feed", "measured": kind != "rss"},
             }
             score = total(comps, cfg["weights"])
             cls = classify(score, cfg["thresholds"])
@@ -325,7 +379,7 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_ti
             tid = c.execute(
                 "INSERT INTO topics (channel_id, title, normalized, status, score, score_breakdown) VALUES (%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT (channel_id, normalized) DO NOTHING RETURNING id",
-                (ch_id, title, n, st, score, Jsonb({"class": cls, "components": comps, "source": kind, "article": article}))).fetchone()
+                (ch_id, title, n, st, score, Jsonb({"class": cls, "components": comps, "source": kind, "article": article, "trending_video": trending}))).fetchone()
             if not tid:
                 stats["duplicates"] += 1
                 return

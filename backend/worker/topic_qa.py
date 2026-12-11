@@ -20,7 +20,7 @@ def check(title, breakdown, n_sources, rules):
     hit = lambda terms: [w for w in terms if any(x == w or (len(w) >= 6 and x.startswith(w)) for x in words)]
     checks = {
         "clear_audience": comps.get("demand", {}).get("score", 0) >= rules["min_demand_score"],
-        "enough_material": n_sources >= 2 or (breakdown.get("source") == "wikipedia"
+        "enough_material": n_sources >= 2 or (breakdown.get("source") in ("wikipedia", "youtube")
                                               and _bytes(comps) >= rules["min_article_bytes"]),
         "not_sensitive": not hit(rules["sensitive"]),
         "advertiser_friendly": not hit(rules["not_advertiser_friendly"]),
