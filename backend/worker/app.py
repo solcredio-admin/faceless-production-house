@@ -516,10 +516,11 @@ def set_mac_render(b: MacRender):
                   "updated_at=now()", (Jsonb({"enabled": b.enabled}),))
         curated.event(c, b.actor, "settings", "mac_render", "mac_render_on" if b.enabled else "mac_render_off")
         if not b.enabled:
-            # Disconnect now: hand the Mac's running jobs back (its next heartbeat is refused and it stops) and forget it.
+            # Disconnect now: hand the Mac's running jobs back (its next heartbeat is refused and it stops). Its row stays,
+            # marked switched off by an epoch heartbeat, so the office keeps its room and the watchdog does not call it dead.
             c.execute("UPDATE jobs SET status='queued', worker=NULL, attempts=greatest(attempts-1, 0), run_after=now() "
                       "WHERE status='running' AND worker IN (SELECT name FROM workers WHERE host<>%s)", (HOST,))
-            c.execute("DELETE FROM workers WHERE host<>%s AND kind<>'archive'", (HOST,))
+            c.execute("UPDATE workers SET state='idle', current_job=NULL, heartbeat_at='epoch' WHERE host<>%s AND kind<>'archive'", (HOST,))
         return mac_state(c)
 app.include_router(curated_api.router(pool, auth))
 
@@ -1163,7 +1164,7 @@ def notify_test():
 def workers():
     with pool.connection() as c:
         rows = c.execute(
-            "SELECT w.name, w.kind, w.host, CASE WHEN w.heartbeat_at < now() - interval '90 seconds' THEN 'down' ELSE w.state END, "
+            "SELECT w.name, w.kind, w.host, CASE WHEN w.heartbeat_at = 'epoch' THEN 'off' WHEN w.heartbeat_at < now() - interval '90 seconds' THEN 'down' ELSE w.state END, "
             "w.current_job, w.heartbeat_at, j.kind, coalesce(j.payload->>'production_id', j.payload->>'channel_id', j.payload->>'publication_id'), "
             # emotion signals: how long the current job has run, how the last one ended and when, and the queue for this worker's kinds
             "extract(epoch FROM now() - j.started_at)::int, lj.status, extract(epoch FROM now() - lj.finished_at)::int, "
