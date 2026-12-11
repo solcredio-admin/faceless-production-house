@@ -172,7 +172,8 @@ production that has a style. Each style's `look` (style.json) decides how:
 
 Subjects (globe, city, coins, rocket, clock, water, mountains, trees, people, gears, light bulb, shield, heart,
 computer screen, and three abstract ones) are picked from the words in each scene and the topic title
-(`backend/worker/subjects.py`); a scene with no matching word keeps the video's theme. Productions without a style keep using stock footage.
+(`backend/worker/subjects.py`); a scene with no matching word keeps the video's theme, and small props of that theme float through the other
+sets. Each video gets its own layout, colour swap, density and camera angle (seeded by the production id). Productions without a style keep using stock footage.
 The server never renders Blender scenes: with the Mac off or its dashboard switch off, they wait. Update the Mac
 checkout the worker runs from **before** switching it on.
 

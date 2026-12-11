@@ -157,7 +157,7 @@ def city(s, rng):
     floor(s)
     for x in range(-4, 5):
         for y in range(-3, 7):
-            if abs(x) < 1 and y < 1:
+            if (abs(x) < 1 and y < 1) or rng.random() > D:
                 continue
             h = rng.uniform(1.0, 4.5) + max(y, 0) * 0.4
             at = (x * 1.5, y * 1.5, 0)
@@ -174,7 +174,7 @@ def coins(s, rng):
     floor(s)
     gold = ("#f2c14e", "#e0a526", "#ffd97a")
     for i, (x, y, n) in enumerate(((-2.6, 0.5, 9), (0, 1.5, 15), (2.6, 0, 6), (-1.2, -2, 3), (1.8, 3.5, 11))):
-        for k in range(n):
+        for k in range(max(2, round(n * rng.uniform(0.5, 1.2) * (0.6 + D * 0.5)))):
             def drop(obj, t, u, at, size, turn, start=0.08 * k + 0.1 * i):
                 p = min(max((t - start) / 0.45, 0), 1)
                 obj.location = (at.x, at.y, at.z + (1 - p * p) * 9)
@@ -261,7 +261,7 @@ def trees(s, rng):
     floor(s, mix("#4f7c59", BG, 0.35))
     for i in range(45):
         x, y = rng.uniform(-7, 7), rng.uniform(-2.5, 10)
-        if abs(x) < 1.2 and y < 1:
+        if (abs(x) < 1.2 and y < 1) or rng.random() > D + 0.1:
             continue
         h = rng.uniform(1.4, 3.2)
         def sway(obj, t, u, at, size, turn, phase=rng.uniform(0, TAU)):
@@ -278,7 +278,7 @@ def trees(s, rng):
 def people(s, rng):
     floor(s)
     spots = [(x * 1.6 + (y % 2) * 0.8, y * 1.7) for x in range(-3, 3) for y in range(0, 5)]
-    for i, (x, y) in enumerate([(0, -1.5)] + spots):
+    for i, (x, y) in enumerate([(0, -1.5)] + [p for p in spots if rng.random() < D + 0.15]):
         color = ACCENT if i == 0 else rng.choice((SECOND, mix(SECOND, TEXT, 0.4), mix(SECOND, BG, 0.2)))
         hop = bob(0.14, 3.2, rng.uniform(0, TAU))
         k = 1.35 if i == 0 else 1.0
@@ -424,22 +424,49 @@ def screen(s, rng):
               (0.4, 0.4, 0.4), (rng.random(), rng.random(), 0), glow=1.2, move=bob(0.5, rng.uniform(1, 2.5), rng.uniform(0, TAU)))
 
 
+PROPS = {"coins": ("cylinder", "#f2c14e", (0.7, 0.7, 0.1)), "globe": ("ball", SECOND, (0.55, 0.55, 0.55)),
+         "city": ("cube", SECOND, (0.45, 0.45, 0.9)), "rocket": ("cone", ACCENT, (0.4, 0.4, 0.9)),
+         "clock": ("ring", TEXT, (1.0, 1.0, 1.0)), "water": ("ball", SECOND, (0.5, 0.5, 0.5)),
+         "mountains": ("cone", SECOND, (0.7, 0.7, 0.8)), "trees": ("cone", "#2f7d4f", (0.6, 0.6, 0.9)),
+         "people": ("ball", TEXT, (0.45, 0.45, 0.45)), "gears": ("ring", SECOND, (1.1, 1.1, 1.1)),
+         "bulb": ("ball", ACCENT, (0.5, 0.5, 0.5)), "shield": ("cube", SECOND, (0.55, 0.15, 0.7)),
+         "heart": ("ball", ACCENT, (0.5, 0.4, 0.5)), "screen": ("cube", SECOND, (0.7, 0.1, 0.5))}
+
+
+def props(s, theme, rng):
+    """A few small pieces of the video's theme floating through any other set, so every scene reads as on topic."""
+    kind, color, size = PROPS[theme]
+    for _ in range(9):
+        s.add(kind, color, (rng.uniform(-6, 6), rng.uniform(-3, 2), rng.uniform(1.5, 10)), size,
+              (rng.random() * 2, rng.random() * 2, 0), glow=0.6 if theme in ("bulb", "heart") else 0.0,
+              move=orbit(rng.uniform(5, 9), rng.uniform(0.15, 0.4) * rng.choice((-1, 1)), rng.uniform(0, TAU), rng.uniform(1.5, 10)) if theme in ("globe", "clock", "gears") else bob(0.7, rng.uniform(0.8, 2), rng.uniform(0, TAU)))
+
+
 BUILD = {"globe": globe, "city": city, "coins": coins, "rocket": rocket, "clock": clock, "water": water,
          "mountains": mountains, "trees": trees, "people": people, "orbit": orbits, "blocks": blocks, "tunnel": tunnel,
          "gears": gears, "bulb": bulb, "shield": shield, "heart": heart, "screen": screen}
 
-ROLES = {"text": TEXT, "accent": ACCENT, "secondary": SECOND, "dots": mix(BG, TEXT, 0.22)}
-sets = []
+SEED, THEME = plan.get("seed", 0), plan.get("theme")
+BASE = (ACCENT, SECOND)
+sets, VARY = [], []
 for i, sc in enumerate(plan["scenes"]):
     s = Set(f"s{i}")
-    subject, rng = sc.get("subject", "orbit"), random.Random(f"{sc.get('subject')}-{i}")
+    subject, rng = sc.get("subject", "orbit"), random.Random(f"{SEED}-{sc.get('subject')}-{i}")
+    var = random.Random(f"{SEED}-vary-{i}")  # same words in another video still look different
+    D = var.uniform(0.55, 1.0)  # how full the set is
+    VARY.append({"yaw": var.uniform(-0.3, 0.3), "height": var.uniform(-1.0, 2.0), "dist": var.uniform(-2.0, 3.0)})
+    ACCENT, SECOND = BASE[::-1] if var.random() < 0.35 else BASE
+    ROLES = {"text": TEXT, "accent": ACCENT, "secondary": SECOND, "dots": mix(BG, TEXT, 0.22)}
     if LOOK == "marker":
         looks.marker(s, subject, rng, lambda role: material(ROLES[role]))
     else:
         BUILD[subject](s, rng)
         if LOOK == "blocks":
             looks.blocks_backdrop(s, rng, lambda kind, role, at, size, move: s.add(kind, ROLES[role], at, size, move=move))
+        if THEME in PROPS and THEME != subject:
+            props(s, THEME, rng)
     sets.append(s)
+ACCENT, SECOND = BASE
 
 world = bpy.data.worlds.new("w")
 scene.world = world
@@ -459,15 +486,15 @@ scene.collection.objects.link(cam)
 scene.camera = cam
 
 
-def aim(move, u):
-    """Every shot drifts, so nothing sits still; the style's camera move decides how."""
-    yaw, dist, height = -0.12 + 0.24 * u, 19.0, 7.0
+def aim(move, u, vary):
+    """Every shot drifts, so nothing sits still; the style's camera move decides how. `vary` is this scene's own angle."""
+    yaw, dist, height = vary["yaw"] - 0.12 + 0.24 * u, 19.0 + vary["dist"], 7.0 + vary["height"]
     if move == "orbit":
-        yaw = -0.5 + u
+        yaw = vary["yaw"] - 0.5 + u
     elif move == "push-in":
-        dist = 21 - 5 * u
+        dist = 21 + vary["dist"] - 5 * u
     elif move == "pull-out":
-        dist = 16 + 5 * u
+        dist = 16 + vary["dist"] + 5 * u
     elif move in ("pan-left", "pan-right"):
         yaw = (0.3 - 0.6 * u) * (1 if move == "pan-left" else -1)
     if LOOK != "3d":
@@ -516,6 +543,6 @@ for n in range(1, count + 1):
     t = time_s - sc["start"]
     u = min(max(t / max(sc["end"] - sc["start"], 0.1), 0), 1)
     sets[i].pose(t, u)
-    aim(sc["camera"], u)
+    aim(sc["camera"], u, VARY[i])
     r.filepath = str(Path(job["frames_dir"]) / f"{n:05d}.jpg")
     bpy.ops.render.render(write_still=True)

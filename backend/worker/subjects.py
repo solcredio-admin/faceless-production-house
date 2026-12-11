@@ -35,6 +35,13 @@ def _words(text):
 VOCAB = {name: {_stem(w) for w in words.split()} for name, words in WORDS.items()}
 
 
+def theme(scenes, topic=""):
+    """The set that best sums up the whole video, or None."""
+    title, whole = _words(topic), _words(" ".join(x.get("narration", "") for x in scenes))
+    score, name = max((3 * len(title & v) + len(whole & v), n) for n, v in VOCAB.items())
+    return name if score > 0 else None
+
+
 def for_scenes(scenes, topic=""):
     """One set name per scene. A scene's own words count most, the topic title and the whole script keep the video on theme,
     and neighbours never repeat when another set fits."""

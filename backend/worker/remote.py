@@ -64,6 +64,7 @@ def render_inputs(c, pid):
         topic = c.execute("SELECT t.title FROM productions p JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()[0]
         for scene, subject in zip(plan["scenes"], subjects.for_scenes(board["scenes"], topic)):
             scene["subject"] = subject
+        plan["seed"], plan["theme"] = pid, subjects.theme(board["scenes"], topic)  # seed: this video's own variation
     return {"production_id": pid, "style_id": style_id, "visuals": "blender" if blender else "stock", "render": cfg, "brand": strategy["brand"], "storyboard": board,
             "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
             "music": file_ref(c, pid, "music"), "sfx": cues, "motion_plan": plan}

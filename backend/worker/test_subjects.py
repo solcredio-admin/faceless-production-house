@@ -21,6 +21,11 @@ class Pick(unittest.TestCase):
     def test_nothing_matches_is_abstract(self):
         self.assertIn(subjects.for_scenes([{"narration": "Hmm."}])[0], subjects.ABSTRACT)
 
+    def test_theme_follows_the_topic(self):
+        scenes = [{"narration": "A bank lost money."}, {"narration": "Nobody noticed."}]
+        self.assertEqual(subjects.theme(scenes, "Where did the money go"), "coins")
+        self.assertIsNone(subjects.theme([{"narration": "Hmm."}], ""))
+
     def test_every_set_has_words_and_a_builder(self):
         for name in subjects.WORDS:
             self.assertTrue(subjects.VOCAB[name])
