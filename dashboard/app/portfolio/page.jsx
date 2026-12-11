@@ -49,8 +49,8 @@ export default async function Portfolio() {
       <section className="panel">
         <h2>Uploaded videos</h2>
         {pub.length ? (
-          <div className="scroll">
-            <table className="users">
+          <div className="scroll" tabIndex={0} role="region" aria-label="Uploaded videos table">
+            <table className="users num">
               <thead><tr><th>Video</th><th>Channel</th><th>Where</th><th>Status</th><th>When</th><th>Views</th><th>Likes</th><th>Avg viewed</th><th>Est. revenue</th><th>Score</th></tr></thead>
               <tbody>
                 {pub.map((p) => {

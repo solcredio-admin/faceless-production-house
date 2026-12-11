@@ -8,5 +8,5 @@ export default function ThemeToggle() {
     root.dataset.theme = next;
     document.cookie = `theme=${next}; path=/; max-age=31536000; samesite=lax`;   // read by the layout, so pages load in the right theme
   }
-  return <button type="button" className="link theme" onClick={toggle} title="Light / dark">Night mode (◐)</button>;
+  return <button type="button" className="link theme" onClick={toggle} >Switch theme</button>;
 }

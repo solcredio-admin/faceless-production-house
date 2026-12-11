@@ -37,6 +37,15 @@ export default async function RootLayout({ children }) {
             {admin && <NavLink href="/accounts">Accounts</NavLink>}
             {user && <NavLink href="/review">Review</NavLink>}
           </nav>
+          {user && (
+            <div className="nav-drop">
+              <UserMenu id="nav-menu" side="left" label="Sections" name={<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}>
+                {admin && <NavLink href="/portfolio">Overview</NavLink>}
+                {admin && <NavLink href="/accounts">Accounts</NavLink>}
+                <NavLink href="/review">Review</NavLink>
+              </UserMenu>
+            </div>
+          )}
           <Link href={admin ? "/" : "/review"} className="mark" aria-label="Faceless Production House, home"><Logo /></Link>
           <nav className="corner right" aria-label="Account">
             {user && (
