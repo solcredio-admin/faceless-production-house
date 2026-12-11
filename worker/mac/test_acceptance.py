@@ -169,7 +169,7 @@ class Harness(unittest.TestCase):
         cls.addClassCleanup(subprocess.run, [PG_BIN / "pg_ctl", "-D", data, "-m", "immediate", "stop"], capture_output=True)
         cls.db_url, cls.url = f"postgresql://fph@127.0.0.1:{pg_port}/postgres", f"http://127.0.0.1:{api_port}"
         env.update(DATABASE_URL=cls.db_url, WORKER_TOKEN=TOKEN, WORKER_HOST="test-vm", MEDIA_URL=fake_url, FAKE_URL=fake_url,
-                   FAKE_SPEECH=str(speech), PYTHONPATH=str(stubs), PIXABAY_API_KEY="stand-in", REMOTE_KINDS=cls.remote,
+                   FAKE_SPEECH=str(speech), PYTHONPATH=str(stubs), PIXABAY_API_KEY="stand-in",
                    MIGRATIONS_DIR=str(REPO / "database/migrations"), WORK_DIR=str(cls.work),
                    WORKER_KINDS="start_production:1,script:1,storyboard:1,tts+subtitles:1,assets:1,animate:1,render:1,"
                                 "video_qa+metadata+bot_review:1,playback_check:1,schedule+publish+verify:1", **cls.env_extra)
@@ -187,6 +187,8 @@ class Harness(unittest.TestCase):
                 time.sleep(0.2)
         with psycopg.connect(cls.db_url) as c:
             c.execute("UPDATE channels SET status='paused'")
+            if not cls.remote:  # the "Mac renderer" switch: on unless switched off
+                c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', '{\"enabled\": false}')")
             c.execute("UPDATE settings SET value = value || %s::jsonb WHERE key='content'", (json.dumps(
                 {"short": {"min_words": 30, "max_words": 90, "target_words": 55}, "edit_decisions": True, "edit_llm": "writer"}),))
             c.execute("UPDATE settings SET value = value || '{\"enabled\": false}' WHERE key='review_bot'")
@@ -229,7 +231,8 @@ class Harness(unittest.TestCase):
         nas = self.tmp / "nas"
         nas.mkdir(exist_ok=True)
         return {**self.env, "WORKER_URL": self.url, "NAS_STAGING_DIR": str(nas), "WORK_DIR": str(self.tmp / "mac-work"),
-                "WORKER_NAME": "accept-mac", "PYTHONPATH": ""}
+                "WORKER_NAME": "accept-mac", "PYTHONPATH": "", "STAGING_IS_LOCAL": "0",
+                "RENDER_ENCODER": "libx264"}  # not this Mac's own .env
 
     def mac_render(self):
         run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=self.mac_env(), capture_output=True,
@@ -278,7 +281,7 @@ class A_MacPathThenRevision(Harness):
         self.assertEqual(worked, ["animate", "render", "video_qa", "playback_check"], ran)
         self.assertIn(("metadata", "inputs unchanged"), ran)
         changed = {k for k, v in versions().items() if v != before.get(k)}
-        self.assertEqual(changed, {"storyboard", "motion", "render"})
+        self.assertEqual(changed, {"storyboard", "motion", "render", "thumbnail"})
         moved = json.loads(Path(self.rows("SELECT path FROM artifacts WHERE kind='storyboard' ORDER BY version DESC LIMIT 1")[0][0]).read_text())
         self.assertEqual([c["at_s"] for s in moved["scenes"] for c in s["motion"]["count_ups"]], [new])
         self.assertEqual(self.rows("SELECT count(*) FROM events WHERE action='revision'")[0][0], 1)
@@ -305,7 +308,7 @@ class B_MacGoesOffline(Harness):
         lost = time.time()
         self.run_until(lambda: self.statuses() == ["awaiting_review"], 10, "fallback")
         status, worker, attempts = self.rows("SELECT status, worker, attempts FROM jobs WHERE kind='render'")[0]
-        self.assertEqual((status, worker, attempts), ("done", "test-vm-render-fallback", 2))
+        self.assertEqual((status, worker, attempts), ("done", "test-vm-render-0", 2))  # the server's own render runner takes over
         self.assertIsNone(self.rows("SELECT style FROM productions")[0][0], "the fallback renderer credits no style")
         print(f"\n  test 2: Mac killed mid-render; {worker} finished it, in review {time.time() - lost:.0f} s after the kill")
 

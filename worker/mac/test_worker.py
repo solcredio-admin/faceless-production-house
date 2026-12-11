@@ -38,12 +38,14 @@ class Beats(unittest.TestCase):
     def test_beats_repeatedly_and_notices_a_taken_job(self):
         api = rw.Api({**CFG})
         taken = urllib.error.HTTPError("u", 409, "gone", {}, None)
-        with mock.patch.object(api, "json", side_effect=[{}, {}, taken, taken, taken, taken, taken, taken]) as call:
+        with mock.patch.object(api, "json", side_effect=[{}, {}, taken, taken, taken, taken, taken, taken]) as call, \
+             mock.patch.object(rw.subprocess, "run") as stop_children:
             beat = rw.Heartbeat(api, 7, interval=0.01)
             beat.start()
             self.assertTrue(beat.lost.wait(2))
             beat.done.set()
             beat.join(2)
+        self.assertEqual(stop_children.call_args.args[0][:2], ["pkill", "-P"])
         self.assertGreaterEqual(call.call_count, 3)
         with self.assertRaisesRegex(RuntimeError, "took this job back"):
             beat.check()

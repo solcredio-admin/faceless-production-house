@@ -65,7 +65,7 @@ class EndToEnd(unittest.TestCase):
         self.url = f"http://127.0.0.1:{api_port}"
         self.api_log = self.tmp / "api.log"
         env.update(DATABASE_URL=self.db_url, WORKER_TOKEN=TOKEN, WORKER_HOST="test-vm", MEDIA_URL="http://127.0.0.1:9",
-                   WORKER_KINDS="render:1,video_qa:1", REMOTE_KINDS="render",  # render must NOT run on the "VM"
+                   WORKER_KINDS="render:1,video_qa:1",  # the switch is on by default: render must NOT run on the "VM"
                    MIGRATIONS_DIR=str(REPO / "database/migrations"), WORK_DIR=str(self.tmp / "vm-work"))
         self.env = env
         with self.api_log.open("w") as log:

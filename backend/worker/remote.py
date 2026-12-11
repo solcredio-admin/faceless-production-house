@@ -62,7 +62,7 @@ def render_inputs(c, pid):
             "music": file_ref(c, pid, "music"), "sfx": cues, "motion_plan": build_plan(style_id, board, words, audio_s)}
 
 
-def router(pool, auth, claim, finish, set_worker, remote_kinds):
+def router(pool, auth, claim, finish, set_worker, mac_renders):
     api = APIRouter(prefix="/remote", dependencies=[Depends(auth)])
 
     def owned(c, job_id, worker):
@@ -75,10 +75,13 @@ def router(pool, auth, claim, finish, set_worker, remote_kinds):
 
     @api.post("/claim")
     def claim_job(w: Worker):
-        # the storyboard always runs remotely (there is no API key on the server); rendering only when REMOTE_KINDS says so
-        kinds = [k for k in w.kinds if k == "curated_storyboard" or (k == "render" and "render" in remote_kinds)]
+        with pool.connection() as c:
+            on = mac_renders(c)
+        if not on:
+            return {"job": None, "off": True}  # switched off in the dashboard: nothing, and not listed as a worker
+        kinds = [k for k in w.kinds if k in ("render", "curated_storyboard")]
         if not kinds:
-            raise HTTPException(409, "remote rendering is not enabled (REMOTE_KINDS)")
+            raise HTTPException(422, "no kind this API hands out")
         job = claim(w.worker, "+".join(kinds), w.host)
         return {"job": job}
 

@@ -431,3 +431,8 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 
 .legal { max-width: 44rem; }
 .legal h2 { margin-top: 2rem; }
+
+/* Mac renderer switch in the header */
+.mac-toggle { display: inline-flex; align-items: center; gap: .4rem; font: inherit; font-size: .85rem; background: none; border: 1px solid var(--line); border-radius: 999px; padding: .25rem .7rem; color: inherit; cursor: pointer; white-space: nowrap; }
+.mac-toggle .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--line); }
+.mac-toggle[aria-checked="true"] .dot { background: #3d9b73; }

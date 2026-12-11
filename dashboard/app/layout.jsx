@@ -1,6 +1,7 @@
 import { Geist } from "next/font/google";
 import Link from "next/link";
 import { currentUser, isPublicHost } from "../lib/session";
+import MacToggle from "./MacToggle";
 import NavLink from "./NavLink";
 import SignOut from "./SignOut";
 import "./globals.css";
@@ -28,6 +29,7 @@ export default async function RootLayout({ children }) {
           </nav>
           <Link href={admin ? "/" : "/review"} className="mark">The<br />Faceless<br />Production House</Link>
           <nav className="corner right" aria-label="Account">
+            {admin && <MacToggle />}
             {admin && <NavLink href="/build">Build</NavLink>}
             {admin && <NavLink href="/users">Users</NavLink>}
             {user && <NavLink href="/account">{user.username}</NavLink>}

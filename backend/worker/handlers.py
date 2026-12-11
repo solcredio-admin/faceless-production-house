@@ -47,10 +47,6 @@ def _bot_review(payload):
     return _lazy("review_bot", "review")(payload)
 
 
-def _on_the_mac(payload):
-    raise RuntimeError("curated_storyboard runs on the Mac worker (Claude Code login), not on the server")
-
-
 def _lazy(module, fn, stage=None):
     def run(payload):
         if stage:  # during a revision, a stage with unchanged inputs does not run again
@@ -70,7 +66,7 @@ REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "t
             "playback_check": _lazy("render", "playback_check"), "animate": _lazy("animate", "animate", "animate"),
             "bot_review": _bot_review,
             "ingest": _lazy("curated_stages", "ingest"), "transcribe": _lazy("curated_stages", "transcribe"),
-            "detect": _lazy("curated_stages", "detect"), "curated_storyboard": _on_the_mac,
+            "detect": _lazy("curated_stages", "detect"), "curated_storyboard": _lazy("curated_stages", "server_storyboard"),
             "schedule": _lazy("publishing", "schedule"), "publish": _lazy("publishing", "publish"), "verify": _lazy("publishing", "verify"),
             "analytics": _lazy("analytics", "collect"), "portfolio": _lazy("analytics", "portfolio"),
             "watchdog": _lazy("ops", "watchdog"), "report": _lazy("ops", "report")}

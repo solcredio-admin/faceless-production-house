@@ -10,10 +10,12 @@ Upload page (8 MB chunks, resumable, sha256 checked) or a file copied into `cura
 
 - Video: ingest -> transcribe -> detect -> storyboard (Claude, on the Mac) -> assets -> render -> video_qa -> metadata -> review.
 - Script: the normal storyboard/voice/footage pipeline; no LLM script step, no fact check, labelled human-supplied.
+- "Mac" switch (site header, on by default): off disconnects the Mac completely and emeruth does everything.
+  Your own videos then get a rule-based edit (retakes and pauses cut, words unchanged) and plain text instead of Blender.
 - Claude gets text and timings only. It answers with word indexes, so it cannot add or rewrite words.
 - Nothing under `curated/` is overwritten or deleted by FPHouse.
 - `niches` and `niche_accounts` are database views over `channels` and `platform_accounts`, so CH01 to CH04 keep their settings.
-- Captions are ASS (libass). When the Mac renders (`REMOTE_KINDS=render`), the style's Blender layer draws the hook,
+- Captions are ASS (libass). When the Mac renders (the "Mac" switch in the site header), the style's Blender layer draws the hook,
   count-ups, callouts and transitions over the speaker. The server's fallback renderer draws them as plain ASS text.
 - No style here has a HyperFrames engine.
 
@@ -33,8 +35,8 @@ ffprobe/ffmpeg read the upload only inside the `sandbox` service: no network, re
    runs at worker start; take a database backup first.
 4. The first transcription downloads the faster-whisper `base` model (about 150 MB) into `/models/hf`.
 5. Mac worker (required for the storyboard step): mount the FPHouse staging share, create `worker/mac/.env`, run
-   `worker/mac/install_agent.py`, and check `claude` is signed in. Set `REMOTE_KINDS=render` on emeruth only if the Mac
-   should also render.
+   `worker/mac/install_agent.py`, and check `claude` is signed in. Use the "Mac" switch in the site header to let
+   the Mac render, and turn it off when you need the computer.
 6. Traefik body limit, below.
 
 ## Traefik diff (not applied)

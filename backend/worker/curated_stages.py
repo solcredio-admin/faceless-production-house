@@ -228,7 +228,34 @@ def timeline(words, kept, silences):
     return segments, out, round(clock, 3)
 
 
-def apply_storyboard(c, pid, text):
+def rules_storyboard(words, false_starts):
+    """The edit when the Mac (and so Claude) is not available: everything except retakes, the first sentence as the
+    headline, figures as callouts. Pauses are cut by timeline() as usual. Pure."""
+    dropped = {i for a, b in false_starts for i in range(a, b + 1)}
+    keep = []
+    for i in range(len(words)):
+        if i not in dropped:
+            if keep and keep[-1]["last"] == i - 1:
+                keep[-1]["last"] = i
+            else:
+                keep.append({"first": i, "last": i})
+    hook = next((a, b) for a, b in sentence_spans(words) if not dropped & set(range(a, b + 1)))
+    callouts = [{"first": i, "last": i} for i, w in enumerate(words) if i not in dropped and re.search(r"\d", w["w"])]
+    return {"keep": keep, "hook": {"first": hook[0], "last": hook[1]}, "emphasis": [], "callouts": callouts[:8],
+            "caption_style": "karaoke", "broll": []}
+
+
+def server_storyboard(payload):
+    pid = payload["production_id"]
+    with db() as c:
+        if c.execute("SELECT status FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()[0] != "storyboard":
+            return {"production_id": pid, "skipped": "not waiting for a storyboard"}
+        words = json.loads(latest(c, pid, "transcript")[0].read_text())["words"]
+        found = json.loads(latest(c, pid, "detect")[0].read_text())
+        return apply_storyboard(c, pid, json.dumps(rules_storyboard(words, found["false_starts"])), by="rules")
+
+
+def apply_storyboard(c, pid, text, by="claude"):
     import speech  # numpy: only the VM needs it
     transcript = json.loads(latest(c, pid, "transcript")[0].read_text())
     words = transcript["words"]
@@ -239,7 +266,7 @@ def apply_storyboard(c, pid, text):
         raise ValueError("almost nothing is kept")
     span = lambda a, b: [new[i] for i in range(a, b + 1)]
     h = reply["hook"]
-    board = {"production_id": pid, "version": "curated-1", "segments": segments, "duration_s": total,
+    board = {"production_id": pid, "version": "curated-1", "edited_by": by, "segments": segments, "duration_s": total,
              "caption_style": reply["caption_style"],
              "hook": {"text": " ".join(w["w"] for w in span(h["first"], h["last"])), "start": new[h["first"]]["s"]},
              "emphasis": [new[i]["s"] for i in reply["emphasis"]],
@@ -480,6 +507,10 @@ def video_qa(payload):
         transcript = c.execute("SELECT meta->'warnings' FROM artifacts WHERE production_id=%s AND kind='transcript' ORDER BY version DESC LIMIT 1",
                                (pid,)).fetchone()
         warnings = warnings_for(m, cfg, source and source[0]) + (transcript[0] if transcript else [])
+        if c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "video" \
+                and json.loads(latest(c, pid, "storyboard")[0].read_text()).get("edited_by") == "rules":
+            warnings.append("Edited by simple server rules because the Mac renderer was off or away. "
+                            "For Claude's edit, switch it on and choose Revise.")
         render_id = c.execute("SELECT id FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]
         c.execute("INSERT INTO qa_reports (production_id, render_artifact, passed, score, checks) VALUES (%s,%s,true,%s,%s)",
                   (pid, render_id, 100 if not warnings else 80,

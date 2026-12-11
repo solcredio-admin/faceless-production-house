@@ -33,17 +33,13 @@ if not any("bot_review" in group.split("+") for group in KINDS):
         KINDS[f"{heavy}+bot_review"] = KINDS.pop(heavy)
     else:
         KINDS["bot_review"] = 1
-# Kinds executed by a remote worker over the API (the Mac renderer): the feeder queues them, no local runner claims them.
-REMOTE = {k for k in os.environ.get("REMOTE_KINDS", "").split(",") if k}
-if REMOTE - {"render"}:
-    raise RuntimeError(f"REMOTE_KINDS only supports 'render', not {sorted(REMOTE - {'render'})}")
-KINDS = {local: n for group, n in KINDS.items() if (local := "+".join(k for k in group.split("+") if k not in REMOTE))}
+# While the dashboard's "Mac renderer" switch is on, these go to the Mac; the server takes them back when it is off.
+MAC_KINDS = ("render", "curated_storyboard")
 ENABLED = {k for group in KINDS for k in group.split("+")}
 # Curated stages get their own runner (even when WORKER_KINDS predates them), so a long upload never delays CH videos.
 if "ingest" not in ENABLED:
-    KINDS["ingest+transcribe+detect"] = 1
-    ENABLED |= {"ingest", "transcribe", "detect"}
-ALWAYS_REMOTE = {"curated_storyboard"}  # Claude runs through the Mac's own login
+    KINDS["ingest+transcribe+detect+curated_storyboard"] = 1
+    ENABLED |= {"ingest", "transcribe", "detect", "curated_storyboard"}
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
@@ -169,10 +165,35 @@ def claim_if_remote_away(name, kind):
     return claim(name, kind) if needed else None
 
 
+def mac_renders(c):
+    """The 'Mac renderer' switch in the dashboard. On until it is switched off."""
+    row = c.execute("SELECT value->>'enabled' FROM settings WHERE key='mac_render'").fetchone()
+    return not row or row[0] == "true"
+
+
+def claim_local(name, group):
+    """The server's own runners. Switched on: leave MAC_KINDS to the Mac unless it has been away FALLBACK_MIN.
+    Switched off: do everything here."""
+    kinds = group.split("+")
+    if shared := [k for k in kinds if k in MAC_KINDS]:
+        with pool.connection() as c:
+            on = mac_renders(c)
+        if on:
+            for kind in shared:
+                if FALLBACK_MIN > 0 and (job := claim_if_remote_away(name, kind)):
+                    return job
+                kinds.remove(kind)
+            if not kinds:
+                with pool.connection() as c:
+                    set_worker(c, name, group, "idle")  # still alive: the watchdog watches this heartbeat
+                return None
+    return claim(name, "+".join(kinds))
+
+
 def runner(name, kind, stop, take=None):
     while not stop.is_set():
         try:
-            job = (take or claim)(name, kind)
+            job = (take or claim_local)(name, kind)
             if job:
                 run_job(name, job)
                 continue
@@ -376,7 +397,7 @@ def feed_once():
         heal(c)
         reset_stalled(c)
         for kind, sql in STAGES:
-            if kind not in ENABLED | REMOTE | ALWAYS_REMOTE:
+            if kind not in ENABLED | set(MAC_KINDS):
                 continue  # stage not enabled on this worker
             for (payload,) in c.execute(sql).fetchall():
                 # A dead production stage is not re-queued as is; heal() reworks or fails it.
@@ -427,8 +448,6 @@ def startup():
     for kind, n in KINDS.items():
         for i in range(n):
             threading.Thread(target=runner, args=(f"{HOST}-{kind.replace('+', '-')}-{i}", kind, stop), daemon=True).start()
-    if "render" in REMOTE and FALLBACK_MIN > 0:
-        threading.Thread(target=runner, args=(f"{HOST}-render-fallback", "render", stop, claim_if_remote_away), daemon=True).start()
     threading.Thread(target=reaper, args=(stop,), daemon=True).start()
     threading.Thread(target=feeder, args=(stop,), daemon=True).start()
 
@@ -467,7 +486,38 @@ def health():
     return {"ok": True, "kinds": KINDS}
 
 
-app.include_router(remote.router(pool, auth, claim, finish, set_worker, REMOTE))
+app.include_router(remote.router(pool, auth, claim, finish, set_worker, mac_renders))
+
+
+class MacRender(BaseModel):
+    enabled: bool
+    actor: str = Field(min_length=1, max_length=100)
+
+
+def mac_state(c):
+    online, busy = c.execute("SELECT count(*) > 0, count(current_job) > 0 FROM workers WHERE host<>%s AND kind<>'archive' "
+                             "AND heartbeat_at > now() - interval '1 minute'", (HOST,)).fetchone()
+    return {"enabled": mac_renders(c), "online": online, "busy": busy}
+
+
+@app.get("/mac-render", dependencies=[Depends(auth)])
+def mac_render():
+    with pool.connection() as c:
+        return mac_state(c)
+
+
+@app.post("/mac-render", dependencies=[Depends(auth)])
+def set_mac_render(b: MacRender):
+    with pool.connection() as c:
+        c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, "
+                  "updated_at=now()", (Jsonb({"enabled": b.enabled}),))
+        curated.event(c, b.actor, "settings", "mac_render", "mac_render_on" if b.enabled else "mac_render_off")
+        if not b.enabled:
+            # Disconnect now: hand the Mac's running jobs back (its next heartbeat is refused and it stops) and forget it.
+            c.execute("UPDATE jobs SET status='queued', worker=NULL, attempts=greatest(attempts-1, 0), run_after=now() "
+                      "WHERE status='running' AND worker IN (SELECT name FROM workers WHERE host<>%s)", (HOST,))
+            c.execute("DELETE FROM workers WHERE host<>%s AND kind<>'archive'", (HOST,))
+        return mac_state(c)
 app.include_router(curated_api.router(pool, auth))
 
 

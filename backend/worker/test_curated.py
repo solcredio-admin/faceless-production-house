@@ -3,7 +3,7 @@
 Stand-ins: Whisper, Claude (the Mac worker itself is real), Telegram, the NAS (a folder) and the media server (a local HTTP server).
 The end-to-end part needs postgresql@17 (PG_BIN) and ffmpeg, otherwise it is skipped. Set E2E_KEEP=<dir> to keep the MP4.
 """
-import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -177,14 +177,15 @@ class EndToEnd(unittest.TestCase):
                         self.call(curated.add_chunk, start["id"], 0, data[:10])
                     self.assertEqual(wrong.exception.extra["offset"], offset)
 
-    def drain(self, skip=None):
+    def drain(self, skip=None, runner=None):
         """Feed and run local jobs until nothing moves (the Mac's jobs are left queued)."""
-        local = "ingest+transcribe+detect+assets+render+video_qa+metadata+playback_check+bot_review+schedule+publish+verify"
-        local = "+".join(k for k in local.split("+") if k != skip)
+        local = "ingest+transcribe+detect+curated_storyboard+assets+render+video_qa+metadata+playback_check+bot_review+schedule+publish+verify"
+        skipped = {skip} if runner or skip == "curated_storyboard" else {skip, "curated_storyboard"}  # the Mac's by default
+        local = "+".join(k for k in local.split("+") if k not in skipped)
         with mock.patch.object(app, "ENABLED", set(local.split("+"))):
             for _ in range(60):
                 app.feed_once()
-                job = app.claim("test", local)
+                job = (runner or app.claim)("test", local)
                 if not job:
                     return
                 try:
@@ -206,7 +207,7 @@ class EndToEnd(unittest.TestCase):
         sys.path.insert(0, str(REPO / "worker/mac"))
         import render_worker
         api = FastAPI()
-        api.include_router(remote.router(app.pool, app.auth, app.claim, app.finish, app.set_worker, {"render"}))
+        api.include_router(remote.router(app.pool, app.auth, app.claim, app.finish, app.set_worker, app.mac_renders))
         port = free_port()
         server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="error"))
         threading.Thread(target=server.run, daemon=True).start()
@@ -274,10 +275,19 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.one("SELECT string_agg(kind, ',') FROM jobs WHERE status='queued' AND kind LIKE '%%storyboard'"), "curated_storyboard")
         worker, api = self.mac()
         self.storyboard(worker, api)
-        with mock.patch.object(app, "REMOTE", {"render"}):
-            self.drain(skip="render")
-            self.assertTrue(worker.step(api))                              # the Mac renders it
-            self.drain(skip="render")
+        self.drain(skip="render")
+        # switched off in the dashboard: the Mac gets nothing and the server would take the render
+        self.assertFalse(app.set_mac_render(app.MacRender(enabled=False, actor="owner"))["enabled"])
+        self.assertIsNone(worker.step(api))
+        job = app.claim_local("server-render-0", "render")
+        self.assertEqual(job["kind"], "render")
+        with self.db() as c:
+            c.execute("UPDATE jobs SET status='queued', attempts=0, worker=NULL WHERE id=%s", (job["id"],))
+        state = app.set_mac_render(app.MacRender(enabled=True, actor="owner"))
+        self.assertEqual((state["enabled"], state["online"]), (True, False))  # listed again at its next poll
+        self.assertIsNone(app.claim_local("server-render-0", "render"))  # back on: the server leaves it to the Mac
+        self.assertTrue(worker.step(api))                              # the Mac renders it
+        self.drain(skip="render")
         errors = self.one("SELECT string_agg(error, '; ') FROM jobs WHERE status='dead'")
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review", errors)
 
@@ -327,6 +337,25 @@ class EndToEnd(unittest.TestCase):
         self.call(curated.update_niche, "CH05", "owner", None, None, None, None, "paused")
         with self.assertRaisesRegex(curated.Refused, "paused"):
             self.call(curated.assign, bad, "CH05", "owner")
+
+        # with the Mac switched off the server does everything itself, including taking back a job the Mac was running
+        self.call(curated.update_niche, "CH05", "owner", None, None, None, None, "active")
+        mid = self.upload("solo.mp4", self.video(20))
+        solo = self.call(curated.assign, mid, "CH05", "owner")["production_id"]
+        self.drain(skip="curated_storyboard")
+        held = app.claim("mac", "curated_storyboard", "mac")
+        self.assertEqual(held["payload"]["production_id"], solo)
+        self.assertEqual(app.set_mac_render(app.MacRender(enabled=False, actor="owner")), {"enabled": False, "online": False, "busy": False})
+        self.assertEqual(self.one("SELECT status FROM jobs WHERE id=%s", held["id"]), "queued")
+        self.assertIsNone(worker.step(api))
+        self.assertEqual(self.one("SELECT count(*) FROM workers WHERE host='mac'"), 0)
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            api.json("POST", f"/remote/jobs/{held['id']}/heartbeat", {"worker": "mac"})
+        self.assertEqual(refused.exception.code, 409)
+        self.drain(runner=app.claim_local)                              # the server's runners only
+        self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", solo), "awaiting_review",
+                         self.one("SELECT string_agg(error, '; ') FROM jobs WHERE production_id=%s OR payload->>'production_id'=%s", solo, solo))
+        self.assertTrue(any("simple server rules" in w for w in app.production_detail(solo)["qa"]["checks"]["warnings"]))
 
         # 5: a corrupt file dead-letters with an alert, and is not reworked
         cid = self.upload("broken.mp4", b"not a video at all" * 100)
