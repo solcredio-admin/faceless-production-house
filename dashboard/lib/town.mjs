@@ -86,18 +86,50 @@ export function buildTown(count) {
     placed.push(room);
     rooms.push(room);
   }
-  return { cells, rooms, quarters: hall, beds };
+  return { cells, rooms, quarters: hall, beds, scenery: landscape(cells) };
 }
 
-// Desk beside the middle, a few things round the edges, a raised ledge in one corner of built rooms.
+export const hash = (x, y) => { const n = Math.imul(x * 374761393 + y * 668265263, 1274126177); return (n ^ (n >>> 16)) >>> 0; };
+
+// Ground one level below the town, two blocks around everything walkable: ponds, trees and clutter. Never walked on.
+function landscape(cells) {
+  const scenery = new Map();
+  const ASSETS = ["tree", "pine", "goldtree", "bush", "flowers", "boulder", "shroom", "pine", "tree", "flowers"];
+  for (const k of cells.keys()) {
+    const [x, y] = k.split(",").map(Number);
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      const a = x + i, b = y + j;
+      if (Math.abs(i) + Math.abs(j) > 3 || cells.has(key(a, b)) || scenery.has(key(a, b))) continue;
+      const water = hash(Math.floor(a / 4), Math.floor(b / 4)) % 10 < 3, n = hash(a, b);
+      // anything tall right in front of a floor would hide it
+      const hides = [1, 2, 3].some((s) => cells.has(key(a - s, b - s)) || cells.has(key(a - s + 1, b - s)) || cells.has(key(a - s, b - s + 1)));
+      const onTrail = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([c, d]) => cells.get(key(a + c, b + d))?.room === null);
+      let asset = null;
+      if (!water && onTrail && n % 5 === 0) asset = "lamppost";
+      else if (!water && n % 97 === 1) asset = "well";
+      else if (!water && n % 100 < 38) asset = ASSETS[(n >>> 8) % ASSETS.length];
+      if (hides && !["flowers", "shroom", "bush"].includes(asset)) asset = null;
+      scenery.set(key(a, b), { water, asset });
+    }
+  }
+  return scenery;
+}
+
+// Desk beside the middle, the job's furniture round the edges (slots t0.. are tallest first, so they go at the back),
+// clutter in groves and a raised ledge in one corner of built rooms.
 function furnish(room, shape, cells, rand) {
   const [cx, cy] = room.spot;
-  const free = shape.filter((c) => !c.cross).map((c) => cells.get(key(room.x + c.dx, room.y + c.dy)) && { ...c, x: room.x + c.dx, y: room.y + c.dy });
+  const free = shape.filter((c) => !c.cross).map((c) => ({ x: room.x + c.dx, y: room.y + c.dy }));
   const place = (spot, prop) => { Object.assign(cells.get(key(spot.x, spot.y)), { blocked: true, prop }); free.splice(free.indexOf(spot), 1); };
   place(free.find((c) => c.x === cx - 1 && c.y === cy - 1) || free[0], "desk");
-  const kinds = room.cave ? ["crystal", "crystal", "rock", "crystal", "rock", "rock"] : ["a", "b", "a"];
-  for (const prop of kinds) if (free.length) place(free[Math.floor(rand() * free.length)], prop);
-  if (!room.cave) for (const c of free) if (c.x > cx && c.y < cy) cells.get(key(c.x, c.y)).z += 1;
+  free.sort((a, b) => a.x + a.y - b.x - b.y);
+  const count = Math.min(6, Math.ceil(free.length * 0.55));
+  for (let i = 0; i < count && free.length; i++) place(free[i < 3 ? 0 : Math.floor(rand() * free.length)], `t${i}`);
+  if (room.cave) for (const prop of ["crystal", "rock", "crystal"]) if (free.length) place(free[Math.floor(rand() * free.length)], prop);
+  if (!room.cave) for (const c of shape) {
+    const x = room.x + c.dx, y = room.y + c.dy;
+    if (!c.cross && x > cx && y < cy) cells.get(key(x, y)).z += 1;
+  }
 }
 
 // Four isometric directions only, one block at a time, at most one level up or down.

@@ -223,7 +223,8 @@ aside section { margin-top: 0; }
 .hero .house-screen { height: 100%; margin: 0; display: flex; flex-direction: column; }
 .hero .house-screen > .error { margin: 0.25rem 0; }
 .hero .house-screen > .floor2 { flex: 1; }
-.office-view-footer { flex: none; display: flex; justify-content: center; padding: 0.15rem 0 3rem; }
+/* the view toggle sits on the footer's line */
+.office-view-footer { position: fixed; z-index: 1; left: 50%; bottom: 0.32rem; transform: translateX(-50%); display: flex; }
 .office-view-toggle { display: inline-flex; gap: 0.1rem; padding: 0.12rem; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); }
 .office-view-toggle button { padding: 0.25rem 0.65rem; border: 0; border-radius: 999px; color: var(--mute); background: transparent; font: inherit; font-size: 0.72rem; cursor: pointer; }
 .office-view-toggle button[aria-pressed="true"] { color: var(--chalk); background: var(--slate); box-shadow: inset 0 0 0 1px var(--line); }
@@ -262,7 +263,7 @@ aside section { margin-top: 0; }
 .hero .floor2 { position: relative; width: 100%; height: 100%; min-height: 0; margin: 0; display: grid; place-items: center; overflow: hidden; border-radius: 12px;
   background: var(--slate); }
 .hero .floor2 svg { width: 100%; height: 100%; max-width: none; display: block; }
-.floor2 polygon { stroke: #2b2430; stroke-width: 0.8; stroke-linejoin: round; }
+.floor2 polygon { stroke: light-dark(rgb(40 30 20 / .16), rgb(0 0 0 / .38)); stroke-width: 0.8; stroke-linejoin: round; }
 .room-sign text { font-family: var(--font-sans), sans-serif; }
 .worker-guide { margin-top: 1.5rem; }
 .worker-live { margin-top: 0; }
@@ -421,7 +422,7 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 /* isometric bots */
 .bot2 { cursor: help; outline: none; }
 .tip1 { font-size: 11px; font-weight: 600; fill: var(--chalk); font-family: var(--font-sans), sans-serif; }
-.tip2 { font-size: 10px; fill: #444; font-family: var(--font-sans), sans-serif; }
+.tip2 { font-size: 10px; fill: var(--mute); font-family: var(--font-sans), sans-serif; }
 
 /* curated upload drop zone */
 .drop { border: 2px dashed var(--line); border-radius: 6px; padding: 2.5rem 1.5rem; text-align: center; margin-top: 2.5rem; }
@@ -436,3 +437,66 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 .mac-toggle[aria-checked="true"] .dot { background: #3d9b73; }
 .mark svg { display: block; width: 3.6rem; margin: 0 auto; }
 .theme { cursor: pointer; background: none; font: inherit; color: var(--chalk); }
+
+/* ---------- worker town terrain: daytime in light mode, lantern-lit night in dark mode ---------- */
+.tip-box { fill: var(--slate); stroke: var(--line); }
+.town .grass-t { fill: light-dark(#a8d65c, #35593f); }
+.town .grass-l { fill: light-dark(#b9794f, #4a3445); }
+.town .grass-r { fill: light-dark(#96593c, #35263a); }
+.town .meadow-t { fill: light-dark(#9bcc50, #2f5039); }
+.town .meadow-l { fill: light-dark(#b9794f, #4a3445); }
+.town .meadow-r { fill: light-dark(#96593c, #35263a); }
+.town .water-t { fill: light-dark(#4ccbea, #1d4478); }
+.town .water-l { fill: light-dark(#2ba3d1, #17345e); }
+.town .water-r { fill: light-dark(#1f86b4, #11284a); }
+.town .floor-t { fill: light-dark(hsl(var(--h) 45% 82%), hsl(var(--h) 26% 36%)); }
+.town .floor-l, .town .wall-l { fill: light-dark(hsl(var(--h) 30% 60%), hsl(var(--h) 24% 24%)); }
+.town .floor-r { fill: light-dark(hsl(var(--h) 30% 47%), hsl(var(--h) 24% 18%)); }
+.town .wall-r { fill: light-dark(hsl(var(--h) 34% 71%), hsl(var(--h) 24% 30%)); }
+.town .cap { fill: light-dark(hsl(var(--h) 45% 91%), hsl(var(--h) 26% 46%)); }
+.town .door { fill: light-dark(#8a5f3f, #f2b95a); }
+.town .walk-t { fill: light-dark(#e9bd7c, #6b4f45); }
+.town .walk-l { fill: light-dark(#b9794f, #4a3445); }
+.town .walk-r { fill: light-dark(#96593c, #35263a); }
+.town .trunk-t, .town .trunk-l { fill: light-dark(#a8714a, #5d4150); }
+.town .trunk-r { fill: light-dark(#87553a, #473142); }
+.town .leaf-t { fill: light-dark(#7fdc8a, #3f8a72); }
+.town .leaf-l { fill: light-dark(#42b872, #2a6659); }
+.town .leaf-r { fill: light-dark(#2f9a66, #1f4d49); }
+.town .gold-t { fill: light-dark(#ffe45c, #a8924a); }
+.town .gold-l { fill: light-dark(#f5be2e, #85693a); }
+.town .gold-r { fill: light-dark(#dd9a1f, #664d32); }
+.town .pine-l { fill: light-dark(#3fbf8a, #276c66); }
+.town .pine-r { fill: light-dark(#278f70, #1a4b50); }
+.town .rock-t { fill: light-dark(#e3e0da, #6a6d86); }
+.town .rock-l { fill: light-dark(#bdb8b2, #4b4e66); }
+.town .rock-r { fill: light-dark(#98938f, #373a50); }
+.town .roof-t { fill: light-dark(#f08a5a, #8d4f5c); }
+.town .roof-l { fill: light-dark(#d2653f, #6b3a4a); }
+.town .roof-r { fill: light-dark(#b04f33, #532c3d); }
+.town .lantern-t { fill: light-dark(#b9794f, #ffd77a); }
+.town .lantern-l { fill: light-dark(#ffe9a8, #ffc04d); }
+.town .lantern-r { fill: light-dark(#f4cf72, #f09a35); }
+.town .bloom-0 { fill: light-dark(#ff6b6b, #ff8fa3); }
+.town .bloom-1 { fill: light-dark(#fff3a0, #c9f7ff); }
+.town .bloom-2 { fill: light-dark(#ffffff, #d3b8ff); }
+.town .glow { fill: light-dark(transparent, rgb(255 190 80 / .2)); pointer-events: none; }
+.town .tx-line { fill: none; stroke: light-dark(rgb(80 50 30 / .22), rgb(0 0 0 / .3)); stroke-width: 1; }
+.town .tx-blade { fill: none; stroke: light-dark(#6ea836, #5f9468); stroke-width: 1.2; }
+.town .tx-wave { fill: none; stroke: light-dark(#e6fbff, #8fb8ff); stroke-width: 1.6; stroke-linecap: round; animation: glow 2.4s ease-in-out infinite; }
+.town .tx-shadow { fill: rgb(20 20 50 / .2); stroke: none; }
+.town .tx-strata, .town .tx-mortar { fill: rgb(0 0 0 / .13); stroke: none; }
+@media (prefers-reduced-motion: reduce) { .town .tx-wave { animation: none; } }
+.town .bone-t { fill: var(--panel); }
+.town .bone-l { fill: var(--hover); }
+.town .bone-r { fill: var(--line); }
+.skeleton g[style] { animation: led 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .skeleton g[style] { animation: none; } }
+.town .rug { fill: hsl(var(--h) 80% 60% / .3); stroke: none; }
+.town .poster { fill: light-dark(#fffaf0, #d9d3ee); }
+.town .beam { opacity: .28; stroke: none; pointer-events: none; }
+.town .led-pulse { animation: led 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .town .led-pulse, .town .zzz2 { animation: none; } }
+.hero { padding-bottom: 2.6rem; }
+/* too narrow for one line: the toggle goes just above the footer */
+@media (max-width: 640px) { .office-view-footer { bottom: 2.4rem; } .hero { padding-bottom: 4.4rem; } }
