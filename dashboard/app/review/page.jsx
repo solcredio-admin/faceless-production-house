@@ -2,7 +2,6 @@ import Link from "next/link";
 import { currentUser, isPublicHost } from "../../lib/session";
 import { worker, STATUS_LABELS } from "../../lib/worker";
 import ReviewBotToggle from "./ReviewBotToggle";
-import VideoDisclosure from "./VideoDisclosure";
 
 export const dynamic = "force-dynamic";
 
@@ -101,9 +100,6 @@ export default async function ReviewQueue({ searchParams }) {
                 <span className="q-title">{p.source !== "auto" && <span className="status s-hold">Curated</span>} {p.topic}</span>
                 <span className="q-meta">{p.id} · {p.template} · {p.hook_type}{status === "awaiting_review" ? ` · arrived ${formatDate(p.updated_at)}` : ""}</span>
               </Link>
-              {status === "awaiting_review" && p.video && (
-                <VideoDisclosure src={`/media/${p.id}/${p.video}`} title={p.topic} />
-              )}
             </li>
           ))}
         </ul>

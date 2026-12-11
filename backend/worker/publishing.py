@@ -252,7 +252,7 @@ def verify(payload):
                   "error=%s WHERE id=%s", (res["status"], res.get("url"), res["status"], res.get("reason"), pub_id))
         if platform != "dryrun" and res["status"] == "published":
             left = c.execute("SELECT count(*) FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
-                             "WHERE pu.production_id=%s AND pa.platform<>'dryrun' AND pu.status<>'published'", (pid,)).fetchone()[0]
+                             "WHERE pu.production_id=%s AND pa.platform<>'dryrun' AND pu.status NOT IN ('published','removed')", (pid,)).fetchone()[0]
             if left == 0:
                 c.execute("UPDATE productions SET status='published', updated_at=now() WHERE id=%s", (pid,))
         return {"publication_id": pub_id, **res}

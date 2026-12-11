@@ -205,7 +205,7 @@ def scan(c):
 
 def mark_connected(c):
     """An account stays pending until its OAuth token file has been imported (scripts/youtube_auth.py)."""
-    for aid, ref in c.execute("SELECT id, credential_ref FROM platform_accounts WHERE connected_at IS NULL AND platform<>'dryrun'").fetchall():
+    for aid, ref in c.execute("SELECT id, credential_ref FROM platform_accounts WHERE connected_at IS NULL AND removed_at IS NULL AND platform<>'dryrun'").fetchall():
         if accounts.connected(ref):
             data = json.loads((accounts.SECRETS / f"{ref}.json").read_text())
             c.execute("UPDATE platform_accounts SET connected_at=now(), external_id=coalesce(%s, external_id), settings = settings || %s::jsonb "
@@ -370,7 +370,7 @@ def niches(c):
         "SELECT n.id, n.name, n.slug, n.description, n.default_style, n.language, ch.status FROM niches n "
         "JOIN channels ch ON ch.id=n.id ORDER BY n.id").fetchall()]
     accs = c.execute("SELECT id, channel_id, platform, label, credential_ref, enabled, connected_at, settings->>'channel_title' "
-                     "FROM platform_accounts ORDER BY platform, id").fetchall()
+                     "FROM platform_accounts WHERE removed_at IS NULL ORDER BY platform, id").fetchall()
     videos = c.execute(
         "SELECT p.channel_id, coalesce(pu.detail->>'title', t.title), pu.url, pa.platform, "
         "extract(day FROM now() - coalesce(pu.published_at, pu.scheduled_for))::int, ms.views, ms.age_bucket "

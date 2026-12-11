@@ -63,7 +63,7 @@ def overview(c):
     rows = c.execute(
         "SELECT pa.id, pa.channel_id, ch.name, pa.platform, pa.label, pa.external_id, pa.credential_ref, pa.enabled, pa.settings, pa.connected_at, "
         "(SELECT count(*) FROM publications pu WHERE pu.platform_account_id=pa.id) "
-        "FROM platform_accounts pa JOIN channels ch ON ch.id=pa.channel_id ORDER BY pa.channel_id, pa.platform, pa.id").fetchall()
+        "FROM platform_accounts pa JOIN channels ch ON ch.id=pa.channel_id WHERE pa.removed_at IS NULL ORDER BY pa.channel_id, pa.platform, pa.id").fetchall()
     accounts = [{
         "id": r[0], "channel_id": r[1], "channel": r[2], "platform": r[3], "label": r[4], "external_id": r[5],
         "enabled": r[7], "privacy": (r[8] or {}).get("privacy"), "title": (r[8] or {}).get("channel_title"),
@@ -89,7 +89,7 @@ def add(c, channel_id, platform, label):
 
 
 def start_connect(c, aid):
-    row = c.execute("SELECT platform FROM platform_accounts WHERE id=%s", (aid,)).fetchone()
+    row = c.execute("SELECT platform FROM platform_accounts WHERE id=%s AND removed_at IS NULL", (aid,)).fetchone()
     if not row:
         raise LookupError("no such account")
     prov = PROVIDERS[row[0]]
@@ -129,7 +129,7 @@ def finish_connect(c, state, code, http=urllib.request.urlopen):
 
 
 def update(c, aid, enabled=None, privacy=None, label=None):
-    row = c.execute("SELECT platform, credential_ref FROM platform_accounts WHERE id=%s", (aid,)).fetchone()
+    row = c.execute("SELECT platform, credential_ref FROM platform_accounts WHERE id=%s AND removed_at IS NULL", (aid,)).fetchone()
     if not row:
         raise LookupError("no such account")
     if enabled:
@@ -146,11 +146,22 @@ def update(c, aid, enabled=None, privacy=None, label=None):
 
 
 def remove(c, aid):
-    row = c.execute("SELECT credential_ref, (SELECT count(*) FROM publications WHERE platform_account_id=%s) FROM platform_accounts WHERE id=%s", (aid, aid)).fetchone()
+    """Gone from every list and disconnected. A row with published videos stays, hidden, so their history survives."""
+    row = c.execute("SELECT credential_ref, (SELECT count(*) FROM publications WHERE platform_account_id=%s) FROM platform_accounts "
+                    "WHERE id=%s AND removed_at IS NULL", (aid, aid)).fetchone()
     if not row:
         raise LookupError("no such account")
     if row[1]:
-        raise ValueError("This account has published videos, so it stays for analytics. Turn publishing off instead.")
-    c.execute("DELETE FROM platform_accounts WHERE id=%s", (aid,))
+        c.execute("UPDATE platform_accounts SET removed_at=now(), enabled=false, connected_at=NULL WHERE id=%s", (aid,))
+        c.execute("DELETE FROM oauth_states WHERE account_id=%s", (aid,))
+        hit = [r[0] for r in c.execute("UPDATE publications SET status='removed', error='account removed' WHERE platform_account_id=%s "
+                                       "AND status IN ('scheduled','uploading','processing') RETURNING production_id", (aid,)).fetchall()]
+        # a video that was only waiting for this account must not sit in 'scheduled' for ever
+        c.execute("UPDATE productions p SET status=CASE WHEN EXISTS (SELECT 1 FROM publications x WHERE x.production_id=p.id "
+                  "AND x.status='published') THEN 'published' ELSE 'approved' END, updated_at=now() WHERE p.id=ANY(%s) "
+                  "AND p.status='scheduled' AND NOT EXISTS (SELECT 1 FROM publications x WHERE x.production_id=p.id "
+                  "AND x.status IN ('scheduled','uploading','processing'))", (hit,))
+    else:
+        c.execute("DELETE FROM platform_accounts WHERE id=%s", (aid,))
     if row[0] not in ("none", "pending"):
         (SECRETS / f"{row[0]}.json").unlink(missing_ok=True)

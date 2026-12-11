@@ -269,7 +269,7 @@ STAGES += [
     # Phase 7: a snapshot per published video per age bucket once that age is reached
     ("analytics", "SELECT jsonb_build_object('publication_id', pu.id, 'bucket', b.key) FROM publications pu "
                   "JOIN platform_accounts pa ON pa.id=pu.platform_account_id, settings s, jsonb_each_text(s.value->'buckets') b "
-                  "WHERE s.key='analytics' AND pu.status='published' AND pa.platform <> 'dryrun' "
+                  "WHERE s.key='analytics' AND pu.status='published' AND pa.platform <> 'dryrun' AND pa.removed_at IS NULL "
                   "AND pu.published_at + make_interval(days => b.value::int) <= now() "
                   "AND NOT EXISTS (SELECT 1 FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket=b.key) "
                   "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='analytics' AND j.payload->>'publication_id'=pu.id::text "
@@ -704,7 +704,7 @@ def accounts_list():
 @app.post("/accounts", dependencies=[Depends(auth)], status_code=201)
 def accounts_add(b: AccountIn, actor: str = "admin"):
     def go(c):
-        if b.label and c.execute("SELECT 1 FROM platform_accounts WHERE platform=%s AND lower(label)=lower(%s) AND channel_id<>%s",
+        if b.label and c.execute("SELECT 1 FROM platform_accounts WHERE platform=%s AND lower(label)=lower(%s) AND channel_id<>%s AND removed_at IS NULL",
                                  (b.platform, b.label.strip(), b.channel_id)).fetchone():
             raise ValueError("That account already belongs to another niche.")
         aid = acc.add(c, b.channel_id, b.platform, b.label)

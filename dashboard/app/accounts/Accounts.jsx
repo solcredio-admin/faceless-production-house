@@ -76,7 +76,7 @@ export default function Accounts({ initial, connected, error: firstError }) {
                         </label>
                       )}
                       {a.ready && a.connected && <button className="link" onClick={() => call(`/${a.id}`, "PATCH", { enabled: !a.enabled })}>{a.enabled ? "Turn off" : "Turn on"}</button>}
-                      {!a.publications && <button className="link" onClick={() => confirm(`Remove ${NAME[a.platform]} from ${ch.id}?`) && call(`/${a.id}`, "DELETE")}>Remove</button>}
+                      <button className="link" onClick={() => confirm(`Remove ${NAME[a.platform]}${a.label ? `, ${a.label}` : ""} from ${ch.id}?${a.publications ? " Videos already posted stay online, but their numbers stop updating and anything still scheduled for it is cancelled." : ""}`) && call(`/${a.id}`, "DELETE")}>Remove</button>
                     </span>
                   </li>
                 ))}

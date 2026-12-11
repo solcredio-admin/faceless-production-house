@@ -251,6 +251,26 @@ class EndToEnd(unittest.TestCase):
         app.feed_once()
         self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE payload->>'channel_id'='CH05'"), 0)  # no auto production
 
+        # every account can be removed; one with published history is hidden and disconnected, not deleted
+        with self.db() as c:
+            old = app.acc.add(c, "CH05", "dryrun", "old")
+            tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH05', 'gone', 'gone') RETURNING id").fetchone()[0]
+            c.execute("INSERT INTO productions (id, topic_id, channel_id, format, template, storage_path, status) VALUES ('P-REMOVE', %s, 'CH05', 'short-9x16', 't', '/tmp', 'scheduled')", (tid,))
+            c.execute("INSERT INTO approvals (production_id, reviewer, decision, render_sha256, metadata_sha256) "
+                      "VALUES ('P-REMOVE', 'owner', 'approve', 'a', 'b')")
+            c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, status, scheduled_for) "
+                      "SELECT 'P-REMOVE', %s, max(id), 'scheduled', now() + interval '1 day' FROM approvals", (old,))
+            app.acc.remove(c, old)
+            self.assertNotIn(old, [a["id"] for a in app.acc.overview(c)["accounts"]])
+            self.assertEqual(c.execute("SELECT status FROM publications WHERE platform_account_id=%s", (old,)).fetchone()[0], "removed")
+            self.assertEqual(c.execute("SELECT status FROM productions WHERE id='P-REMOVE'").fetchone()[0], "approved")
+            with self.assertRaises(LookupError):
+                app.acc.update(c, old, enabled=True)
+            c.execute("DELETE FROM publications WHERE production_id='P-REMOVE'")
+            c.execute("DELETE FROM approvals WHERE production_id='P-REMOVE'")
+            c.execute("DELETE FROM productions WHERE id='P-REMOVE'")
+            c.execute("DELETE FROM topics WHERE id=%s", (tid,))
+
         # 1 + 4: upload with a dropped connection, assign, run to review
         data = self.video()
         uid = self.upload("talk.mp4", data, drop_after=1) if len(data) > 1 << 20 else self.upload("talk.mp4", data)
