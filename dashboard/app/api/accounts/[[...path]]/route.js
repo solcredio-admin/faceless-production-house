@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { worker } from "../../../../lib/worker";
 import { sameOrigin, userFromRequest } from "../../../../lib/session";
 
-// Accounts page API, admin only on the tailnet. Writes must come from our own pages; secrets go one way (browser -> worker files).
+// Accounts page API, admin only (never on the review-only address). Writes must come from our own pages; secrets go one way (browser -> worker files).
 const admin = (req) => userFromRequest(req)?.role === "admin" && req.headers.get("x-fph-public") !== "1";
 const ALLOWED = [/^$/, /^\d+$/, /^\d+\/connect$/, /^apps\/(youtube|tiktok|instagram|facebook)$/];
 
@@ -23,7 +23,7 @@ async function relay(req, params, method) {
 export async function GET(req, { params }) {
   const path = ((await params).path || []).join("/");
   if (path === "callback") {                      // the platform sends the browser back here after sign-in
-    const u = new URL(req.url), back = (q) => NextResponse.redirect(new URL(`/accounts?${q}`, "https://fphouse.ts.solcredio.net"));
+    const u = new URL(req.url), back = (q) => NextResponse.redirect(new URL(`/accounts?${q}`, process.env.SITE_URL || "https://fphouse.ts.solcredio.net"));
     if (!admin(req)) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
     if (u.searchParams.get("error")) return back(`error=${encodeURIComponent("Sign-in was cancelled.")}`);
     try {

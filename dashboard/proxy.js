@@ -3,8 +3,8 @@ import { NextResponse } from "next/server";
 // Route guard for every request (Next.js 16 "proxy", formerly middleware).
 // - Privacy and terms are readable by anyone (Google's consent screen links to them).
 // - Everyone must sign in, on Tailscale too, so a reviewer-only account really only sees Review.
-// - The public address (review.solcredio.net, marked by Caddy with X-FPH-Public) serves ONLY review pages,
-//   whatever the role. Admin tabs exist only on the tailnet address.
+// - review.solcredio.net (marked by Caddy with X-FPH-Public) serves ONLY review pages, whatever the role.
+//   Admin tabs exist on fphouse.solcredio.net (public, sign-in required) and the tailnet address.
 // - The signed-in user is passed to pages as a request header we set ourselves; any client copy is stripped.
 
 const PUBLIC_HOST = process.env.PUBLIC_HOST || "review.solcredio.net";
@@ -25,7 +25,7 @@ async function sessionUser(token) {
 }
 
 // Absolute URL on the host the visitor actually used (Traefik and Caddy both send X-Forwarded-*).
-const KNOWN_HOSTS = new Set([PUBLIC_HOST, "fphouse.ts.solcredio.net"]);
+const KNOWN_HOSTS = new Set([PUBLIC_HOST, "fphouse.solcredio.net", "fphouse.ts.solcredio.net"]);
 
 function here(req, path) {
   const fwd = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";

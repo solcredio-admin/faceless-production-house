@@ -12,7 +12,7 @@ export default async function UsersPage() {
     <main>
       <header className="masthead small">
         <h1>Users</h1>
-        <p className="lede">Admins see every tab on the tailnet address. Reviewers see only Review, here or at review.solcredio.net.</p>
+        <p className="lede">Admins see every tab. Reviewers see only Review, here or at review.solcredio.net.</p>
       </header>
       <Users initial={users} me={me?.username} />
     </main>
