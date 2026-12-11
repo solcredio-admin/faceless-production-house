@@ -2,7 +2,11 @@
 // Ambient sky over the town: drifting clouds, rain, and fireflies (dark) or pollen (light). All motion is CSS, see .town in globals.css.
 import { useEffect, useState } from "react";
 
-const CYCLE = [["clear", 60], ["cloudy", 25], ["rain", 45], ["cloudy", 20]]; // [weather, seconds]
+// Mostly sunny: 3 to 6 minutes of clear sky, then one time in four a short spell of clouds, half of those with rain.
+const spell = () => {
+  if (Math.random() > 0.25) return [["clear", 180 + Math.random() * 180]];
+  return Math.random() < 0.5 ? [["cloudy", 40]] : [["cloudy", 20], ["rain", 40], ["cloudy", 20]];
+};
 const WEATHER = ["clear", "cloudy", "rain"];
 const rnd = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); }; // stable pseudo-random, so the sky is the same on every render
 const CLOUD = [[0, 0, 62, 18], [-38, 7, 40, 14], [40, 6, 46, 15], [4, -11, 38, 14]];
@@ -13,8 +17,13 @@ export function useWeather() {
     const forced = new URLSearchParams(location.search).get("wx"); // ?wx=rain pins the weather
     if (WEATHER.includes(forced)) { setWx(forced); return; }
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let i = Math.floor(Math.random() * CYCLE.length), t;
-    const next = () => { setWx(CYCLE[i][0]); t = setTimeout(next, CYCLE[i][1] * 1000); i = (i + 1) % CYCLE.length; };
+    let queue = [], t;
+    const next = () => {
+      if (!queue.length) queue = spell();
+      const [state, secs] = queue.shift();
+      setWx(state);
+      t = setTimeout(next, secs * 1000);
+    };
     next();
     return () => clearTimeout(t);
   }, []);

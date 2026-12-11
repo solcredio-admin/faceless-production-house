@@ -597,11 +597,5 @@ body:has(.hero) { background:
   linear-gradient(180deg, light-dark(#a9dcf5, #0b1029) 0%, light-dark(#dff1ee, #1b2150) 55%, light-dark(#f7efd3, #2c2549) 100%) fixed; }
 body:has(.hero) .top, body:has(.hero) .foot, .hero, .hero .floor2.town { background: transparent; }
 
-/* theme switch: circular reveal plus a rising sun (light) or moon (dark) */
-::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-::view-transition-group(orb), ::view-transition-new(orb) { animation: none; }
-.orb { position: fixed; left: 80%; top: 12%; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; pointer-events: none; z-index: 9999;
-  view-transition-name: orb; animation: orb-rise 1.6s ease-out both; }
-.orb.sun { background: radial-gradient(circle, #fffbd6 0 30%, #ffd75e 55%, rgb(255 180 60 / 0) 72%); box-shadow: 0 0 90px 40px rgb(255 200 80 / .55); }
-.orb.moon { background: transparent; box-shadow: inset -26px 6px 0 0 #f1f3ff, 0 0 70px 20px rgb(170 185 255 / .45); width: 90px; height: 90px; margin: -45px 0 0 -45px; }
-@keyframes orb-rise { from { transform: translateY(260px) scale(.5); opacity: 0; } 35% { opacity: 1; } 70% { transform: none; opacity: 1; } to { transform: scale(1.25); opacity: 0; } }
+/* theme switch: a gentle cross-fade between the two skies */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .7s; animation-timing-function: ease-in-out; }
