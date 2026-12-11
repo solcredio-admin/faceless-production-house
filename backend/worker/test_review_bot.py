@@ -21,12 +21,13 @@ class Judgment(unittest.TestCase):
                           "reasons": ["good_pacing"], "notes": "The narration is clear and passes QA."})
         self.assertEqual(parse_judgment(raw, TAGS)["decision"], "approve")
 
-    def test_low_confidence_or_mismatched_reason_abstains(self):
+    def test_unsure_approval_abstains_but_a_rejection_keeps_its_reasons(self):
         low = json.dumps({"decision": "reject", "confidence": 0.7,
                           "reasons": ["weak_hook"], "notes": "The hook may be slow."})
         mismatch = json.dumps({"decision": "approve", "confidence": 0.99,
                                "reasons": ["weak_hook"], "notes": "The hook may be slow."})
-        self.assertEqual(parse_judgment(low, TAGS)["decision"], "abstain")
+        kept = parse_judgment(low, TAGS)
+        self.assertEqual((kept["decision"], kept["reasons"]), ("reject", ["weak_hook"]))
         self.assertEqual(parse_judgment(mismatch, TAGS)["decision"], "abstain")
 
     def test_stricter_confidence_and_unseen_media_cannot_approve(self):
@@ -43,6 +44,9 @@ class Judgment(unittest.TestCase):
         self.assertEqual(outcome["decision"], "reject")
         self.assertEqual(outcome["confidence"], 0.4)
         self.assertIn("strict publish bar", outcome["notes"])
+        self.assertTrue(outcome["reasons"])
+        unreadable = parse_judgment('{"decision": "reject", "confidence": 0.9, "reasons": ["weak_hook"], "notes": "cut of', TAGS)
+        self.assertEqual(automated_outcome(unreadable)["decision"], "abstain")  # never rejected without a reason
         approved = {"decision": "approve", "confidence": 0.99, "reasons": ["good_pacing"], "notes": "Strong."}
         self.assertIs(automated_outcome(approved), approved)
 
@@ -51,6 +55,12 @@ class Judgment(unittest.TestCase):
                               "reasons": ["invented"], "notes": "Unsupported reason."})
         self.assertEqual(parse_judgment("not json", TAGS)["decision"], "abstain")
         self.assertEqual(parse_judgment(invalid, TAGS)["decision"], "abstain")
+
+
+    def test_the_model_must_answer_with_a_decision_and_a_reason(self):
+        schema = review_bot.reply_schema(TAGS)
+        self.assertEqual(schema["properties"]["decision"]["enum"], ["approve", "reject"])
+        self.assertEqual(schema["properties"]["reasons"]["minItems"], 1)
 
 
 class ApprovalGate(unittest.TestCase):
@@ -64,7 +74,7 @@ class ApprovalGate(unittest.TestCase):
     def test_all_critical_checks_are_required(self):
         self.assertIsNone(approval_gate(True, self.TECHNICAL, self.SUBTITLES))
         bad_subtitles = {**self.SUBTITLES, "reading_speed_ok": False}
-        self.assertIn("subtitle", approval_gate(True, self.TECHNICAL, bad_subtitles).lower())
+        self.assertEqual(approval_gate(True, self.TECHNICAL, bad_subtitles), "Subtitle check did not pass: reading speed.")
         missing_check = {"checks": {"resolution": True}}
         self.assertIn("technical", approval_gate(True, missing_check, self.SUBTITLES).lower())
 

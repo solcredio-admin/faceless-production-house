@@ -36,6 +36,7 @@ def notify_bot_decision(production_id, channel, topic, judgment):
         f"Channel: {channel}\n"
         f"Topic: {topic}\n"
         f"Confidence: {judgment['confidence']:.0%}\n"
+        f"Reasons: {', '.join(judgment.get('reasons', [])).replace('_', ' ')}\n"
         f"Notes: {judgment['notes'][:1200]}"
     )
     return telegram(text)

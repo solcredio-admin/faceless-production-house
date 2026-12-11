@@ -65,6 +65,7 @@ export default async function ReviewPage({ params, searchParams }) {
             <section className="panel" key={`${r.created_at}-${i}`}>
               <h2>Quality bot: {r.decision === "abstain" ? "Needs human review" : r.decision}</h2>
               <p className="note">{Math.round(Number(r.confidence) * 100)}% confidence · {r.model}</p>
+              {r.reasons?.length > 0 && <p><strong>Why:</strong> {r.reasons.map((t) => TAG_LABELS[t] || t).join(", ")}</p>}
               <p>{r.notes}</p>
             </section>
           ))}

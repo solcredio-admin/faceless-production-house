@@ -17,13 +17,13 @@ def _openai(cfg, messages, max_tokens, temperature, schema):
     if schema:
         body["response_format"] = {"type": "json_schema", "json_schema": {"name": "reply", "schema": schema}}
     req = urllib.request.Request(cfg["base_url"].rstrip("/") + "/chat/completions", json.dumps(body).encode(), headers)
-    for wait in (10, 30, 60, None):  # 503 = llama.cpp is loading or has no free slot
+    for wait in (10, 30, 60, None):  # 503: llama.cpp is loading or busy; 500: calls running together overflowed its shared context
         try:
             with urllib.request.urlopen(req, timeout=cfg.get("timeout_s", 600)) as r:
                 d = json.loads(r.read())
             break
         except urllib.error.HTTPError as e:
-            if e.code != 503 or wait is None:
+            if e.code not in (500, 503) or wait is None:
                 raise
             time.sleep(wait)
     u = d.get("usage", {})

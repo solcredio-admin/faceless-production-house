@@ -25,8 +25,16 @@ INITIAL_GUIDANCE = [
 ]
 
 
+def reply_schema(tags):
+    """Constrains the local model so its answer is always readable and always names a reason."""
+    return {"type": "object", "additionalProperties": False, "required": ["decision", "confidence", "reasons", "notes"],
+            "properties": {"decision": {"type": "string", "enum": ["approve", "reject"]}, "confidence": {"type": "number"},
+                           "reasons": {"type": "array", "items": {"type": "string", "enum": sorted(tags)}, "minItems": 1, "maxItems": 4},
+                           "notes": {"type": "string", "minLength": 20, "maxLength": 600}}}
+
+
 def parse_judgment(text, tags, threshold=MIN_CONFIDENCE):
-    """Parse strict JSON. Invalid, low-confidence, or unsupported decisions become abstentions."""
+    """Parse strict JSON. An unsure approval abstains; an unreadable answer is marked unanswered."""
     try:
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if not match:
@@ -51,15 +59,18 @@ def parse_judgment(text, tags, threshold=MIN_CONFIDENCE):
         if decision == "approve" and UNVERIFIABLE_APPROVAL_TAGS.intersection(reasons):
             return {"decision": "abstain", "confidence": confidence, "reasons": [],
                     "notes": "The bot cannot inspect rendered footage or hear narration, so visual or voice quality cannot support approval."}
-        if decision == "reject" and (not reasons or any(tags[t].get("positive") for t in reasons)):
-            raise ValueError("rejection needs negative reason tags")
-        if decision != "abstain" and confidence < threshold:
-            decision, reasons = "abstain", []
+        if decision == "reject":
+            reasons = [t for t in reasons if not tags[t].get("positive")]
+            if not reasons:
+                raise ValueError("rejection needs negative reason tags")
+        if decision == "approve" and confidence < threshold:
+            decision, notes = "abstain", f"Only {confidence:.0%} sure it should be approved (the bar is {threshold:.0%}). {notes}"
         if decision == "abstain":
             reasons = []
         return {"decision": decision, "confidence": confidence, "reasons": reasons, "notes": notes}
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
-        return {"decision": "abstain", "confidence": 0.0, "reasons": [], "notes": "The bot could not produce a valid, confident decision."}
+        return {"decision": "abstain", "confidence": 0.0, "reasons": [], "unanswered": True,
+                "notes": "The bot could not produce a readable decision, so this video is left for you."}
 
 
 def approval_gate(qa_passed, technical_qa, subtitle_qa):
@@ -69,12 +80,12 @@ def approval_gate(qa_passed, technical_qa, subtitle_qa):
     checks = technical_qa.get("checks") if isinstance(technical_qa, dict) else None
     if not isinstance(checks, dict) or not REQUIRED_TECHNICAL_CHECKS.issubset(checks):
         return "Technical QA is missing required checks."
-    if any(checks[name] is not True for name in REQUIRED_TECHNICAL_CHECKS):
-        return "At least one technical video QA check did not pass."
+    if failed := [n for n in sorted(REQUIRED_TECHNICAL_CHECKS) if checks[n] is not True]:
+        return f"Technical video QA did not pass: {', '.join(n.replace('_', ' ') for n in failed)}."
     if not isinstance(subtitle_qa, dict) or not REQUIRED_SUBTITLE_CHECKS.issubset(subtitle_qa):
         return "Subtitle QA is missing required readability or sync checks."
-    if any(subtitle_qa[name] is not True for name in REQUIRED_SUBTITLE_CHECKS):
-        return "At least one subtitle readability or sync check did not pass."
+    if failed := [n for n in sorted(REQUIRED_SUBTITLE_CHECKS) if subtitle_qa[n] is not True]:
+        return f"Subtitle check did not pass: {', '.join(n.removesuffix('_ok').replace('_', ' ') for n in failed)}."
     return None
 
 
@@ -95,14 +106,14 @@ def select_training(rows, approval_limit=2, correction_limit=6):
 
 
 def automated_outcome(judgment):
-    """Keep the automated queue moving: uncertain candidates fail the strict publish bar."""
-    if judgment["decision"] != "abstain":
+    """Unsure candidates fail the strict publish bar. A video the bot never judged is left for the owner."""
+    if judgment["decision"] != "abstain" or judgment.get("unanswered"):
         return judgment
     return {
         "decision": "reject",
         "confidence": judgment["confidence"],
-        "reasons": [],
-        "notes": f"Auto-rejected because the strict publish bar was not met. {judgment['notes']}",
+        "reasons": ["other"],
+        "notes": f"Rejected because the strict publish bar was not met. {judgment['notes']}",
     }
 
 
@@ -112,22 +123,23 @@ def review_messages(training, candidate, tags):
     examples = [{"channel": ch, "decision": decision, "reasons": reasons, "notes": (notes or "")[:240]}
                 for ch, decision, reasons, notes in select_training(training)]
     system = (
-        "You are an exceptionally strict video quality reviewer. Default to abstain, not approve; approval is rare. "
+        "You are an exceptionally strict video quality reviewer. Default to reject, not approve; approval is rare. "
         "Approve only when the evidence clearly shows an excellent, publish-ready video: an immediately compelling "
         "specific hook, accurate and specific narration supported by the supplied facts, a coherent story with no "
         "filler or meta narration, a memorable ending, and every technical and subtitle check passing. A merely "
-        "acceptable script or a high topic score is not enough. Reject clear quality failures; abstain when evidence "
-        "is incomplete or ambiguous. Evidence includes text, storyboard descriptions, source facts, and technical "
+        "acceptable script or a high topic score is not enough. Reject whenever you cannot approve, and always say "
+        "exactly why. Evidence includes text, storyboard descriptions, source facts, and technical "
         "and subtitle QA, but no video frames or audio. Owner examples include scarce approvals plus recent "
         "corrections, so treat approval examples as a high bar and corrections as explicit disqualifiers. "
         "Do not claim to have seen the pixels or infer what stock footage "
         "actually depicts, or heard the narration. If approval depends on unseen visuals, voice quality, factual "
-        "verification beyond the supplied facts, or any uncertain judgment, abstain for human review. Never use "
+        "verification beyond the supplied facts, or any uncertain judgment, do not approve. Never use "
         "good_visuals or good_voice as approval evidence. Never approve incomplete, failed, or missing technical "
         "or subtitle QA. "
-        "Use the owner's training examples and reason tags. Return only JSON with keys decision (approve, reject, "
-        "or abstain), confidence (0 to 1), reasons (known reason-tag strings), and notes (short evidence-based rationale). "
-        "Approve only with confidence >= 0.98 and positive tags; reject only with confidence >= 0.98 and negative tags."
+        "Use the owner's training examples and reason tags. Return only JSON with keys decision (approve or reject), "
+        "confidence (0 to 1), reasons (1 to 4 known reason-tag strings: positive tags to approve, problem tags to reject), "
+        "and notes (at most three sentences naming the concrete problem or strength, quoting the line it is about). "
+        "Approve only with confidence >= 0.98 and positive tags."
     )
     user = {
         "owner_initial_training": INITIAL_GUIDANCE,
@@ -185,7 +197,8 @@ def review(payload):
         subtitle_qa = subtitle_row[0] if subtitle_row else {}
         blocker = approval_gate(qa[0] if qa else False, qa[1] if qa else {}, subtitle_qa)
         if blocker:
-            judgment = {"decision": "abstain", "confidence": 1.0, "reasons": [], "notes": f"{blocker} Leaving this for human review."}
+            judgment = {"decision": "reject", "confidence": 1.0, "reasons": ["subtitles" if blocker.startswith("Subtitle") else "other"],
+                        "notes": blocker}
             model = "technical-gate"
         else:
             script = latest(c, pid, "script")[0].read_text()
@@ -212,8 +225,8 @@ def review(payload):
             config = c.execute("SELECT value->'writer' FROM settings WHERE key='llm'").fetchone()[0]
             c.commit()
             response, _ = llm.complete(
-                c, "writer", review_messages(training, candidate, tags), max_tokens=300,
-                production_id=pid, task="quality_review", temperature=0.1,
+                c, "writer", review_messages(training, candidate, tags), max_tokens=700,
+                production_id=pid, task="quality_review", temperature=0.1, schema=reply_schema(tags),
             )
             judgment = parse_judgment(response, tags)
             model = config["model"]
@@ -249,11 +262,13 @@ def review(payload):
             )
             c.execute("UPDATE productions SET status='approved', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
         elif judgment["decision"] == "reject":
+            # only a sure verdict from the model may retire a topic or tighten a channel's script checks
+            sure = judgment["reasons"] if model != "technical-gate" and judgment["confidence"] >= MIN_CONFIDENCE else []
             c.execute("UPDATE productions SET status='rejected', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
-            if {"boring_topic", "wrong_niche"} & set(judgment["reasons"]):
+            if {"boring_topic", "wrong_niche"} & set(sure):
                 c.execute("UPDATE topics SET status='rejected' WHERE id=(SELECT topic_id FROM productions WHERE id=%s)", (pid,))
             import learning
-            learning.calibrate(c, channel_id, judgment["reasons"], relax_on_failures=False)
+            learning.calibrate(c, channel_id, sure, relax_on_failures=False)
         c.execute(
             "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES "
             "('quality-bot','production',%s,%s,%s)",
