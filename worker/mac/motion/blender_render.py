@@ -20,6 +20,10 @@ DIST = H / 100 * LENS / SENSOR  # 100 px = 1 Blender unit; the z=0 plane fills t
 MAX_LINE_PX = 920
 MAX_HOOK_PX = 850  # block height, centred on y=760: clear of the top even during a push-in
 HOOK_PX, COUNTER_PX, CALLOUT_PX = 230, 440, 180  # matches the on-screen size of the ASS layer's Anton
+LAYOUT = plan.get("layout", {})  # a talking head moves the text off the speaker's face
+HOOK_PX, COUNTER_PX = LAYOUT.get("hook_px", HOOK_PX), LAYOUT.get("counter_px", COUNTER_PX)
+MAX_HOOK_PX = LAYOUT.get("hook_max_px", MAX_HOOK_PX)
+HOOK_Y, COUNTER_Y, CALLOUT_Y = LAYOUT.get("hook_y", 760), LAYOUT.get("counter_y", 760), LAYOUT.get("callout_y", 560)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -139,7 +143,7 @@ def hook_labels(i, block, px=HOOK_PX):
         label.fit = widths[j] / max(base[j], 1)
     for n, line in enumerate(lines):
         x = (W - sum(widths[j] for j in line) - space * (len(line) - 1)) / 2
-        y = 760 + (n - (len(lines) - 1) / 2) * line_h
+        y = HOOK_Y + (n - (len(lines) - 1) / 2) * line_h
         for j in line:
             labels[j].home = ((x + widths[j] / 2 - W / 2) / 100, (H / 2 - y) / 100)
             x += widths[j] + space
@@ -152,12 +156,12 @@ for i, block in enumerate(plan["text"]):
 counter_px = {}
 for i, c in enumerate(plan["counters"]):
     final = f"{c['prefix']}{c['value']:,.{c['decimals']}f}{c['suffix']}"
-    label = Label(final, "display", COUNTER_PX, plan["palette"]["accent"], W / 2, 760)
+    label = Label(final, "display", COUNTER_PX, plan["palette"]["accent"], W / 2, COUNTER_Y)
     labels[f"counter{i}"] = label
     counter_px[f"counter{i}"] = label.fit  # size to the final value so the digits don't pulse while counting
 for i, c in enumerate(plan["callouts"]):
     boxed = plan.get("block_highlight", False)
-    labels[f"callout{i}"] = Label(c["text"], "display", CALLOUT_PX, plan["palette"]["bg" if boxed else "accent"], W / 2, 560, boxed)
+    labels[f"callout{i}"] = Label(c["text"], "display", CALLOUT_PX, plan["palette"]["bg" if boxed else "accent"], W / 2, CALLOUT_Y, boxed)
 
 panel, panel_opacity = quad(W * 1.3, H * 1.3, plan["palette"]["accent"])
 line, line_opacity = quad(W, 24, plan["palette"]["accent"])

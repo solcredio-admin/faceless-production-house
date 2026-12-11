@@ -12,7 +12,9 @@ Upload page (8 MB chunks, resumable, sha256 checked) or a file copied into `cura
 - Claude gets text and timings only. It answers with word indexes, so it cannot add or rewrite words.
 - Nothing under `curated/` is overwritten or deleted by FPHouse.
 - `niches` and `niche_accounts` are database views over `channels` and `platform_accounts`, so CH01 to CH04 keep their settings.
-- Captions and text cues are ASS (libass). No style here has a HyperFrames engine.
+- Captions are ASS (libass). When the Mac renders (`REMOTE_KINDS=render`), the style's Blender layer draws the hook,
+  count-ups, callouts and transitions over the speaker. The server's fallback renderer draws them as plain ASS text.
+- No style here has a HyperFrames engine.
 
 ## Safety
 

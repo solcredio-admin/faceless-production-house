@@ -39,7 +39,8 @@ def settings(env_file=HERE / ".env"):
     host = socket.gethostname().split(".")[0]
     return {"url": values["WORKER_URL"].rstrip("/"), "token": values["WORKER_TOKEN"], "nas": Path(values["NAS_STAGING_DIR"]),
             "work": Path(values.get("WORK_DIR") or Path.home() / "Library/Application Support/FPHouse/render").expanduser(),
-            "encoder": encoder, "name": values.get("WORKER_NAME") or f"{host}-render", "host": host}
+            "encoder": encoder, "name": values.get("WORKER_NAME") or f"{host}-render", "host": host,
+            "staging_is_local": values.get("STAGING_IS_LOCAL") == "1"}
 
 
 class Api:
@@ -216,8 +217,10 @@ def run_job(api, job):
     try:
         inputs, files = fetch(api, job_id, work)
         beat.check()
-        if inputs.get("curated"):  # captions and text cues are ASS; no motion layer
-            mp4 = curated_stages.compose(work, inputs, files, ENCODERS[cfg["encoder"]], FONTS)
+        if inputs.get("curated"):  # the style's Blender layer over the speaker; captions stay ASS
+            render_motion(curated_stages.motion_plan(inputs), work / "motion")
+            beat.check()
+            mp4 = curated_stages.compose(work, inputs, files, ENCODERS[cfg["encoder"]], FONTS, work / "motion" / "frames")
         else:
             overlay = None
             if needs_motion(inputs["motion_plan"]):
@@ -230,6 +233,8 @@ def run_job(api, job):
         sha = upload_to_nas(mp4, dest)
         result = report(api, job_id, mp4, sha, str(dest), beat)
         shutil.rmtree(work)  # only now: verified on the NAS and accepted by the VM
+        if cfg.get("staging_is_local"):  # no NAS share on this Mac: the VM has the file, don't fill the disk
+            shutil.rmtree(dest.parent, ignore_errors=True)
         log.info("job %s done: %s %s MB", job_id, result["production_id"], result["mb"])
         return True
     except Exception as e:

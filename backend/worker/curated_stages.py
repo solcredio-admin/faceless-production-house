@@ -9,7 +9,7 @@ import difflib, json, os, re, shutil, subprocess
 
 import sandbox
 import style_registry
-from animate import bgr, clean, wrap_lines
+from animate import bgr, clean, number_value, wrap_lines
 from curated import config, event, root, sha256_file
 from edit_decisions import ROOT as REPO, api_schema, sentence_ends
 from production import WORK, db, latest, save_artifact, set_status, style_for
@@ -292,8 +292,51 @@ def render_inputs(c, pid):
             "source": file_ref(c, pid, "source"), "broll": broll}
 
 
-def captions(inputs):
-    """Karaoke or plain captions, the hook as a headline, and callouts, all in one ASS file."""
+def motion_plan(inputs):
+    """The style's Blender layer for a talking head (the Mac renders it): hook headline above the face, count-ups and
+    callouts below it, the style's transitions on cuts. Captions stay in the ASS layer."""
+    style = style_registry.load(inputs["style_id"])
+    board, total = inputs["board"], inputs["board"]["duration_s"]
+    starts, clock = [0.0], 0.0
+    for a, b in board["segments"][:-1]:
+        clock += b - a
+        if clock - starts[-1] >= style["shot_length_s"]["min"] and total - clock >= 1:  # not on every jump cut
+            starts.append(round(clock, 3))
+    moves, transitions = style.get("camera_moves", ["static"]), style["transitions"]
+    scenes = [{"scene": i + 1, "start": a, "end": b, "camera": moves[i % len(moves)],
+               "transition": transitions[(i - 1) % len(transitions)] if i else "cut"}
+              for i, (a, b) in enumerate(zip(starts, starts[1:] + [total]))]
+    luma = lambda h: int(h[1:3], 16) * 0.2126 + int(h[3:5], 16) * 0.7152 + int(h[5:7], 16) * 0.0722
+    palette = dict(style["palette"])
+    if luma(palette["text"]) < 128:  # dark lettering is for flat backgrounds; over a camera picture use the light colour
+        palette["text"], palette["bg"] = palette["bg"], palette["text"]
+    hook = board["hook"]
+    said = [w for w in inputs["words"] if w["s"] >= hook["start"]][: len(hook["text"].split())]
+    text = [{"start": said[0]["s"], "end": round(min(total, said[-1]["e"] + 0.8), 3),
+             "animation": "pop-in" if {"pop-in", "label-pop"} & set(style["text_animations"]) else "fade-up",
+             "words": [{"w": clean(w["w"].upper()), "s": w["s"], "e": w["e"]} for w in said]}]
+    counters, callouts, busy = [], [], 0.0
+    for x in board["callouts"]:
+        at = x["start"]
+        if at < busy or at >= total:
+            continue
+        num = number_value(x["text"])
+        busy = round(at + (2.2 if num else 1.8), 3)
+        if num:
+            value, suffix, dollar = num
+            counters.append({"start": at, "end": round(min(busy, total), 3), "value": value, "decimals": 1 if value % 1 else 0,
+                             "prefix": "$" if dollar else "", "suffix": suffix})
+        else:
+            callouts.append({"start": at, "end": round(min(at + 1.6, total), 3), "text": clean(x["text"].upper())})
+    return {"version": 1, "style": inputs["style_id"], "width": 1080, "height": 1920, "fps": 30, "duration_s": total,
+            "engine": style["render_engine"], "palette": palette, "fonts": style["fonts"],
+            "block_highlight": "block-highlight" in style["text_animations"], "scenes": scenes, "text": text,
+            "counters": counters, "callouts": callouts,
+            "layout": {"hook_y": 360, "hook_px": 150, "hook_max_px": 420, "counter_y": 1220, "counter_px": 280, "callout_y": 1180}}
+
+
+def captions(inputs, headline=True):
+    """Karaoke or plain captions; with headline, also the hook and callouts (when there is no Blender layer)."""
     cfg, board, pal = inputs["render"], inputs["board"], inputs["palette"]
     brand = {**(inputs["brand"] or {}), "accent": pal["accent"] if board["caption_style"] == "karaoke" else "#FFFFFF"}
     timed = [(w["w"], w["s"], w["e"]) for w in inputs["words"]]
@@ -310,6 +353,8 @@ def captions(inputs):
             rows.setdefault(row, []).append(w)
         return r"\N".join(" ".join(rows[k]) for k in sorted(rows))
 
+    if not headline:
+        return ass
     hook = board["hook"]
     hook_end = min(hook["start"] + 3.5, board["duration_s"])
     ass += f"Dialogue: 2,{ass_time(hook['start'])},{ass_time(hook_end)},Head,,0,0,0,,{pop}{lines(hook['text'], 18)}\n"
@@ -322,11 +367,12 @@ def captions(inputs):
     return ass
 
 
-def compose(work, inputs, files, encoder_args, fonts_dir=None):
-    """Cut the clean source to the kept segments, lay B-roll over it, burn the text. files: {"source", "broll<i>"}."""
+def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
+    """Cut the clean source to the kept segments, lay B-roll over it, burn the text. files: {"source", "broll<i>"}.
+    overlay: folder of the Blender layer's transparent PNG frames, or None."""
     cfg, board = inputs["render"], inputs["board"]
     W, H, fps, total = cfg["width"], cfg["height"], cfg["fps"], board["duration_s"]
-    (work / "subs.ass").write_text(captions(inputs))
+    (work / "subs.ass").write_text(captions(inputs, headline=overlay is None))
     fonts = ""
     if fonts_dir:
         shutil.copytree(fonts_dir, work / "fonts", dirs_exist_ok=True)
@@ -346,6 +392,10 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None):
         graph.append(f"[{n + j}:v]{footage_filter(files[f'broll{j}'], 2, W, H, fps)},setpts=PTS-STARTPTS+{b['at_s']:.3f}/TB[b{j}]")
         graph.append(f"[{video}][b{j}]overlay=eof_action=pass:enable='between(t,{b['at_s']:.3f},{b['at_s'] + b['dur']:.3f})'[o{j}]")
         video = f"o{j}"
+    if overlay:
+        cmd += ["-framerate", str(fps), "-i", str(overlay / "%05d.png")]
+        graph.append(f"[{video}][{n + len(inputs['broll'])}:v]overlay=eof_action=pass:format=auto[motion]")
+        video = "motion"
     graph.append(f"[{video}]ass=subs.ass{fonts},format=yuv420p[vout]")
     graph.append("[voice]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=192000,alimiter=limit=0.794:level=disabled,aresample=48000[aout]")
     out = work / "final.mp4"

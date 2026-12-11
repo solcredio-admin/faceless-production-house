@@ -148,7 +148,7 @@ class EndToEnd(unittest.TestCase):
         nas, work = self.tmp / "nas" / "staging", self.tmp / "mac-work"
         nas.mkdir(parents=True)
         env = {**self.env, "WORKER_URL": self.url, "WORKER_TOKEN": TOKEN, "NAS_STAGING_DIR": str(nas), "WORK_DIR": str(work),
-               "WORKER_NAME": "e2e-mac"}
+               "WORKER_NAME": "e2e-mac", "STAGING_IS_LOCAL": "0", "RENDER_ENCODER": "libx264"}  # not this Mac's own .env
         started = time.time()
         run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=env, capture_output=True, text=True, timeout=1800)
         took = time.time() - started

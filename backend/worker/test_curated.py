@@ -64,6 +64,18 @@ class Pure(unittest.TestCase):
         self.assertLess(total, 2.5)
         self.assertEqual([new[i]["w"] for i in sorted(new)], ["two", "three", "four", "five"])
 
+    def test_each_style_gets_a_valid_blender_plan_over_the_speaker(self):
+        import motion_plan, style_registry
+        said = words("We sold 40 units to Acme today. It was great.")
+        board = {"duration_s": 6.0, "segments": [[0, 3.0], [4.0, 7.0]], "hook": {"text": "We sold 40 units to Acme today.", "start": said[0]["s"]},
+                 "callouts": [{"text": "40", "start": 1.4}, {"text": "Acme", "start": 3.7}]}
+        for style in style_registry.find():
+            plan = stages.motion_plan({"style_id": style, "board": board, "words": said})
+            motion_plan.validate(plan)
+            self.assertEqual((plan["counters"][0]["value"], plan["callouts"][0]["text"], len(plan["scenes"])), (40, "ACME", 2), style)
+            self.assertEqual(len(plan["text"][0]["words"]), 7)
+            self.assertLess(plan["layout"]["hook_y"], 500)
+
     def test_names_are_safe(self):
         self.assertEqual(curated.safe_name("../../etc/My Clip?.MP4"), "My Clip_.mp4")
 
@@ -81,7 +93,7 @@ def free_port():
         return s.getsockname()[1]
 
 
-@unittest.skipUnless((PG_BIN / "initdb").is_file() and shutil.which("ffmpeg"), "needs postgresql@17 and ffmpeg")
+@unittest.skipUnless((PG_BIN / "initdb").is_file() and shutil.which("ffmpeg"), "needs postgresql@17 and ffmpeg")  # the Mac render also needs Blender
 class EndToEnd(unittest.TestCase):
     SAID = ("Today we sold. Today we sold 40 units to Acme in one afternoon. That is more than all of last week. "
             "Here is the one change that did it. We answered every message within five minutes.")
@@ -199,7 +211,7 @@ class EndToEnd(unittest.TestCase):
         self.addCleanup(setattr, server, "should_exit", True)
         while not server.started:
             time.sleep(0.05)
-        (self.tmp / "staging").mkdir()
+        (self.tmp / "staging").mkdir()  # the render below uses the real Blender
         return render_worker, render_worker.Api({"url": f"http://127.0.0.1:{port}", "token": os.environ["WORKER_TOKEN"], "name": "mac",
                                                  "host": "mac", "nas": self.tmp / "staging", "work": self.tmp / "mac", "encoder": "videotoolbox"})
 
