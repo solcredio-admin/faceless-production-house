@@ -77,6 +77,31 @@ def drawing(subject, rng):
             add([(x, 2.75), (x, 1), (x - 0.7, -0.5)], colour)
             add([(x, 1), (x + 0.7, -0.5)], colour)
             add([(x - 0.8, 1.7), (x, 2.3), (x + 0.8, 1.7)], colour)
+    elif subject == "gears":
+        for cx, cz, r, n, colour in ((-2.0, 3.0, 2.0, 12, "text"), (2.2, 2.0, 1.4, 8, "accent"), (1.2, 5.6, 1.0, 6, "secondary")):
+            tooth = []
+            for k in range(n):
+                a = k * TAU / n
+                for da, rr in ((0.0, 1.0), (0.2, 1.28), (0.55, 1.28), (0.75, 1.0)):
+                    ang = a + da * TAU / n
+                    tooth.append((cx + r * rr * math.cos(ang), cz + r * rr * math.sin(ang)))
+            add(tooth + tooth[:1], colour)
+            add(circle(cx, cz, r * 0.35), colour)
+    elif subject == "shield":
+        add([(0, 6.2), (3, 5.4), (3, 2.6), (0, -0.4), (-3, 2.6), (-3, 5.4), (0, 6.2)])
+        add([(0, 5.4), (2.2, 4.8), (2.2, 2.9), (0, 0.8), (-2.2, 2.9), (-2.2, 4.8), (0, 5.4)], "secondary")
+        add([(-1.1, 3.0), (-0.3, 2.1), (1.3, 4.3)], "accent")
+    elif subject == "heart":
+        add([(0, 0.4), (-1.3, 1.9), (-3, 3.3), (-3, 4.9), (-1.8, 6.0), (-0.6, 5.9), (0, 5.0),
+             (0.6, 5.9), (1.8, 6.0), (3, 4.9), (3, 3.3), (1.3, 1.9), (0, 0.4)], "accent")
+        add([(-4.8, 2.4), (-2.2, 2.4), (-1.4, 4.0), (-0.4, 0.4), (0.7, 3.4), (1.2, 2.4), (4.8, 2.4)], "text")
+    elif subject == "screen":
+        add(box(-4, 1.4, 8, 5.4))
+        add([(-1, -0.2), (1, -0.2)], "secondary")
+        add([(0, 1.4), (0, 0.6)], "secondary")
+        for i, w in enumerate((5, 3.4, 4.4, 2.4)):
+            add([(-3.4, 5.6 - i * 0.9), (-3.4 + w, 5.6 - i * 0.9)], ("accent", "secondary", "text", "accent")[i])
+        add([(2.2, 1.9), (2.2, 2.6)], "accent")
     elif subject == "blocks":  # a bar chart
         add([(-4, 6), (-4, -0.5), (4.2, -0.5)])
         for i, h in enumerate((2, 3.2, 2.6, 4.4, 5.6)):

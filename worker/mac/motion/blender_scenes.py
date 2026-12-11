@@ -321,8 +321,112 @@ def tunnel(s, rng):
               (0.05, 0.8, 0.05), glow=2.0, move=rush)
 
 
+def cog(s, cx, cz, r, teeth, speed, color, glow=0.0):
+    face = (math.pi / 2, 0, 0)
+    s.add("cylinder", color, (cx, 0, cz), (r * 2, r * 2, 0.6), face, glow=glow)
+    s.add("cylinder", mix(color, BG, 0.55), (cx, -0.05, cz), (r * 1.2, r * 1.2, 0.7), face)
+    def spoke(obj, t, u, at, size, turn, base=0.0):
+        obj.rotation_euler = (0, -(base + t * speed), 0)
+    s.add("cube", color, (cx, -0.3, cz), (r * 1.1, 0.3, 0.28), move=spoke)
+    s.add("cube", color, (cx, -0.3, cz), (r * 1.1, 0.3, 0.28), (0, -math.pi / 2, 0), move=lambda o, t, u, a, z, tn: spoke(o, t, u, a, z, tn, math.pi / 2))
+    for k in range(teeth):
+        def tooth(obj, t, u, at, size, turn, k=k):
+            a = k * TAU / teeth + t * speed
+            obj.location = (cx + (r + 0.2) * math.cos(a), 0, cz + (r + 0.2) * math.sin(a))
+            obj.rotation_euler = (0, -a, 0)
+        s.add("cube", color, size=(0.55, 0.6, min(1.0, TAU * r / teeth * 0.5)), move=tooth)
+
+
+def gears(s, rng):
+    floor(s)
+    cog(s, -2.4, 4.6, 2.3, 14, 0.45, SECOND)
+    cog(s, 1.9, 4.0, 1.7, 10, -0.63, ACCENT)
+    cog(s, 0.9, 7.3, 1.2, 7, 0.9, mix(SECOND, TEXT, 0.4))
+    cog(s, 4.6, 6.9, 0.9, 5, -1.25, mix(ACCENT, TEXT, 0.3))
+    for _ in range(18):
+        s.add("cube", TEXT, (rng.uniform(-6, 6), rng.uniform(-1, 3), rng.uniform(0.6, 9)), (0.16, 0.16, 0.16),
+              (rng.random(), rng.random(), 0), glow=1.5, move=bob(0.5, rng.uniform(1, 2), rng.uniform(0, TAU)))
+
+
+def bulb(s, rng):
+    floor(s)
+    s.add("ball", ACCENT, (0, 0, 5.2), (4.2, 4.2, 4.2), glow=1.4, move=bob(0.12, 1.6))
+    for i, h in enumerate((0, 0.5, 1.0)):
+        s.add("cylinder", mix(TEXT, BG, 0.3 + h * 0.2), (0, 0, 2.9 - h * 0.9), (1.7 - i * 0.2, 1.7 - i * 0.2, 0.4))
+    for k in range(14):
+        a = k * TAU / 14
+        def ray(obj, t, u, at, size, turn, a=a, k=k):
+            d = 3.6 + 0.5 * math.sin(t * 4 + k)
+            obj.location = (d * math.cos(a), 0, 5.2 + d * math.sin(a))
+        s.add("cube", TEXT, size=(0.75, 0.16, 0.16), turn=(0, -a, 0), glow=2.5, move=ray)
+    for _ in range(40):
+        d = rng.uniform(0.08, 0.2)
+        s.add("ball", rng.choice((SECOND, TEXT, ACCENT)), (rng.uniform(-6, 6), rng.uniform(-1, 4), rng.uniform(1, 10)), (d, d, d),
+              glow=2.0, move=bob(0.6, rng.uniform(1, 2.5), rng.uniform(0, TAU)))
+
+
+def shield(s, rng):
+    floor(s)
+    def sway(obj, t, u, at, size, turn):
+        obj.location = at + Vector((0, 0, 0.15 * math.sin(t * 1.4)))
+    for sign in (-1, 1):
+        s.add("cube", TEXT, (sign * 0.2, 1.0, 5.2), (0.38, 0.22, 7.2), (0, sign * 0.75, 0), move=sway)
+        s.add("cube", ACCENT, (sign * 2.5, 1.0, 2.9), (1.8, 0.3, 0.32), (0, sign * 0.75, 0), move=sway)
+    s.add("cube", SECOND, (0, 0, 5.4), (4.2, 0.7, 2.4), move=sway)
+    s.add("cone", SECOND, (0, 0, 3.0), (4.2, 0.7, 3.0), (math.pi, 0, 0), move=sway)
+    s.add("cube", ACCENT, (0, -0.4, 5.4), (3.4, 0.3, 1.7), move=sway)
+    s.add("cone", ACCENT, (0, -0.4, 3.3), (3.4, 0.3, 2.4), (math.pi, 0, 0), move=sway)
+    for i in range(3):
+        s.add("ring", TEXT, (0, 0, 4.4), (8 + i * 1.5,) * 3, (math.pi / 2, 0, 0), glow=0.4, move=spin(0.2 + 0.1 * i, 1))
+
+
+def heart(s, rng):
+    floor(s)
+    def beat(obj, t, u, at, size, turn):
+        p = 1 + 0.1 * max(0, math.sin(t * 5.5)) ** 2 * 2
+        obj.scale = size * p
+        obj.location = (at.x * p, at.y, 4.2 + (at.z - 4.2) * p)
+    pink = ACCENT
+    s.add("cube", pink, (0, 0, 3.6), (3.4, 2.6, 3.4), (0, math.pi / 4, 0), glow=0.3, move=beat)
+    s.add("ball", pink, (-1.2, 0, 4.8), (3.4, 2.6, 3.4), glow=0.3, move=beat)
+    s.add("ball", pink, (1.2, 0, 4.8), (3.4, 2.6, 3.4), glow=0.3, move=beat)
+    for i in range(3):
+        def pulse(obj, t, u, at, size, turn, off=i / 3):
+            p = (t * 0.7 + off) % 1
+            obj.scale = [4 + 7 * p] * 3
+            obj.location = (0, 0.3, 4.2)
+        s.add("ring", SECOND, size=(4, 4, 4), turn=(math.pi / 2, 0, 0), glow=0.8, move=pulse)
+    for _ in range(36):
+        d = rng.uniform(0.25, 0.5)
+        s.add("ball", rng.choice((SECOND, TEXT)), size=(d, d * 0.7, d), move=orbit(rng.uniform(3.5, 7), rng.uniform(0.3, 0.9), rng.uniform(0, TAU), 4.2, rng.uniform(-0.3, 0.3)))
+
+
+def screen(s, rng):
+    floor(s)
+    def sway(obj, t, u, at, size, turn):
+        obj.location = at + Vector((0, 0, 0.1 * math.sin(t * 1.3)))
+    s.add("cube", mix(TEXT, BG, 0.2), (0, 0.2, 4.7), (8.4, 0.5, 5.6), move=sway)
+    s.add("cube", BG, (0, -0.1, 4.7), (7.7, 0.3, 4.9), move=sway)
+    s.add("cylinder", mix(TEXT, BG, 0.3), (0, 0.3, 1.5), (1.2, 1.2, 1.4), move=None)
+    s.add("cube", mix(TEXT, BG, 0.3), (0, 0.3, 0.8), (4, 1.6, 0.3))
+    for r in range(7):
+        w = rng.uniform(2, 6.2)
+        x0 = -3.5 + w / 2 + (0.8 if r % 3 == 1 else 0)
+        def type_(obj, t, u, at, size, turn, r=r, w=w):
+            p = min(max((t - r * 0.2) / 0.6, 0), 1)
+            obj.scale = (max(w * p, 0.01), size.y, size.z)
+            obj.location = (at.x - w / 2 + w * p / 2, at.y, at.z + 0.1 * math.sin(t * 1.3))
+        s.add("cube", (ACCENT, SECOND, TEXT)[r % 3], (x0, -0.35, 6.7 - r * 0.62), (w, 0.1, 0.24), move=type_)
+    s.add("cube", TEXT, (3.6, -0.35, 2.7), (0.28, 0.1, 0.5), glow=2.5,
+          move=lambda o, t, u, a, z, tn: setattr(o, "hide_render", int(t * 2) % 2 == 0))
+    for _ in range(26):
+        s.add(rng.choice(("cube", "ball", "ring")), rng.choice((SECOND, ACCENT, TEXT)), (rng.uniform(-8, 8), rng.uniform(-2, 3), rng.uniform(0.5, 10)),
+              (0.4, 0.4, 0.4), (rng.random(), rng.random(), 0), glow=1.2, move=bob(0.5, rng.uniform(1, 2.5), rng.uniform(0, TAU)))
+
+
 BUILD = {"globe": globe, "city": city, "coins": coins, "rocket": rocket, "clock": clock, "water": water,
-         "mountains": mountains, "trees": trees, "people": people, "orbit": orbits, "blocks": blocks, "tunnel": tunnel}
+         "mountains": mountains, "trees": trees, "people": people, "orbit": orbits, "blocks": blocks, "tunnel": tunnel,
+         "gears": gears, "bulb": bulb, "shield": shield, "heart": heart, "screen": screen}
 
 ROLES = {"text": TEXT, "accent": ACCENT, "secondary": SECOND, "dots": mix(BG, TEXT, 0.22)}
 sets = []
