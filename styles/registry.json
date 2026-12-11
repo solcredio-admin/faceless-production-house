@@ -1,0 +1,8 @@
+{
+  "styles": [
+    {"id": "vox-explainer", "tags": ["numbers", "explainer", "business", "technology"]},
+    {"id": "blender-3d", "tags": ["science", "engineering", "objects", "scale"]},
+    {"id": "flat-2d", "tags": ["history", "story", "places", "process"]},
+    {"id": "stick-figure", "tags": ["concept", "how-it-works", "people", "education"]}
+  ]
+}

@@ -1,0 +1,40 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Display,${font_display},130,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,60,60,0,1
+Style: Body,${font_body},64,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,60,60,0,1
+Style: Shape,${font_body},20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.00,Shape,,0,0,0,,{\move(-1080,520,0,520,0,350)\1c${secondary_ass}\p1}m 0 0 l 1080 0 l 1080 18 l 0 18{\p0}
+Dialogue: 1,0:00:00.10,0:00:04.00,Display,,0,0,0,,{\pos(540,380)\1c${text_ass}\fscx60\fscy60\t(0,140,\fscx110\fscy110)\t(140,240,\fscx100\fscy100)}HOW FAR IS
+Dialogue: 0,0:00:00.50,0:00:04.00,Shape,,0,0,0,,{\move(-760,590,160,590,0,250)\1c${accent_ass}\p1}m 0 0 l 760 0 l 760 190 l 0 190{\p0}
+Dialogue: 1,0:00:00.60,0:00:04.00,Display,,0,0,0,,{\pos(540,685)\1c${bg_ass}\fscx60\fscy60\t(0,140,\fscx110\fscy110)\t(140,240,\fscx100\fscy100)}VOYAGER 1?
+Dialogue: 1,0:00:01.20,0:00:01.25,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}0
+Dialogue: 1,0:00:01.25,0:00:01.30,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}1
+Dialogue: 1,0:00:01.30,0:00:01.35,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}2
+Dialogue: 1,0:00:01.35,0:00:01.40,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}4
+Dialogue: 1,0:00:01.40,0:00:01.45,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}5
+Dialogue: 1,0:00:01.45,0:00:01.50,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}6
+Dialogue: 1,0:00:01.50,0:00:01.55,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}7
+Dialogue: 1,0:00:01.55,0:00:01.60,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}8
+Dialogue: 1,0:00:01.60,0:00:01.65,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}10
+Dialogue: 1,0:00:01.65,0:00:01.70,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}11
+Dialogue: 1,0:00:01.70,0:00:01.75,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}12
+Dialogue: 1,0:00:01.75,0:00:01.80,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}13
+Dialogue: 1,0:00:01.80,0:00:01.85,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}14
+Dialogue: 1,0:00:01.85,0:00:01.90,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}16
+Dialogue: 1,0:00:01.90,0:00:01.95,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}17
+Dialogue: 1,0:00:01.95,0:00:02.00,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}18
+Dialogue: 1,0:00:02.00,0:00:02.05,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}19
+Dialogue: 1,0:00:02.05,0:00:02.10,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}20
+Dialogue: 1,0:00:02.10,0:00:02.15,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}22
+Dialogue: 1,0:00:02.15,0:00:02.20,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}23
+Dialogue: 1,0:00:02.20,0:00:04.00,Display,,0,0,0,,{\pos(540,1060)\fs420\1c${accent_ass}}24
+Dialogue: 1,0:00:02.20,0:00:04.00,Body,,0,0,0,,{\pos(540,1340)\1c${text_ass}\fad(200,0)}BILLION KILOMETRES

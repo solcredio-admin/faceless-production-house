@@ -1,18 +1,22 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldReturnToQuarters } from "../../lib/worker-room.mjs";
+import { buildTown, findPath, key, neighbors } from "../../lib/town.mjs";
 import WorkflowCanvas from "./WorkflowCanvas";
+import sw from "./bot/sw.png";
+import swAccent from "./bot/sw-accent.png";
+import se from "./bot/se.png";
+import seAccent from "./bot/se-accent.png";
+import ne from "./bot/ne.png";
+import neAccent from "./bot/ne-accent.png";
+import nw from "./bot/nw.png";
+import nwAccent from "./bot/nw-accent.png";
 
-// Open-air isometric town. Workers stay at their assigned stations until their idle timer expires.
-const TW = 46, TH = 17, OX = 1095, OY = 190, SLAB = 20, D = 3.6;
-const iso = (x, y) => [(x - y) * TW / 2 + OX, (x + y) * TH / 2 + OY];
-const at = (x, y, h = 0) => { const [a, b] = iso(x, y); return [a, b - h]; };
+// Isometric block dungeon: a sleeping hall in the middle, one room or cave per worker, stepped trails between them.
+const TW = 48, TH = 24, LV = 14, SLAB = 18, WALL = 20, STEP_MS = 420;
+const at = (x, y, h = 0) => [(x - y) * TW / 2, (x + y) * TH / 2 - h];
+const center = (x, y, z) => at(x + 0.5, y + 0.5, z * LV);
 const poly = (pts) => pts.map((q) => q.join(",")).join(" ");
-const faceY = (yp, xa, xb, h0, h1) => poly([at(xa, yp, h0), at(xb, yp, h0), at(xb, yp, h1), at(xa, yp, h1)]);
-const screenDirection = (from, to) => {
-  const dx = to[0] - from[0], dy = to[1] - from[1];
-  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
-};
 
 // A block standing at height z: base (x, y), w along x, d along y, h pixels tall.
 function Block({ x, y, w, d, h, z = 0, top, left, right, className }) {
@@ -21,33 +25,12 @@ function Block({ x, y, w, d, h, z = 0, top, left, right, className }) {
     <g className={className}>
       <polygon points={poly([at(x, y + d, z), at(x + w, y + d, z), C, Dd])} fill={left} />
       <polygon points={poly([at(x + w, y, z), at(x + w, y + d, z), C, B])} fill={right} />
-      {top !== "none" && <polygon points={poly([A, B, C, Dd])} fill={top} />}
+      <polygon points={poly([A, B, C, Dd])} fill={top} />
     </g>
   );
 }
 const WOOD = { top: "#b97a45", left: "#8a552c", right: "#6e4222" };
-const DARK = { top: "#8a552c", left: "#6e4222", right: "#4a2a14" };
-const STEEL = { top: "#a3a8b0", left: "#7b8088", right: "#5b6068" };
-const RED = { top: "#c0362c", left: "#8a2a22", right: "#6e221c" };
-const BOOKS = ["#b8466a", "#2b6f8a", "#c9a227", "#3f9f5a", "#7a4ab8", "#d9483b"];
 
-const ROOM_COLUMNS = 4, ROOM_SPACING = 7.8, ROOM_WIDTH = 3.6, BED_COLUMNS = 5;
-const BED_COUNT = 20, BED_START_X = 0.15, BED_START_Y = 0.1, BED_SPACING_X = 0.58, BED_SPACING_Y = 0.76;
-const LOT_FILLS = ["#f1dfbd", "#e5e8d0", "#e8e1c9", "#e5e3ee", "#dce9d5"];
-const ROOM_FLOORS = {
-  library: "#ad7951", study: "#b78357", office: "#c1935e", observatory: "#8f7353",
-  writers: "#b27b4f", atelier: "#bd8a58", storyboard: "#ad8059", den: "#bb9366",
-  screening: "#80604a", post: "#b57f50", archive: "#93785b", workshop: "#8d8070",
-  reviewlab: "#a77a54", utility: "#b98755",
-};
-const ROOM_WALLS = {
-  library: ["#bd966f", "#906c50"], study: ["#d3d9d4", "#9aa9a5"], office: ["#d4a36a", "#9d704d"],
-  observatory: ["#303a59", "#202941"], writers: ["#d8c49a", "#aa8960"], atelier: ["#e1bc80", "#b68758"],
-  storyboard: ["#b6d3db", "#7899a8"], den: ["#a9d8d1", "#71aaa2"], screening: ["#282a3c", "#171a29"],
-  post: ["#d5a878", "#a57954"], archive: ["#b1aa9c", "#7d776d"], workshop: ["#7d7e82", "#53565a"],
-  reviewlab: ["#d1d6dc", "#929da9"], utility: ["#d6bd98", "#a28769"],
-};
-const VILLAGE_PATH_X = ((ROOM_COLUMNS - 1) * ROOM_SPACING + ROOM_WIDTH) / 2;
 const ROOM_LABELS = {
   research: "Research Cabin", topic_qa: "Fact-check Studio", script: "Script Studio", storyboard: "Storyboard Studio",
   archiver: "Archive Cabin", assets: "Footage Atelier", animate: "Animation Studio",
@@ -56,88 +39,19 @@ const ROOM_LABELS = {
   "analytics+portfolio": "Analytics House", "video_qa+metadata+bot_review": "Quality Lab",
   "watchdog+report": "Operations Watch", noop: "Utility Hut", sleep: "Utility Hut", fail: "Retry Workshop",
 };
-const ROOM_COLORS = ["#38bdf8", "#a78bfa", "#f2b33d", "#34d399", "#fb923c", "#60a5fa", "#e879f9", "#f472b6", "#facc15", "#fb7185"];
-const ROOM_DECOR = [
-  ["research", "library"], ["topic_qa", "study"], ["script", "writers"], ["storyboard", "storyboard"],
-  ["archiver", "archive"], ["assets", "atelier"], ["animate", "den"], ["tts", "screening"],
-  ["subtitles", "screening"], ["playback_check", "screening"], ["render", "workshop"],
-  ["schedule", "post"], ["publish", "post"], ["verify", "post"], ["start_production", "office"],
-  ["analytics", "observatory"], ["portfolio", "observatory"], ["video_qa", "reviewlab"],
-  ["metadata", "reviewlab"], ["bot_review", "reviewlab"], ["watchdog", "observatory"], ["report", "archive"],
-];
-const place = (r) => ({ x0: r.x, y0: r.y, z: 0, k: r.w / D });
-const roomDecor = (kind = "") => ROOM_DECOR.find(([token]) => kind.includes(token))?.[1] || "utility";
 const roomLabel = (kind = "") => ROOM_LABELS[kind] || kind.split("+").map((part) => part.replaceAll("_", " ")).join(" & ") || "Worker Hut";
-function workerRooms(workers) {
-  const totals = new Map(), seen = new Map();
-  for (const worker of workers) totals.set(worker.kind, (totals.get(worker.kind) || 0) + 1);
-  return workers.map((worker, index) => {
-    const column = index % ROOM_COLUMNS, row = Math.floor(index / ROOM_COLUMNS);
-    const decorKey = roomDecor(worker.state === "working" && worker.job_kind ? worker.job_kind : worker.kind || "");
-    const ordinal = seen.get(worker.kind) || 0;
-    seen.set(worker.kind, ordinal + 1);
-    const label = roomLabel(worker.kind || "");
-    return {
-      ...worker,
-      key: worker.name,
-      workerName: worker.name,
-      role: totals.get(worker.kind) > 1 ? `${label} #${ordinal + 1}` : label,
-      decorKey,
-      color: ROOM_COLORS[index % ROOM_COLORS.length],
-      level: 0,
-      x: column * ROOM_SPACING,
-      y: row * ROOM_SPACING,
-      w: ROOM_WIDTH,
-      floor: ROOM_FLOORS[decorKey] || LOT_FILLS[index % LOT_FILLS.length],
-    };
-  });
-}
-function makeQuarters(workerCount) {
-  const rows = Math.max(1, Math.ceil(workerCount / ROOM_COLUMNS));
-  return { key: "quarters", role: "Sleeping quarters", decorKey: "quarters", x: VILLAGE_PATH_X - 2.8, y: rows * ROOM_SPACING, w: 5.6, level: 0, floor: "#e5e8d0" };
-}
-function restBeds(quarters) {
-  const { x0, k } = place(quarters);
-  return Array.from({ length: BED_COUNT }, (_, i) => {
-    const col = i % BED_COLUMNS, row = Math.floor(i / BED_COLUMNS);
-    return [x0 + (BED_START_X + 0.14 + col * BED_SPACING_X) * k, quarters.y + BED_START_Y + 0.15 + row * BED_SPACING_Y];
-  });
-}
+// Two themed props per room, picked by the first matching job kind.
+const ROOM_PROPS = [
+  ["research", "books", "lamp"], ["script", "books", "plant"], ["storyboard", "books", "lamp"], ["archiver", "crate", "barrel"],
+  ["assets", "plant", "crate"], ["animate", "plant", "lamp"], ["tts", "lamp", "barrel"], ["render", "crate", "lamp"],
+  ["publish", "crate", "books"], ["analytics", "books", "plant"], ["video_qa", "crate", "lamp"],
+];
+const roomProps = (kind = "") => ROOM_PROPS.find(([token]) => kind.includes(token))?.slice(1) || ["barrel", "plant"];
+// Every worker gets its own accent: golden-angle hues, the first one being the orange of the art.
+const ART_HUE = 32;
+const theme = (i) => { const hue = Math.round(ART_HUE + i * 137.5) % 360; return { hue, color: `hsl(${hue} 92% 54%)` }; };
 
-// Grid cells are laid out in screen space, then projected back onto the isometric floor.
-const GRID_CELL_PX = 18, GRID_PATH = [[2, 2], [3, 2], [4, 2], [4, 3], [4, 4], [3, 4], [2, 4], [2, 3]];
-const SPOTS = GRID_PATH.map(([column, row]) => {
-  const sx = (column - 3) * GRID_CELL_PX, sy = (row - 3) * GRID_CELL_PX;
-  return [
-    1.8 + (sx / (TW / 2) + sy / (TH / 2)) / 2,
-    1.8 + (sy / (TH / 2) - sx / (TW / 2)) / 2,
-  ];
-});
-const commuteRoute = (room, bedIndex, quarters) => {
-  const beds = restBeds(quarters), [bedX, bedY] = beds[bedIndex % beds.length], { x0, y0, k } = place(room);
-  const [spotX, spotY] = SPOTS[bedIndex % SPOTS.length];
-  const pathRows = Array.from({ length: Math.ceil(quarters.y / ROOM_SPACING) }, (_, i) => (i + 1) * ROOM_SPACING - 0.5)
-    .filter((y) => y >= y0 + D + 0.1 && y < quarters.y - 0.5).sort((a, b) => b - a);
-  return [
-    at(bedX, bedY),
-    at(bedX, quarters.y - 0.5),
-    at(VILLAGE_PATH_X, quarters.y - 0.5),
-    ...pathRows.map((y) => at(VILLAGE_PATH_X, y)),
-    at(x0 + room.w / 2, y0 + D + 0.2),
-    at(x0 + spotX * k, y0 + spotY),
-  ];
-};
 const BUSY = ["focused", "intense", "stressed"];
-const pathTiles = (workerRows) => [
-  ...Array.from({ length: workerRows }, (_, row) => (row + 1) * ROOM_SPACING - 0.5)
-    .flatMap((y, row) => Array.from({ length: Math.ceil((ROOM_COLUMNS * ROOM_SPACING + 2) / 0.65) }, (_, i) => ({ x: -0.5 + i * 0.65, y, key: `h${row}-${i}` }))),
-  ...Array.from({ length: Math.ceil((workerRows * ROOM_SPACING + D + 4) / 0.65) }, (_, i) => ({ x: VILLAGE_PATH_X, y: -0.5 + i * 0.65, key: `v${i}` })),
-];
-const treePositions = (quarters) => [
-  [-1.4, 1.6], [ROOM_COLUMNS * ROOM_SPACING + 1.4, 1.6],
-  [-1.4, quarters.y - ROOM_SPACING + 1.6], [ROOM_COLUMNS * ROOM_SPACING + 1.4, quarters.y - ROOM_SPACING + 1.6],
-  [quarters.x - 1.5, quarters.y + 2], [quarters.x + quarters.w + 1.5, quarters.y + 2],
-];
 
 const JOB = {
   research: "researching", topic_qa: "checking topics", start_production: "starting a video", script: "writing a script",
@@ -192,458 +106,205 @@ function Prop({ kind, x, y, z = 0 }) {
   return null;
 }
 
-function Tree({ x, y }) {
-  return (
-    <g className="village-tree">
-      <Block x={x - 0.13} y={y - 0.13} w={0.26} d={0.26} h={20} top="#a87543" left="#7c4c2b" right="#613a25" />
-      <Block x={x - 0.58} y={y - 0.58} w={1.16} d={1.16} h={22} z={17} top="#58b94b" left="#33883e" right="#287239" />
-      <Block x={x - 0.43} y={y - 0.43} w={0.86} d={0.86} h={19} z={39} top="#70cb56" left="#409443" right="#32803c" />
-      <Block x={x - 0.25} y={y - 0.25} w={0.5} d={0.5} h={16} z={58} top="#8bd35c" left="#4ba348" right="#37833e" />
-      <Block x={x - 0.78} y={y - 0.12} w={0.4} d={0.4} h={13} z={27} top="#55ae49" left="#32803b" right="#286b35" />
-      <Block x={x + 0.38} y={y + 0.12} w={0.4} d={0.4} h={13} z={28} top="#62bd4d" left="#3b8c3d" right="#2f7738" />
-    </g>
-  );
-}
+// The four views cut from the reference art. Screen visible facing se/sw, back plate facing ne/nw.
+const SPRITES = { sw: [sw, swAccent], se: [se, seAccent], ne: [ne, neAccent], nw: [nw, nwAccent] };
+const BOT_W = 44, BOT_H = BOT_W * sw.height / sw.width;
 
-function Face({ m }) {
-  const ink = m === "broken" || m === "upset" ? "#ff7185" : "#7df9ff";
-  const red = "#ff7185";
-  const eyes = {
-    idle: <><rect x="-8" y="-2" width="5" height="2" rx="1" /><rect x="3" y="-2" width="5" height="2" rx="1" /></>,
-    focused: <><rect x="-8" y="-3" width="5" height="2.5" rx="1" /><rect x="3" y="-3" width="5" height="2.5" rx="1" /></>,
-    intense: <><path d="M-9,-6 l6,2 M9,-6 l-6,2" stroke={ink} strokeWidth="1.8" /><circle cx="-5" cy="-1" r="1.8" /><circle cx="5" cy="-1" r="1.8" /></>,
-    stressed: <><circle cx="-5" cy="-2" r="2.6" fill="#fff" stroke={ink} /><circle cx="5" cy="-2" r="2.6" fill="#fff" stroke={ink} /></>,
-    happy: <path d="M-9,-1 q3.5,-5 7,0 M2,-1 q3.5,-5 7,0" stroke={ink} strokeWidth="2" fill="none" />,
-    upset: <><path d="M-9,-7 l6,3 M9,-7 l-6,3" stroke={red} strokeWidth="2" /><circle cx="-5" cy="-1" r="1.8" /><circle cx="5" cy="-1" r="1.8" /></>,
-    sleepy: <path d="M-9,-1 q3,2 6,0 M3,-1 q3,2 6,0" stroke={ink} strokeWidth="1.8" fill="none" />,
-    broken: <path d="M-8,-5 l5,5 M-3,-5 l-5,5 M3,-5 l5,5 M8,-5 l-5,5" stroke={red} strokeWidth="1.8" />,
-  }[m];
-  const mouth = {
-    idle: <path d="M-3,5 h6" stroke={ink} strokeWidth="1.6" />,
-    focused: <path d="M-3,5 h6" stroke={ink} strokeWidth="1.6" />, intense: <path d="M-4,6 h8" stroke={ink} strokeWidth="2" />,
-    stressed: <path d="M-5,6 q2.5,-2.5 5,0 q2.5,2.5 5,0" stroke={ink} strokeWidth="1.6" fill="none" />,
-    happy: <path d="M-5,3 q5,6 10,0" stroke={ink} strokeWidth="2" fill="#e8798a" />,
-    upset: <path d="M-5,7 q5,-5 10,0" stroke={red} strokeWidth="2" fill="none" />,
-    sleepy: <ellipse cx="0" cy="5" rx="1.8" ry="2.2" fill="none" stroke={ink} strokeWidth="1.4" />,
-    broken: <path d="M-5,6 l2.5,-2 l2.5,2 l2.5,-2 l2.5,2" stroke={red} strokeWidth="1.6" fill="none" />,
-  }[m];
-  return <g className="led-face" fill={ink}>{eyes}{mouth}</g>;
-}
-
-// A role-colored isometric cube with an expressive LED face.
 function Bot({ b, onHover }) {
-  const [x, y] = b.position || at(b.spot[0], b.spot[1], b.z);
-  const facing = b.facing || "down";
-  const scale = b.mood === "sleepy" ? 0.55 : 1.3;
-  const leftFace = facing === "left" || facing === "up";
-  const arrows = {
-    up: "M0,-62 V-47 M-5,-53 L0,-47 L5,-53",
-    down: "M0,-43 V-58 M-5,-53 L0,-58 L5,-53",
-    left: "M-13,-52 H1 M-4,-57 L1,-52 L-4,-47",
-    right: "M13,-52 H-1 M4,-57 L-1,-52 L4,-47",
-  };
+  const [x, y] = center(b.pos[0], b.pos[1], b.z);
+  const [fx, fy] = center(b.from[0], b.from[1], b.fromZ);
   return (
-    <g className={`bot2 m-${b.mood}${b.walking ? " moving" : ""}${b.inTransit ? " in-transit" : ""}${b.interacting ? " interacting" : ""}`} style={{ transform: `translate(${x}px, ${y}px)` }} tabIndex={0} role="img"
-       aria-label={`${b.role}: ${b.interacting ? "greeting another worker" : b.say}${b.dream ? ` (${b.dream})` : ""}${b.job_target ? ` (${b.job_target})` : ""}`}
+    <g className={`bot2 m-${b.mood}`} transform={`translate(${x},${y})`} tabIndex={0} role="img"
+       aria-label={`${b.role}: ${b.say}${b.dream ? ` (${b.dream})` : ""}${b.job_target ? ` (${b.job_target})` : ""}`}
        onMouseEnter={() => onHover(b.name)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(b.name)} onBlur={() => onHover(null)}>
-      <g transform={`scale(${scale})`}>
-        <rect x="-32" y="-72" width="64" height="78" fill="transparent" />
-        <g>
-          <g className="sprite">
-            <path className="foot l" d="M-19,-5 L-10,-10 L-4,-7 L-13,-2Z" fill="#556469" stroke="#27353a" strokeWidth="1.5" />
-            <path className="foot r" d="M2,-5 L11,-11 L18,-7 L9,-1Z" fill="#68777b" stroke="#27353a" strokeWidth="1.5" />
-            <path d="M-26,-51 Q-26,-53 -23,-55 L-2,-65 Q0,-66 2,-65 L24,-55 Q27,-53 27,-51 L2,-38 Q0,-37 -2,-38Z"
-              fill="#f1f3e9" stroke="#27353a" strokeWidth="1.8" />
-            <path d="M-26,-51 L-2,-38 Q0,-37 0,-34 V-8 Q0,-5 -3,-6 L-23,-16 Q-26,-18 -26,-21 V-48 Q-26,-50 -26,-51Z"
-              fill="#c9d3d2" stroke="#27353a" strokeWidth="1.8" />
-            <path d="M0,-37 L24,-51 Q27,-52 27,-49 V-21 Q27,-18 24,-16 L3,-6 Q0,-5 0,-8Z"
-              fill="#9eadaf" stroke="#27353a" strokeWidth="1.8" />
-            {leftFace ? (
-              <>
-                <path className="led-screen" d="M-22,-44 Q-22,-46 -20,-45 L-5,-37 Q-4,-36 -4,-34 V-20 Q-4,-18 -6,-19 L-20,-26 Q-22,-27 -22,-29Z"
-                  fill="#10232a" stroke="#33494d" strokeWidth="1.2" />
-                <g transform="matrix(1,0.5,0,1,-13,-32)"><Face m={b.mood} /></g>
-              </>
-            ) : (
-              <>
-                <path className="led-screen" d="M4,-36 L20,-45 Q22,-46 22,-44 V-29 Q22,-27 20,-26 L5,-18 Q3,-17 3,-20 V-34 Q3,-35 4,-36Z"
-                  fill="#10232a" stroke="#33494d" strokeWidth="1.2" />
-                <g transform="matrix(1,-0.5,0,1,13,-32)"><Face m={b.mood} /></g>
-              </>
-            )}
-            <path d={arrows[facing]} fill="none" stroke="#52605f" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            <circle className="led" cx="0" cy="-60" r="2.5" fill={b.mood === "broken" ? "#ff7185" : b.color} />
-          </g>
+      {/* keyed by step so the hop replays: starts at the previous block and arcs onto this one */}
+      <g key={b.pos.join()} className={b.moving ? "hopping" : undefined} style={{ "--dx": `${fx - x}px`, "--dy": `${fy - y}px` }}>
+        <ellipse cx="0" cy="0" rx="18" ry="8" fill="#000" opacity=".18" />
+        <g className="sprite">
+          {/* the orange parts are a separate layer, hue-shifted to this worker's colour */}
+          {SPRITES[b.facing].map((img, i) => <image key={i} href={img.src} x={-BOT_W / 2} y={8 - BOT_H} width={BOT_W} height={BOT_H}
+            style={i ? { filter: `hue-rotate(${b.hue - ART_HUE}deg)` } : undefined} />)}
         </g>
-        {b.mood === "sleepy" && !b.interacting ? (
-          <g className="dream">
-            <text className="zzz2" x="10" y="-22" fill="#7c3aed" fontSize="10" fontWeight="800">z</text>
-          </g>
-        ) : (
-          <g className="bubble" transform="translate(22,-72)">
-            <rect x="-4" y="-17" width="28" height="22" rx="9" fill="#fffaf0" stroke="#e4e4e2" />
-            <text x="10" y="0" textAnchor="middle" fontSize="14">{b.interacting ? "👋" : b.face}</text>
-          </g>
-        )}
+        {b.mood === "sleepy"
+          ? <text className="zzz2" x="12" y="-40" fill="#6d28d9" fontSize="11" fontWeight="800">z</text>
+          : (b.greeting || !b.moving) && b.mood !== "idle" && <text x="17" y="-42" fontSize="12">{b.greeting ? "👋" : b.face}</text>}
       </g>
     </g>
   );
 }
 
-function Lot({ r, busy }) {
-  const { x0, y0, z } = place(r);
-  const quad = (x, y, w, d) => poly([at(x, y, z), at(x + w, y, z), at(x + w, y + d, z), at(x, y + d, z)]);
+// Cave clutter: a cluster of crystals or a couple of boulders.
+function Rubble({ kind, x, y, z, color }) {
+  const [cx, cy] = at(x, y, z);
+  return (
+    <g transform={`translate(${cx},${cy})`}>
+      {kind === "crystal" ? (
+        <g fill={color} fillOpacity=".75">
+          <polygon points="-12,0 -14,-14 -9,-20 -6,-12 -6,2" /><polygon points="-6,3 -5,-24 1,-32 5,-22 4,4" /><polygon points="5,2 9,-13 14,-17 14,-4 9,3" />
+        </g>
+      ) : (
+        <g fill="#c9c3bd"><polygon points="-14,0 -9,-11 1,-12 5,-3 -3,4" /><polygon points="2,3 6,-6 13,-5 15,2 8,6" /></g>
+      )}
+    </g>
+  );
+}
+
+// One floor block, with whatever stands on it: back walls, a door, a prop, a desk or a bed.
+function tile(town, x, y, owners) {
+  const cell = town.cells.get(key(x, y)), h = cell.z * LV;
+  const room = cell.room === "quarters" ? town.quarters : town.rooms[cell.room];
+  const owner = owners[cell.room];
+  const hue = owner?.hue ?? (cell.room === "quarters" ? 255 : 35);
+  const shade = (l) => `hsl(${hue} ${cell.room === null ? 12 : 28}% ${l}%)`;
+  const quad = (a, b, from, to) => poly([at(...a, h + from), at(...b, h + from), at(...b, h + to), at(...a, h + to)]);
+  // Back walls on built rooms only, open wherever a trail arrives; every few blocks gets an arched door.
+  const wall = (a, b, nx, ny, light) => {
+    if (!room || room.cave || town.cells.has(key(nx, ny))) return null;
+    const arch = Math.abs(x * 3 + y * 5) % 7 === 0;
+    const point = (t, up) => at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, h + up);
+    return (
+      <>
+        <polygon points={quad(a, b, 0, WALL)} fill={shade(light)} />
+        <polygon points={quad(a, b, WALL, WALL + 3)} fill={shade(90)} />
+        {arch && <polygon points={poly([point(0.22, 0), point(0.22, 12), point(0.36, 16), point(0.5, 17), point(0.64, 16), point(0.78, 12), point(0.78, 0)])} fill="#8a5f3f" />}
+      </>
+    );
+  };
+  let item = null;
+  if (cell.prop === "desk") {
+    const [sx, sy] = at(x + 0.5, y + 0.5, h + 16);
+    item = <><Block x={x + 0.1} y={y + 0.2} w={0.8} d={0.55} h={15} z={h} {...WOOD} />
+      <rect className={owner.busy ? "screen on" : "screen"} x={sx - 9} y={sy - 15} width="18" height="13" fill={owner.busy ? owner.color : "#3b4252"} /></>;
+  } else if (cell.prop === "crystal" || cell.prop === "rock") {
+    item = <Rubble kind={cell.prop} x={x + 0.5} y={y + 0.5} z={h} color={owner.color} />;
+  } else if (cell.prop) {
+    item = <Prop kind={owner.props[cell.prop === "a" ? 0 : 1]} x={x + 0.5} y={y + 0.5} z={h} />;
+  } else if (cell.bed != null) {
+    item = <><Block x={x + 0.08} y={y + 0.08} w={0.84} d={0.84} h={3} z={h} top={owners[cell.bed].color} left="#8b5e3c" right="#6e482c" />
+      <Block x={x + 0.14} y={y + 0.14} w={0.3} d={0.55} h={3} z={h + 3} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" /></>;
+  }
   return (
     <g>
-      <polygon points={quad(x0, y0, r.w, D)} fill={r.floor} stroke={busy ? r.color : "#a8754b"} strokeWidth={busy ? 3 : 1.5} />
-      {Array.from({ length: 8 }, (_, i) => {
-        const y = y0 + (i + 1) * D / 8;
-        const [x1, y1] = at(x0 + 0.08, y, z + 0.5), [x2, y2] = at(x0 + r.w - 0.08, y, z + 0.5);
-        return <line key={`plank-${i}`} x1={x1} y1={y1} x2={x2} y2={y2}
-          stroke={i % 2 ? "#704a32" : "#f1d3a6"} strokeOpacity=".3" strokeWidth="1" />;
-      })}
-      <polygon points={quad(x0 + 0.12, y0 + 0.12, r.w - 0.24, D - 0.24)} fill="none" stroke="#f8dfb8" strokeOpacity=".55" strokeWidth="1.5" />
-      <polygon points={poly([at(x0 + 1.28, y0 + 2.45, z + 1), at(x0 + 2.32, y0 + 2.45, z + 1),
-        at(x0 + 2.32, y0 + 3.08, z + 1), at(x0 + 1.28, y0 + 3.08, z + 1)])}
-        fill="#4d796c" stroke="#d7c393" strokeWidth="1.5" />
-      <polygon points={poly([at(x0 + 1.45, y0 + 2.56, z + 1.2), at(x0 + 2.15, y0 + 2.56, z + 1.2),
-        at(x0 + 2.15, y0 + 2.97, z + 1.2), at(x0 + 1.45, y0 + 2.97, z + 1.2)])}
-        fill="none" stroke="#d9c99c" strokeOpacity=".75" strokeWidth="1" />
+      <Block x={x} y={y} w={1} d={1} h={h + SLAB} z={-SLAB} top={shade((x * 7 + y * 3) % 5 === 0 ? 80 : 85)} left={shade(60)} right={shade(47)} />
+      {wall([x, y], [x, y + 1], x - 1, y, 64)}
+      {wall([x, y], [x + 1, y], x, y - 1, 73)}
+      {item}
     </g>
   );
 }
 
-function RoomShell({ room }) {
-  const { x0, y0, z } = place(room), height = 58;
-  const [back, side] = ROOM_WALLS[room.decorKey] || ROOM_WALLS.utility;
-  const wallX = poly([at(x0, y0, z), at(x0, y0 + D, z), at(x0, y0 + D, z + height), at(x0, y0, z + height)]);
-  const wallY = poly([at(x0, y0, z), at(x0 + room.w, y0, z), at(x0 + room.w, y0, z + height), at(x0, y0, z + height)]);
-  const window = poly([at(x0 + 0.45, y0, z + 24), at(x0 + 1.45, y0, z + 24),
-    at(x0 + 1.45, y0, z + 48), at(x0 + 0.45, y0, z + 48)]);
-  const poster = poly([at(x0, y0 + 0.65, z + 22), at(x0, y0 + 1.25, z + 22),
-    at(x0, y0 + 1.25, z + 45), at(x0, y0 + 0.65, z + 45)]);
-  const [wx1, wy1] = at(x0 + 0.95, y0, z + 24), [wx2, wy2] = at(x0 + 0.95, y0, z + 48);
-  const [wx3, wy3] = at(x0 + 0.45, y0, z + 36), [wx4, wy4] = at(x0 + 1.45, y0, z + 36);
-  return (
-    <g className="room-shell">
-      <polygon points={wallX} fill={side} stroke="#493a32" strokeWidth="2" />
-      <polygon points={wallY} fill={back} stroke="#493a32" strokeWidth="2" />
-      <polygon points={poly([at(x0, y0 + D, z + 4), at(x0, y0, z + 4), at(x0, y0, z), at(x0, y0 + D, z)])}
-        fill="#674a37" />
-      <polygon points={poly([at(x0, y0, z + 4), at(x0 + room.w, y0, z + 4),
-        at(x0 + room.w, y0, z), at(x0, y0, z)])} fill="#806047" />
-      <polygon points={window} fill="#8bd3eb" stroke="#f4ead8" strokeWidth="4" />
-      <path d={`M${wx1},${wy1} L${wx2},${wy2} M${wx3},${wy3} L${wx4},${wy4}`}
-        stroke="#f4ead8" strokeWidth="2" />
-      <polygon points={poster} fill="#f3d9a9" stroke="#674a37" strokeWidth="2" />
-      <circle cx={at(x0, y0 + 0.95, z + 34)[0]} cy={at(x0, y0 + 0.95, z + 34)[1]} r="6" fill={room.color} />
-      <path d={`M${at(x0, y0 + 0.95, z + 34)[0] - 8},${at(x0, y0 + 0.95, z + 34)[1] + 8} h16`}
-        stroke="#674a37" strokeWidth="2" />
-    </g>
-  );
-}
-
-// Task props for each open-air station, ordered by depth.
-function furniture(r, busy) {
-  const { x0, y0, z, k } = place(r);
-  const X = (dx) => x0 + dx * k;
-  const out = [];
-  const add = (dx, dy, el) => out.push({ d: X(dx) + y0 + dy, el });
-  const B = (key, x, y, w, d, h, c) => <Block key={key} x={X(x)} y={y0 + y} w={w * k} d={d} h={h} z={z} {...c} />;
-  const E = (key, x, y, h, s, ch) => { const [a, b] = at(X(x), y0 + y, z + h); return <text key={key} x={a} y={b} textAnchor="middle" fontSize={s}>{ch}</text>; };
-  const orb = (key, x, y, h) => { const [a, b] = at(X(x), y0 + y, z + h); return <circle key={key} cx={a} cy={b - 6} r="5.5" fill={busy ? r.color : "#3b4252"} className={busy ? "screen on" : "screen"} stroke="#f1e4d0" />; };
-  const shelf = (key, x, w) => (
-    <g key={key}>{B(`${key}b`, x, 0.02, w, 0.32, 62, DARK)}
-      {[8, 24, 40].flatMap((h0, row) => Array.from({ length: Math.floor((w * k) / 0.2) }, (_, i) => (
-        <polygon key={`${row}-${i}`} points={faceY(y0 + 0.34, X(x) + 0.06 + i * 0.2, X(x) + 0.2 + i * 0.2, z + h0, z + h0 + 12 - ((i + row) % 3) * 2)} fill={BOOKS[(i + row * 2) % 6]} />)))}
-    </g>);
-  const P = (key, kind, x, y) => <Prop key={key} kind={kind} x={X(x)} y={y0 + y} z={z} />;
-  switch (r.decorKey) {
-    case "library":
-      add(1.0, 0.3, shelf("s1", 0.2, 1.6));
-      add(0.4, 2.2, <g key="globe">{B("gs", 0.15, 1.95, 0.45, 0.45, 14, WOOD)}{E("ge", 0.37, 2.17, 16, 20, "🌐")}</g>);
-      add(2.5, 1.6, <g key="dk">{B("d", 2.0, 1.35, 1.0, 0.6, 18, WOOD)}{orb("o", 2.7, 1.6, 18)}</g>);
-      break;
-    case "study":
-      add(0.3, 2.2, B("cab", 0.05, 1.8, 0.45, 0.8, 40, STEEL));
-      add(2.5, 1.6, <g key="lec">{B("l", 2.15, 1.35, 0.7, 0.6, 26, DARK)}{orb("o", 2.5, 1.6, 26)}</g>);
-      add(0.5, 0.7, P("study-books", "books", 0.5, 0.7));
-      add(3.0, 0.5, P("study-lamp", "lamp", 3.0, 0.5));
-      break;
-    case "office":
-      add(0.4, 2.0, P("pl", "plant", 0.35, 2.0));
-      add(2.4, 1.6, <g key="dk">{B("d", 1.8, 1.3, 1.3, 0.7, 20, DARK)}{E("c", 2.2, 1.65, 20, 15, "🎬")}{orb("o", 2.85, 1.55, 20)}</g>);
-      add(2.6, 2.4, B("ch", 2.35, 2.05, 0.4, 0.35, 12, RED));
-      add(0.5, 0.45, P("office-books", "books", 0.5, 0.45));
-      add(3.0, 2.7, P("office-lamp", "lamp", 3.0, 2.7));
-      break;
-    case "observatory":
-      add(2.7, 0.6, (() => { const [a, b] = at(X(2.7), y0 + 0.6, z); return (
-        <g key="tel" transform={`translate(${a},${b})`}><path d="M0,-30 l-9,30 M0,-30 l9,30 M0,-30 l0,30" stroke="#f1e4d0" strokeWidth="2" />
-          <rect x="-26" y="-50" width="40" height="11" rx="5" transform="rotate(-28)" fill="#2b4c7e" stroke="#c9a227" strokeWidth="2" /></g>); })());
-      add(2.5, 1.7, <g key="tb">{B("d", 2.05, 1.4, 0.9, 0.7, 16, WOOD)}{orb("o", 2.5, 1.75, 16)}</g>);
-      add(0.5, 2.8, P("observatory-plant", "plant", 0.5, 2.8));
-      add(0.5, 0.5, P("observatory-books", "books", 0.5, 0.5));
-      break;
-    case "writers":
-      add(0.35, 2.1, (() => { const [a, b] = at(X(0.35), y0 + 2.0, z); return (
-        <g key="mic" transform={`translate(${a},${b})`}><ellipse cx="0" cy="0" rx="8" ry="3" fill="#3b2a20" /><rect x="-1.2" y="-40" width="2.4" height="40" fill="#3b2a20" />
-          <rect x="-4" y="-50" width="8" height="12" rx="4" fill={busy ? r.color : "#5b6068"} /></g>); })());
-      add(2.5, 1.6, <g key="dk">{B("d", 1.9, 1.3, 1.2, 0.65, 18, WOOD)}{orb("o", 2.85, 1.55, 18)}</g>);
-      add(3.0, 0.45, P("b", "barrel", 3.0, 0.45));
-      add(0.55, 0.55, P("writer-books", "books", 0.55, 0.55));
-      add(3.0, 2.8, P("writer-lamp", "lamp", 3.0, 2.8));
-      break;
-    case "atelier":
-      add(0.3, 2.2, <g key="paint">{B("ps", 0.05, 1.8, 0.45, 0.8, 22, WOOD)}{["#d9483b", "#2b6f8a", "#c9a227"].map((c, i) => { const [a, b] = at(X(0.27), y0 + 1.95 + i * 0.25, z + 22); return <circle key={c} cx={a} cy={b - 3} r="3.5" fill={c} />; })}</g>);
-      add(2.5, 1.7, (() => { const [a, b] = at(X(2.5), y0 + 1.6, z); return (
-        <g key="easel" transform={`translate(${a},${b})`}><path d="M-12,0 l10,-50 M12,0 l-10,-50 M0,0 l0,-46" stroke="#8a552c" strokeWidth="3" />
-          <rect x="-15" y="-48" width="30" height="24" fill={busy ? r.color : "#fffaf0"} stroke="#c9a227" strokeWidth="2" className={busy ? "screen on" : "screen"} /></g>); })());
-      add(2.95, 0.45, P("pl", "plant", 2.95, 0.45));
-      add(0.6, 0.55, P("atelier-paints", "books", 0.6, 0.55));
-      add(0.5, 2.85, P("atelier-lamp", "lamp", 0.5, 2.85));
-      break;
-    case "storyboard":
-      add(0.4, 2.1, <g key="boards">{B("board", 0.1, 1.8, 1.05, 0.5, 15, WOOD)}{[0, 1, 2].map((i) => <Block key={`frame-${i}`} x={X(0.16 + i * 0.3)} y={y0 + 1.9} w={0.2 * k} d={0.3} h={8} z={z + 16} top={i === 1 ? r.color : "#fffaf0"} left="#d6c39f" right="#a8754b" />)}</g>);
-      add(2.5, 1.7, B("story-desk", 2.0, 1.4, 0.9, 0.6, 18, DARK));
-      add(0.55, 0.5, P("story-books", "books", 0.55, 0.5));
-      add(3.0, 0.6, P("story-lamp", "lamp", 3.0, 0.6));
-      break;
-    case "den":
-      add(0.4, 2.2, (() => { const [a, b] = at(X(0.45), y0 + 2.1, z); return <ellipse key="bean" cx={a} cy={b - 6} rx="16" ry="10" fill="#fb923c" opacity=".85" />; })());
-      add(2.5, 1.6, <g key="lt">{B("l", 1.95, 1.3, 1.1, 0.7, 20, DARK)}<polygon points={poly([at(X(2.05), y0 + 1.38, z + 20), at(X(2.95), y0 + 1.38, z + 20), at(X(2.95), y0 + 1.92, z + 20), at(X(2.05), y0 + 1.92, z + 20)])} fill={busy ? "#fff7d6" : "#9a9aa8"} className={busy ? "screen on" : "screen"} /></g>);
-      add(0.5, 0.5, P("den-plant", "plant", 0.5, 0.5));
-      add(3.0, 2.7, P("den-lamp", "lamp", 3.0, 2.7));
-      break;
-    case "screening":
-      for (const [i, sx] of [0.4, 1.0, 1.6].entries()) add(sx + 0.2, 2.9, B(`seat${i}`, sx, 2.65, 0.45, 0.4, 12, RED));
-      add(2.7, 2.0, <g key="proj">{B("ps", 2.5, 1.8, 0.45, 0.45, 22, STEEL)}{E("pj", 2.72, 2.02, 24, 16, "📽️")}</g>);
-      add(0.35, 0.45, P("screening-poster", "books", 0.35, 0.45));
-      add(3.0, 0.5, P("screening-lamp", "lamp", 3.0, 0.5));
-      break;
-    case "post":
-      add(0.35, 2.2, <g key="parcels">{B("p1", 0.08, 1.8, 0.5, 0.5, 14, { top: "#d9a066", left: "#b8733f", right: "#9a5c2e" })}{B("p2", 0.12, 1.85, 0.4, 0.4, 26, { top: "#e3b57a", left: "#c48a4f", right: "#a86f3a" })}</g>);
-      add(2.5, 1.6, <g key="sort">{B("d", 1.9, 1.3, 1.2, 0.65, 18, WOOD)}{E("mb", 2.3, 1.62, 18, 15, "📮")}{orb("o", 2.85, 1.55, 18)}</g>);
-      add(0.5, 0.55, P("post-books", "books", 0.5, 0.55));
-      add(3.0, 2.8, P("post-lamp", "lamp", 3.0, 2.8));
-      break;
-    case "archive":
-      for (const [i, sx] of [0.3, 1.0, 1.7].entries()) add(sx + 0.3, 0.3, <g key={`fc${i}`}>{B(`f${i}`, sx, 0.05, 0.55, 0.42, 46, STEEL)}{[12, 26, 40].map((h) => <polygon key={h} points={faceY(y0 + 0.47, X(sx) + 0.12, X(sx) + 0.32, z + h - 3, z + h)} fill="#3b4252" />)}</g>);
-      add(2.5, 1.7, <g key="cat">{B("d", 2.0, 1.4, 1.0, 0.6, 16, WOOD)}{orb("o", 2.5, 1.7, 16)}</g>);
-      add(0.5, 2.8, P("archive-crate", "crate", 0.5, 2.8));
-      add(3.0, 2.8, P("archive-lamp", "lamp", 3.0, 2.8));
-      break;
-    case "workshop":
-      add(0.4, 2.2, B("anvil", 0.15, 1.95, 0.5, 0.4, 16, STEEL));
-      add(2.3, 1.5, B("w", 1.7, 1.2, 1.4, 0.6, 20, STEEL));
-      add(2.9, 2.9, P("c", "crate", 2.9, 2.9));
-      add(0.5, 0.5, P("workshop-books", "books", 0.5, 0.5));
-      add(3.0, 0.5, P("workshop-lamp", "lamp", 3.0, 0.5));
-      break;
-    case "reviewlab":
-      add(0.55, 2.25, <g key="qa-camera">{B("qa-desk", 0.2, 1.95, 0.8, 0.45, 16, WOOD)}{E("qa-screen", 0.58, 2.12, 19, 13, "✓")}{orb("qa-orb", 0.85, 2.05, 16)}</g>);
-      add(2.6, 2.45, P("qa-crate", "crate", 2.6, 2.45));
-      add(0.5, 0.5, P("qa-books", "books", 0.5, 0.5));
-      add(3.0, 0.6, P("qa-lamp", "lamp", 3.0, 0.6));
-      break;
-    case "quarters":
-      for (let i = 0; i < BED_COUNT; i++) {
-        const col = i % BED_COLUMNS, row = Math.floor(i / BED_COLUMNS);
-        const x = BED_START_X + col * BED_SPACING_X, y = BED_START_Y + row * BED_SPACING_Y;
-        add(x + 0.32, y + 0.25, <g key={`bed${i}`}>
-          {B(`frame${i}`, x, y, 0.42, 0.42, 7, WOOD)}
-          <Block x={X(x + 0.03)} y={y0 + y + 0.03} w={0.36 * k} d={0.34} h={10} z={z} top={BOOKS[i % BOOKS.length]} left="#a8754b" right="#8b5e3c" />
-          <Block x={X(x + 0.05)} y={y0 + y + 0.05} w={0.13 * k} d={0.18} h={12} z={z} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" />
-        </g>);
-      }
-      break;
-    default:
-      add(1.7, 1.8, <g key="utility-desk">{B("desk", 1.25, 1.55, 0.9, 0.6, 18, WOOD)}{orb("utility-orb", 1.7, 1.8, 18)}</g>);
-      add(2.8, 0.5, P("utility-crate", "crate", 2.8, 0.5));
-      break;
-  }
-  return out;
-}
-
-function RoomSign({ room }) {
-  const { x0, y0, z } = place(room), [x, y] = at(x0 + room.w / 2, y0 + 0.15, z + 82);
-  const label = room.role || "Sleeping quarters";
-  const task = room.state === "working" ? JOB[room.job_kind] || room.job_kind : null;
-  const width = Math.min(190, Math.max(72, Math.max(label.length, task?.length || 0) * 7.4 + 16));
+function RoomSign({ room, label, task, color }) {
+  const [x, y] = at(room.x + 0.2, room.y + 0.2, room.z * LV + WALL + 16);
+  const width = Math.max(72, Math.max(label.length, task?.length || 0) * 6.8 + 22);
   return (
     <g className="room-sign" transform={`translate(${x},${y})`}>
-      <line x1="0" y1={task ? 14 : 9} x2="0" y2="65" stroke="#573824" strokeWidth="2" />
-      <rect x={-width / 2} y={task ? -15 : -10} width={width} height={task ? 30 : 20} fill="#704728" stroke="#3f2a1c" strokeWidth="1.5" />
-      <text x="0" y={task ? -4 : 4} textAnchor="middle" fill="#fff0ca" fontSize="12" fontWeight="700">{label}</text>
-      {task && <text x="0" y="9" textAnchor="middle" fill="#f3ce8b" fontSize="10.5">{task}</text>}
+      <rect x={-width / 2} y={task ? -15 : -10} width={width} height={task ? 30 : 20} rx="3" fill="#2b2430" stroke={color} strokeWidth="2" />
+      <text x="0" y={task ? -3 : 4} textAnchor="middle" fill="#fff" fontSize="11.5" fontWeight="700">{label}</text>
+      {task && <text x="0" y="10" textAnchor="middle" fill="#ddd" fontSize="10">{task}</text>}
     </g>
   );
+}
+
+const facingFor = ([ax, ay], [bx, by]) => (bx > ax ? "se" : by > ay ? "sw" : bx < ax ? "nw" : "ne");
+
+// One tick of the town: every bot takes at most one hop towards where it belongs.
+function advance(town, bots, workers, still) {
+  return Object.fromEntries(workers.map((w, i) => {
+    const asleep = shouldReturnToQuarters(w), target = asleep ? town.beds[i] : town.rooms[i].spot;
+    const bot = bots[w.name];
+    if (!bot || still || !town.cells.has(key(...bot.pos))) return [w.name, { pos: target, from: target, facing: "sw", path: [] }];
+    let path = bot.path;
+    if (w.state === "down") path = [];
+    else if (w.state === "working" || asleep) {
+      if (key(...(path.at(-1) || bot.pos)) !== key(...target)) path = findPath(town.cells, bot.pos, target);
+    } else if (!path.length) {
+      if (town.cells.get(key(...bot.pos)).room !== i) path = findPath(town.cells, bot.pos, target);
+      else if (Math.random() < 0.15) {
+        const near = neighbors(town.cells, bot.pos).filter((c) => town.cells.get(key(...c)).room === i);
+        path = near.slice(Math.floor(Math.random() * near.length)).slice(0, 1);
+      }
+    }
+    const [next, ...rest] = path;
+    if (!next) return [w.name, { ...bot, from: bot.pos, path, facing: w.state === "working" || asleep ? "sw" : bot.facing }];
+    return [w.name, { pos: next, from: bot.pos, facing: facingFor(bot.pos, next), path: rest }];
+  }));
 }
 
 export default function Office() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [viewMode, setViewMode] = useState("workflow");
-  const [tick, setTick] = useState(0);
+  const [positions, setPositions] = useState({});
   const [hover, setHover] = useState(null);
-  const [walking, setWalking] = useState(false);
-  const [journeys, setJourneys] = useState({});
-  const [encounters, setEncounters] = useState({});
-  const journeyRef = useRef({});
-  const journeyTimers = useRef(new Map());
-  const workerStates = useRef(new Map());
-  const encounterAt = useRef(new Map());
-  const encounterTimers = useRef(new Map());
-  const updateJourney = (name, trip) => {
-    const next = { ...journeyRef.current };
-    if (trip) next[name] = trip;
-    else delete next[name];
-    journeyRef.current = next;
-    setJourneys(next);
-  };
-  const stopJourney = (name) => {
-    const timers = journeyTimers.current.get(name);
-    for (const timer of timers || []) clearTimeout(timer);
-    journeyTimers.current.delete(name);
-    if (journeyRef.current[name]) updateJourney(name, null);
-  };
-  const startJourney = (worker, room, index, direction, quarters) => {
-    stopJourney(worker.name);
-    const route = commuteRoute(room, index, quarters);
-    if (direction === "to-quarters") route.reverse();
-    const points = [journeyRef.current[worker.name]?.position || route[0], ...route.slice(1)];
-    updateJourney(worker.name, { position: points[0], direction, facing: screenDirection(points[0], points[1] || points[0]) });
-    const timers = [];
-    const stagger = (index % 4) * 220;
-    points.slice(1).forEach((position, step) => {
-      timers.push(setTimeout(() => {
-        updateJourney(worker.name, { ...journeyRef.current[worker.name], position, facing: screenDirection(points[step], position) });
-      }, stagger + (step + 1) * 850));
-    });
-    timers.push(setTimeout(() => stopJourney(worker.name), stagger + Math.max(1, points.length - 1) * 850 + 700));
-    journeyTimers.current.set(worker.name, timers);
-  };
+  const workersRef = useRef([]);
+  const roster = data?.workers || [];
+  const town = useMemo(() => buildTown(roster.length), [roster.length]);
   useEffect(() => {
     let alive = true;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const load = () => fetch("/api/workers").then((r) => r.json())
       .then((d) => {
         if (!alive) return;
         if (d.error) { setError(d.error); return; }
-        const workers = d.workers || [];
-        const rooms = workerRooms(workers);
-        const quarters = makeQuarters(workers.length);
-        for (const [index, worker] of workers.entries()) {
-          const previous = workerStates.current.get(worker.name);
-          const room = rooms[index];
-          const location = worker.state === "working" ? "working" :
-            worker.state === "down" ? "down" : shouldReturnToQuarters(worker) ? "sleeping" : "resting";
-          if (room && !still) {
-            if (location === "working" && previous !== "working") startJourney(worker, room, index, "to-office", quarters);
-            else if (location === "sleeping" && previous !== undefined && previous !== "sleeping") startJourney(worker, room, index, "to-quarters", quarters);
-          }
-          if (worker.state === "down") stopJourney(worker.name);
-          workerStates.current.set(worker.name, location);
-        }
+        workersRef.current = d.workers || [];
         setData(d);
         setError(null);
       })
       .catch((e) => alive && setError(e.message));
     load();
     const t = setInterval(load, 4000);
-    const w = still ? null : setInterval(() => { setTick((n) => n + 1); setWalking(true); setTimeout(() => setWalking(false), 1800); }, 3500);
-    return () => {
-      alive = false;
-      clearInterval(t);
-      if (w) clearInterval(w);
-      for (const timers of journeyTimers.current.values()) timers.forEach(clearTimeout);
-      for (const timer of encounterTimers.current.values()) clearTimeout(timer);
-    };
+    return () => { alive = false; clearInterval(t); };
   }, []);
   useEffect(() => {
-    const moving = Object.entries(journeys);
-    for (let i = 0; i < moving.length; i++) for (let j = i + 1; j < moving.length; j++) {
-      const [aName, a] = moving[i], [bName, b] = moving[j];
-      if (Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1]) > 34) continue;
-      const pair = [aName, bName].sort().join(":");
-      if (Date.now() - (encounterAt.current.get(pair) || 0) < 5000) continue;
-      encounterAt.current.set(pair, Date.now());
-      setEncounters((current) => ({ ...current, [aName]: true, [bName]: true }));
-      const old = encounterTimers.current.get(pair);
-      if (old) clearTimeout(old);
-      encounterTimers.current.set(pair, setTimeout(() => {
-        setEncounters((current) => ({ ...current, [aName]: false, [bName]: false }));
-      }, 1200));
-    }
-  }, [journeys]);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const step = () => setPositions((bots) => advance(town, bots, workersRef.current, still));
+    step();
+    const t = setInterval(step, STEP_MS);
+    return () => clearInterval(t);
+  }, [town]);
 
-  const roster = data?.workers || [];
-  const rooms = workerRooms(roster);
-  const quarters = makeQuarters(roster.length);
-  const beds = restBeds(quarters);
-  const bots = roster.map((w, wi) => {
-    const r = rooms[wi];
-    const m = mood(w);
-    const { x0, y0, z, k } = place(r);
-    const journey = journeys[w.name];
-    let spot, lz = z, lift = 0, level = r.level;
-    if (journey) {
-      spot = [x0 + SPOTS[0][0] * k, y0 + SPOTS[0][1]];
-      return { ...w, ...r, ...m, spot, position: journey.position, z, level, lift, dream: null, walking: true, inTransit: true,
-        direction: journey.direction, facing: journey.facing, interacting: Boolean(encounters[w.name]) };
-    }
-    if (shouldReturnToQuarters(w)) {
-      const i = wi % beds.length;
-      spot = beds[i];
-      lz = 0;
-      lift = (i % 2) * 2;
-      return { ...w, ...r, ...m, spot, z: lz, level: 0, lift, facing: "down", dream: dreamOf(w), interacting: Boolean(encounters[w.name]) };
-    }
-    if (w.state !== "down") {
-      // Roam the room perimeter on a screen-aligned grid while staying clear of furniture.
-      const [sx, sy] = SPOTS[(tick + wi * 2) % SPOTS.length], [px, py] = SPOTS[(tick + wi * 2 + SPOTS.length - 1) % SPOTS.length];
-      spot = [x0 + sx * k, y0 + sy];
-      const facing = screenDirection(at(x0 + px * k, y0 + py), at(x0 + sx * k, y0 + sy));
-      return { ...w, ...r, ...m, spot, z, level, lift, dream: null, walking, facing, interacting: Boolean(encounters[w.name]) };
-    }
-    spot = [x0 + SPOTS[wi % SPOTS.length][0] * k, y0 + SPOTS[wi % SPOTS.length][1]];
-    return { ...w, ...r, ...m, spot, z: lz, level, lift, facing: "down", dream: null, interacting: Boolean(encounters[w.name]) };
+  const seen = new Map(), totals = new Map();
+  for (const w of roster) totals.set(w.kind, (totals.get(w.kind) || 0) + 1);
+  const bots = roster.map((w, i) => {
+    const ordinal = (seen.get(w.kind) || 0) + 1;
+    seen.set(w.kind, ordinal);
+    const label = roomLabel(w.kind || ""), m = mood(w);
+    const here = positions[w.name];
+    const pos = here && town.cells.has(key(...here.pos)) ? here.pos : town.rooms[i].spot;
+    const from = here && town.cells.has(key(...here.from)) ? here.from : pos;
+    const moving = key(...pos) !== key(...from);
+    return { ...w, ...m, ...theme(i), role: totals.get(w.kind) > 1 ? `${label} #${ordinal}` : label, props: roomProps(w.kind || ""),
+      busy: BUSY.includes(m.mood), pos, from, moving, facing: here?.facing || "sw",
+      z: town.cells.get(key(...pos)).z, fromZ: town.cells.get(key(...from)).z,
+      dream: shouldReturnToQuarters(w) ? dreamOf(w) : null };
   });
+  for (const b of bots) b.greeting = b.moving && bots.some((o) => o !== b && o.moving && Math.abs(o.pos[0] - b.pos[0]) + Math.abs(o.pos[1] - b.pos[1]) <= 1);
 
-  const active = bots.filter((b) => BUSY.includes(b.mood));
-  const busyRooms = new Set(active.map((b) => b.name));
-  const bot = (b) => ({ d: b.position ? b.position[1] : b.spot[0] + b.spot[1] + 0.05, el: <Bot key={b.name} b={b} onHover={setHover} /> });
-  const workerRows = Math.max(1, Math.ceil(roster.length / ROOM_COLUMNS));
-  const paths = pathTiles(workerRows);
-  const travelers = bots.filter((b) => b.inTransit).sort((a, b) => a.position[1] - b.position[1]);
-  const houses = [...rooms, quarters].sort((a, b) => (a.x + a.y) - (b.x + b.y));
-  const groundDepth = workerRows * ROOM_SPACING + D + 2;
-  const renderHouse = (room) => {
-    const resident = room.workerName && bots.find((b) => b.name === room.workerName && !b.inTransit);
-    const busy = room.workerName ? busyRooms.has(room.workerName) : false;
-    const props = furniture(room, busy).sort((a, b) => a.d - b.d);
-    return (
-      <g key={room.key}>
-        <Lot r={room} busy={busy} />
-        <RoomShell room={room} />
-        {props.map((p) => p.el)}
-        <RoomSign room={room} />
-        {resident && bot(resident).el}
-      </g>
-    );
-  };
+  // Floor tiles only change when a room's owner or busy state does, not on every hop.
+  const looks = bots.map((b) => `${b.kind}:${b.busy}`).join("|");
+  const tiles = useMemo(() => [...town.cells.keys()].map((k) => {
+    const [x, y] = k.split(",").map(Number);
+    return { d: x + y, el: <g key={k}>{bots.length > 0 && tile(town, x, y, bots)}</g> };
+  }), [town, looks]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Painter's order. A hopping bot sorts with the nearer of its two blocks so neither one covers it.
+  const scene = [...tiles, ...bots.map((b) => ({
+    d: Math.max(b.pos[0] + b.pos[1], b.from[0] + b.from[1]) + 0.5, el: <Bot key={b.name} b={b} onHover={setHover} />,
+  }))].sort((a, b) => a.d - b.d);
+
+  const q = town.quarters;
+  const corners = [...town.cells].map(([k, c]) => { const [x, y] = k.split(",").map(Number); return center(x, y, c.z); });
+  const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
+  const minX = Math.min(...xs) - 50, maxX = Math.max(...xs) + 50;
+  const minY = Math.min(...ys) - 80, maxY = Math.max(...ys) + 50;
 
   const hb = bots.find((b) => b.name === hover);
   const tip = hb && (() => {
-    const [a, b] = hb.position || at(hb.spot[0], hb.spot[1], hb.z);
-    const l1 = hb.role;
-    const activity = hb.inTransit ? `walking to ${hb.direction === "to-office" ? "their workroom" : "the quarters"}` : hb.say;
-    const l2 = [activity, hb.job_target?.replace(/^P-\d{4}-\d{2}-/, "P-"), hb.dream].filter(Boolean).join(" · ");
-    const w = Math.max(l1.length * 6.6, l2.length * 5.7) + 20;
+    const [a, b] = center(hb.pos[0], hb.pos[1], hb.z);
+    const l2 = [hb.say, hb.job_target?.replace(/^P-\d{4}-\d{2}-/, "P-"), hb.dream].filter(Boolean).join(" · ");
+    const w = Math.max(hb.role.length * 6.6, l2.length * 5.7) + 20;
     return (
-      <g pointerEvents="none" transform={`translate(${a},${b - 96})`}>
+      <g pointerEvents="none" transform={`translate(${a},${b - 58})`}>
         <rect x={-w / 2} y="-30" width={w} height="38" rx="8" fill="#fff" stroke="#e4e4e2" />
-        <text x="0" y="-15" textAnchor="middle" className="tip1">{l1}</text>
+        <text x="0" y="-15" textAnchor="middle" className="tip1">{hb.role}</text>
         <text x="0" y="1" textAnchor="middle" className="tip2">{l2}</text>
       </g>
     );
@@ -656,17 +317,10 @@ export default function Office() {
         <WorkflowCanvas workers={roster} jobs={data?.jobs || {}} queuedByKind={data?.queued_by_kind || {}} />
       ) : (
         <div className="floor2">
-          <svg viewBox="0 0 1900 950" role="group" aria-label={`Isometric production village: ${rooms.length} dedicated worker stations, ${active.length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
-            <rect className="village-backdrop" x="0" y="0" width="1900" height="950" />
-            <Block x={-1} y={-1} w={ROOM_COLUMNS * ROOM_SPACING + 2} d={groundDepth} h={SLAB} z={-SLAB}
-              top="#56b849" left="#9b653b" right="#6e482c" className="village-island" />
-            {paths.map((tile, index) => (
-              <Block key={tile.key} x={tile.x} y={tile.y} w={0.65} d={0.65} h={3} top={index % 4 === 0 ? "#d29a55" : "#c28646"}
-                left="#986038" right="#82512f" className="village-path" />
-            ))}
-            {treePositions(quarters).map(([x, y]) => <Tree key={`${x}-${y}`} x={x} y={y} />)}
-            {houses.map(renderHouse)}
-            {travelers.map((b) => bot(b).el)}
+          <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="group" aria-label={`Isometric worker town: ${town.rooms.length} worker rooms, ${bots.filter((b) => b.busy).length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
+            {scene.map((item) => item.el)}
+            {bots.map((b, i) => <RoomSign key={b.name} room={town.rooms[i]} label={b.role} color={b.color} task={b.state === "working" ? JOB[b.job_kind] || b.job_kind : null} />)}
+            <RoomSign room={q} label="Sleeping quarters" color="#8b7bd8" />
             {tip}
           </svg>
         </div>

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 import render
-from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip, relevance, scene_clip
+from render import scene_times, parse_qa, judge, ass_subtitles, pick_clip, relevance, scene_clip, no_dashes
 
 CFG = {"width": 1080, "height": 1920, "fps": 30, "subtitle_margin_v": 420,
        "qa": {"lufs_min": -16.5, "lufs_max": -11.5, "true_peak_max": -1.0, "max_black_s": 0.5, "max_freeze_s": 4.0,
@@ -187,6 +187,13 @@ class Stock(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "No Pixabay stock footage"):
                     render.assets({"production_id": "P-2026-0001"})
+
+
+class Titles(unittest.TestCase):
+    def test_no_em_or_en_dashes(self):
+        self.assertEqual(no_dashes("Voyager 1 \u2014 still talking"), "Voyager 1, still talking")
+        self.assertEqual(no_dashes("Light\u2014slow \u2013 really"), "Light, slow, really")
+        self.assertEqual(no_dashes("The Russo\u2013Japanese War \u2014"), "The Russo-Japanese War")
 
 
 if __name__ == "__main__":

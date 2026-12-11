@@ -1,0 +1,43 @@
+{
+  "id": "stick-figure",
+  "name": "Whiteboard stick figure",
+  "pacing": {
+    "tempo": "medium",
+    "words_per_minute": 160
+  },
+  "shot_length_s": {
+    "min": 2,
+    "max": 6
+  },
+  "palette": {
+    "bg": "#fbfbf7",
+    "text": "#1f2329",
+    "accent": "#d1495b",
+    "secondary": "#30638e"
+  },
+  "fonts": {
+    "display": "DejaVu Sans",
+    "body": "DejaVu Sans"
+  },
+  "transitions": [
+    "draw-on",
+    "cut"
+  ],
+  "camera_moves": ["static"],
+  "text_animations": [
+    "write-on",
+    "underline"
+  ],
+  "vfx": [
+    "marker-strokes"
+  ],
+  "sfx_pack": "marker-strokes",
+  "voiceover": {
+    "engine": "kokoro",
+    "voice": "am_michael",
+    "speed": 1.0
+  },
+  "aspect_ratio": "9:16",
+  "render_engine": "eevee",
+  "motion": "motion/graph.txt"
+}

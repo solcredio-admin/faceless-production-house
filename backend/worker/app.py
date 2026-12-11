@@ -13,6 +13,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 import handlers
+import remote
 from notifications import notify_review_decision, telegram
 
 log = logging.getLogger("fphouse")
@@ -29,6 +30,11 @@ if not any("bot_review" in group.split("+") for group in KINDS):
         KINDS[f"{heavy}+bot_review"] = KINDS.pop(heavy)
     else:
         KINDS["bot_review"] = 1
+# Kinds executed by a remote worker over the API (the Mac renderer): the feeder queues them, no local runner claims them.
+REMOTE = {k for k in os.environ.get("REMOTE_KINDS", "").split(",") if k}
+if REMOTE - {"render"}:
+    raise RuntimeError(f"REMOTE_KINDS only supports 'render', not {sorted(REMOTE - {'render'})}")
+KINDS = {local: n for group, n in KINDS.items() if (local := "+".join(k for k in group.split("+") if k not in REMOTE))}
 ENABLED = {k for group in KINDS for k in group.split("+")}
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
@@ -98,13 +104,13 @@ def notify(body):
             log.warning("notify webhook failed: %s", e)
 
 
-def set_worker(c, name, kind, state, job_id=None):
+def set_worker(c, name, kind, state, job_id=None, host=None):
     c.execute("INSERT INTO workers (name, kind, host, state, current_job, heartbeat_at) VALUES (%s,%s,%s,%s,%s,now()) "
               "ON CONFLICT (name) DO UPDATE SET state=EXCLUDED.state, current_job=EXCLUDED.current_job, heartbeat_at=now()",
-              (name, kind, HOST, state, job_id))
+              (name, kind, host or HOST, state, job_id))
 
 
-def claim(name, kind):
+def claim(name, kind, host=None):
     with pool.connection() as c:
         row = c.execute(
             "UPDATE jobs SET status='running', attempts=attempts+1, worker=%s, heartbeat_at=now(), started_at=now() "
@@ -113,10 +119,10 @@ def claim(name, kind):
             "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"))).fetchone()
         if row:
             job = dict(zip(["id", "kind", "payload", "attempts", "max_attempts", "timeout_s"], row))
-            set_worker(c, name, kind, "working", job["id"])
+            set_worker(c, name, kind, "working", job["id"], host)
             event(c, name, "job", job["id"], "start", {"attempt": job["attempts"]})
             return job
-        set_worker(c, name, kind, "idle")
+        set_worker(c, name, kind, "idle", host=host)
 
 
 def run_job(name, job):
@@ -323,7 +329,7 @@ def feed_once():
         heal(c)
         reset_stalled(c)
         for kind, sql in STAGES:
-            if kind not in ENABLED:
+            if kind not in ENABLED | REMOTE:
                 continue  # stage not enabled on this worker
             for (payload,) in c.execute(sql).fetchall():
                 # A dead production stage is not re-queued as is; heal() reworks or fails it.
@@ -406,6 +412,9 @@ def health():
     with pool.connection() as c:
         c.execute("SELECT 1")
     return {"ok": True, "kinds": KINDS}
+
+
+app.include_router(remote.router(pool, auth, claim, finish, set_worker, REMOTE))
 
 
 class ReviewIn(BaseModel):

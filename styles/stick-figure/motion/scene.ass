@@ -1,0 +1,23 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Display,${font_display},130,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,60,60,0,1
+Style: Body,${font_body},64,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,60,60,0,1
+Style: Shape,${font_body},20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.20,0:00:04.00,Shape,,0,0,0,,{\pos(450,620)\1c${text_ass}\1a&HFF&\bord9\3c${text_ass}\fad(300,0)\p1}m 90 0 b 140 0 180 40 180 90 b 180 140 140 180 90 180 b 40 180 0 140 0 90 b 0 40 40 0 90 0{\p0}
+Dialogue: 1,0:00:00.50,0:00:04.00,Shape,,0,0,0,,{\pos(0,0)\1c${text_ass}\clip(524,784,556,784)\t(0,300,\clip(524,784,556,1126))\p1}m 532 800 l 532 1110 l 548 1110 l 548 800{\p0}
+Dialogue: 1,0:00:00.80,0:00:04.00,Shape,,0,0,0,,{\pos(0,0)\1c${text_ass}\clip(556,864,556,1016)\t(0,300,\clip(374,864,556,1016))\p1}m 535 874 l 385 994 l 395 1006 l 545 886{\p0}
+Dialogue: 1,0:00:01.00,0:00:04.00,Shape,,0,0,0,,{\pos(0,0)\1c${text_ass}\clip(524,724,524,896)\t(0,300,\clip(524,724,776,896))\p1}m 544 887 l 764 747 l 756 733 l 536 873{\p0}
+Dialogue: 1,0:00:01.30,0:00:04.00,Shape,,0,0,0,,{\pos(0,0)\1c${text_ass}\clip(404,1094,556,1094)\t(0,300,\clip(404,1094,556,1376))\p1}m 533 1107 l 413 1357 l 427 1363 l 547 1113{\p0}
+Dialogue: 1,0:00:01.50,0:00:04.00,Shape,,0,0,0,,{\pos(0,0)\1c${text_ass}\clip(524,1094,676,1094)\t(0,300,\clip(524,1094,676,1376))\p1}m 533 1113 l 653 1363 l 667 1357 l 547 1107{\p0}
+Dialogue: 1,0:00:01.80,0:00:04.00,Shape,,0,0,0,,{\pos(0,0)\1c${text_ass}\clip(164,1352,164,1384)\t(0,500,\clip(164,1352,916,1384))\p1}m 180 1376 l 900 1376 l 900 1360 l 180 1360{\p0}
+Dialogue: 1,0:00:02.30,0:00:04.00,Display,,0,0,0,,{\pos(540,330)\1c${text_ass}\clip(0,0,0,500)\t(0,700,\clip(0,0,1080,500))}AN IDEA
+Dialogue: 1,0:00:03.00,0:00:04.00,Shape,,0,0,0,,{\pos(0,0)\1c${accent_ass}\clip(282,412,282,448)\t(0,400,\clip(282,412,798,448))\p1}m 300 439 l 780 439 l 780 421 l 300 421{\p0}

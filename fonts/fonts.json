@@ -1,0 +1,4 @@
+{
+  "Anton": {"file": "Anton-Regular.ttf", "license": "OFL-1.1", "license_file": "OFL-Anton.txt", "source": "https://github.com/google/fonts/tree/main/ofl/anton", "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab"},
+  "DejaVu Sans": {"file": "DejaVuSans-Bold.ttf", "license": "Bitstream Vera and DejaVu license", "license_file": "LICENSE-DejaVu.txt", "source": "https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37", "sha256": "e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724"}
+}

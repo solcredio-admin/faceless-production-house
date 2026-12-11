@@ -1,0 +1,45 @@
+{
+  "id": "vox-explainer",
+  "name": "Bold kinetic explainer",
+  "pacing": {
+    "tempo": "fast",
+    "words_per_minute": 175
+  },
+  "shot_length_s": {
+    "min": 1.5,
+    "max": 4
+  },
+  "palette": {
+    "bg": "#14171f",
+    "text": "#f8f7f2",
+    "accent": "#ffd23f",
+    "secondary": "#3f88c5"
+  },
+  "fonts": {
+    "display": "Anton",
+    "body": "DejaVu Sans"
+  },
+  "transitions": [
+    "cut",
+    "wipe",
+    "slide"
+  ],
+  "camera_moves": ["push-in", "static"],
+  "text_animations": [
+    "pop-in",
+    "count-up",
+    "block-highlight"
+  ],
+  "vfx": [
+    "flat-blocks"
+  ],
+  "sfx_pack": "punchy-clicks",
+  "voiceover": {
+    "engine": "kokoro",
+    "voice": "am_adam",
+    "speed": 1.05
+  },
+  "aspect_ratio": "9:16",
+  "render_engine": "eevee",
+  "motion": "motion/graph.txt"
+}
