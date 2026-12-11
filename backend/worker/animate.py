@@ -86,27 +86,39 @@ def counter_events(value, suffix, dollar, s, steps=12, dur=0.7, hold=1.4):
     return ev
 
 
+def edit_cues(sc):
+    """(time, number or None, text) for the cues an edit-decision scene asks for, in time order."""
+    m = sc["motion"]
+    return sorted([(c["at_s"], number_value(c["word"]), c["word"]) for c in m["count_ups"]] +
+                  [(c["at_s"], None, c["text"]) for c in m["callouts"] + m["word_pops"]], key=lambda x: x[0])
+
+
 def build(words, scenes, scene_bounds, brand, style):
     """Pure: returns ASS event tuples (style, start, end, text)."""
     first_end = next((i for i, (w, _, _) in enumerate(words) if re.search(r"[.!?]$", w)), min(len(words) - 1, 12))
     hook = words[:first_end + 1]
     ev = hook_events(hook, min(scene_bounds[0][1], hook[-1][2] + 0.8), brand["accent"], style)  # clear before captions start
+    hook_end = max((e for _, _, e, _ in ev), default=0.0)
     k, used_until = 0, 0.0
     for sc, (a, b) in zip(scenes, scene_bounds):
         n = len(sc["narration"].split())
         sw = words[k:k + n]
         k += n
-        if sc["scene"] == 1:
+        if "motion" in sc:
+            found, used_until = edit_cues(sc), max(used_until, hook_end)
+        elif sc["scene"] == 1:
             continue
-        keys = {x.lower().strip(".,;:!?") for x in sc.get("highlight_words", [])}
-        for w, s, e in sw:
+        else:
+            keys = {x.lower().strip(".,;:!?") for x in sc.get("highlight_words", [])}
+            found = [(s, number_value(w), w) for w, s, e in sw
+                     if number_value(w) or (w.lower().strip(".,;:!?'’s") in keys and len(w) > 3)]
+        for s, num, w in found:
             if s < used_until:
                 continue  # one graphic at a time
-            num = number_value(w)
             if num:
                 ev += counter_events(*num, s)
                 used_until = s + 2.2
-            elif w.lower().strip(".,;:!?'’s") in keys and len(w) > 3:
+            else:
                 txt = clean(w.strip(".,;:!?").upper())
                 anim = (r"{\fad(120,220)\fscx60\fscy60\t(0,160,\fscx112\fscy112)\t(160,300,\fscx100\fscy100)}" if style == "pop"
                         else r"{\fad(150,250)\move(540,240,540,300,0,250)}")

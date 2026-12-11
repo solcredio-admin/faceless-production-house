@@ -11,6 +11,8 @@ RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 COPY backend/worker/*.py ./
 COPY database/migrations ./migrations
 COPY styles ./styles
+COPY schemas ./schemas
+COPY prompts ./prompts
 RUN useradd -u 1000 -m fphouse
 USER fphouse
 EXPOSE 8000

@@ -6,7 +6,7 @@ import json, re, sys
 from pathlib import Path
 
 import style_registry
-from animate import clean, number_value
+from animate import clean, edit_cues, number_value
 from render import scene_times
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
@@ -21,7 +21,8 @@ def build_plan(style_id, board, words, audio_s):
     moves = style.get("camera_moves", ["static"])
     out_scenes = [{"scene": sc["scene"], "start": a, "end": b, "camera": moves[i % len(moves)],
                    # the transition that leads INTO this scene
-                   "transition": style["transitions"][(i - 1) % len(style["transitions"])] if i else "cut"}
+                   "transition": "cut" if not i else sc["transition"] if "motion" in sc
+                   else style["transitions"][(i - 1) % len(style["transitions"])]}
                   for i, (sc, (a, b)) in enumerate(zip(scenes, bounds))]
 
     first_end = next((i for i, w in enumerate(words) if re.search(r"[.!?]$", w["w"])), min(len(words) - 1, 12))
@@ -34,20 +35,23 @@ def build_plan(style_id, board, words, audio_s):
     for sc, (_, scene_end) in zip(scenes, bounds):
         n = len(sc["narration"].split())
         spoken, k = words[k:k + n], k + n
-        keys = {x.lower().strip(".,;:!?") for x in sc.get("highlight_words", [])}
-        for w in spoken:
-            if w["s"] < busy:
+        if "motion" in sc:
+            found = edit_cues(sc)
+        else:
+            keys = {x.lower().strip(".,;:!?") for x in sc.get("highlight_words", [])}
+            found = [(w["s"], number_value(w["w"]), w["w"]) for w in spoken
+                     if number_value(w["w"]) or (len(w["w"]) > 3 and w["w"].lower().strip(".,;:!?'’s") in keys)]
+        for at, num, w in found:
+            if at < busy:
                 continue  # one graphic at a time
-            num = number_value(w["w"])
             if num:
                 value, suffix, dollar = num
-                busy = round(w["s"] + 2.2, 3)
-                counters.append({"start": w["s"], "end": round(min(busy, audio_s), 3), "value": value,
+                busy = round(at + 2.2, 3)
+                counters.append({"start": at, "end": round(min(busy, audio_s), 3), "value": value,
                                  "decimals": 1 if value % 1 else 0, "prefix": "$" if dollar else "", "suffix": suffix})
-            elif len(w["w"]) > 3 and w["w"].lower().strip(".,;:!?'’s") in keys:
-                busy = round(w["s"] + 1.8, 3)
-                callouts.append({"start": w["s"], "end": round(min(w["s"] + 1.6, scene_end), 3),
-                                 "text": clean(w["w"].strip(".,;:!?").upper())})
+            else:
+                busy = round(at + 1.8, 3)
+                callouts.append({"start": at, "end": round(min(at + 1.6, scene_end), 3), "text": clean(w.strip(".,;:!?").upper())})
     plan = {"version": 1, "style": style_id, "width": WIDTH, "height": HEIGHT, "fps": FPS,
             "duration_s": round(audio_s, 3), "engine": style["render_engine"], "palette": style["palette"],
             "fonts": style["fonts"], "block_highlight": "block-highlight" in style["text_animations"],

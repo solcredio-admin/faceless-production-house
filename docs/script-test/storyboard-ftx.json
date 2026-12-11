@@ -1,0 +1,664 @@
+{
+ "version": 2,
+ "music_mood": "tense",
+ "scenes": [
+  {
+   "scene": 1,
+   "narration": "FTX was worth 32 billion dollars.",
+   "start_s": 0.0,
+   "end_s": 2.36,
+   "est_duration_s": 2.36,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "cryptocurrency trading charts",
+   "keyword_query": "stock market screen",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 2,
+   "narration": "Founded in 2019 by Sam Bankman-Fried and Gary Wang,",
+   "start_s": 2.36,
+   "end_s": 5.56,
+   "est_duration_s": 3.2,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "wipe",
+   "highlight_words": [
+    "Sam Bankman-Fried"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 3.73,
+      "text": "Sam Bankman-Fried"
+     }
+    ]
+   },
+   "sfx": [
+    {
+     "at_s": 2.36,
+     "kind": "click"
+    }
+   ],
+   "vfx": []
+  },
+  {
+   "scene": 3,
+   "narration": "it had over one million users",
+   "start_s": 5.56,
+   "end_s": 7.62,
+   "est_duration_s": 2.06,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "smartphone trading app",
+   "keyword_query": "phone screen charts",
+   "transition": "slide",
+   "highlight_words": [
+    "one million users"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 6.59,
+      "text": "one million users"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 4,
+   "narration": "and ranked third largest by volume.",
+   "start_s": 7.62,
+   "end_s": 9.98,
+   "est_duration_s": 2.36,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "trading volume chart",
+   "keyword_query": "stock ticker screen",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 8.31,
+      "text": "third"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 5,
+   "narration": "Its app was sold as a safe, easy way into crypto.",
+   "start_s": 9.98,
+   "end_s": 14.17,
+   "est_duration_s": 4.19,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "phone crypto app",
+   "keyword_query": "hand tapping smartphone",
+   "transition": "slide",
+   "highlight_words": [
+    "safe easy way"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 12.03,
+      "text": "safe easy way"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 6,
+   "narration": "The real risk sat inside the family.",
+   "start_s": 14.17,
+   "end_s": 16.87,
+   "est_duration_s": 2.7,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "wipe",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 14.85,
+      "text": "risk"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": [
+    {
+     "at_s": 14.17,
+     "kind": "flat-blocks"
+    }
+   ]
+  },
+  {
+   "scene": 7,
+   "narration": "FTX began within Alameda Research,",
+   "start_s": 16.87,
+   "end_s": 18.7,
+   "est_duration_s": 1.83,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "cut",
+   "highlight_words": [
+    "Alameda Research"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 17.9,
+      "text": "Alameda Research"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 8,
+   "narration": "a trading firm Bankman-Fried cofounded in 2017.",
+   "start_s": 18.7,
+   "end_s": 21.4,
+   "est_duration_s": 2.7,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "trading desk monitors",
+   "keyword_query": "financial office screens",
+   "transition": "slide",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 19.05,
+      "text": "trading"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 9,
+   "narration": "In November 2022, CoinDesk reported",
+   "start_s": 21.4,
+   "end_s": 23.24,
+   "est_duration_s": 1.84,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "news article screen",
+   "keyword_query": "laptop news website",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 22.89,
+      "text": "reported"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 10,
+   "narration": "Alameda held a significant portion of its assets",
+   "start_s": 23.24,
+   "end_s": 25.98,
+   "est_duration_s": 2.74,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "wipe",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 24.27,
+      "text": "significant"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 11,
+   "narration": "in FTX's own token, FTT.",
+   "start_s": 25.98,
+   "end_s": 28.11,
+   "est_duration_s": 2.13,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "cut",
+   "highlight_words": [
+    "own token FTT"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 27.01,
+      "text": "own token FTT"
+     }
+    ]
+   },
+   "sfx": [
+    {
+     "at_s": 27.47,
+     "kind": "click"
+    }
+   ],
+   "vfx": []
+  },
+  {
+   "scene": 12,
+   "narration": "Binance CEO Changpeng Zhao said",
+   "start_s": 28.11,
+   "end_s": 29.83,
+   "est_duration_s": 1.72,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "slide",
+   "highlight_words": [
+    "Binance CEO"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 28.46,
+      "text": "Binance CEO"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 13,
+   "narration": "Binance would sell its holdings of the token.",
+   "start_s": 29.83,
+   "end_s": 32.87,
+   "est_duration_s": 3.04,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "falling red chart",
+   "keyword_query": "stock market crash screen",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 30.51,
+      "text": "sell"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 14,
+   "narration": "Withdrawals spiked, and FTX could not meet them.",
+   "start_s": 32.87,
+   "end_s": 36.03,
+   "est_duration_s": 3.16,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "people outside bank",
+   "keyword_query": "long queue street",
+   "transition": "wipe",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 33.21,
+      "text": "spiked"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [
+    {
+     "at_s": 33.21,
+     "kind": "impact"
+    }
+   ],
+   "vfx": []
+  },
+  {
+   "scene": 15,
+   "narration": "Binance signed a letter of intent to acquire FTX,",
+   "start_s": 36.03,
+   "end_s": 39.24,
+   "est_duration_s": 3.21,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "signing contract document",
+   "keyword_query": "pen signing paper",
+   "transition": "slide",
+   "highlight_words": [
+    "letter of intent"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 37.06,
+      "text": "letter of intent"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 16,
+   "narration": "then withdrew the next day,",
+   "start_s": 39.24,
+   "end_s": 41.07,
+   "est_duration_s": 1.83,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "tearing paper contract",
+   "keyword_query": "crumpled document desk",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 39.58,
+      "text": "withdrew"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [
+    {
+     "at_s": 39.58,
+     "kind": "click"
+    }
+   ],
+   "vfx": []
+  },
+  {
+   "scene": 17,
+   "narration": "citing reports of mishandled customer funds.",
+   "start_s": 41.07,
+   "end_s": 43.43,
+   "est_duration_s": 2.36,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "wipe",
+   "highlight_words": [
+    "mishandled customer funds"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 42.1,
+      "text": "mishandled customer funds"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 18,
+   "narration": "Since November 11, 2022,",
+   "start_s": 43.43,
+   "end_s": 45.04,
+   "est_duration_s": 1.61,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "calendar pages flipping",
+   "keyword_query": "desk calendar closeup",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 19,
+   "narration": "FTX has been in Chapter 11 bankruptcy.",
+   "start_s": 45.04,
+   "end_s": 47.74,
+   "est_duration_s": 2.7,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "empty office building",
+   "keyword_query": "closed office lights off",
+   "transition": "slide",
+   "highlight_words": [
+    "Chapter 11 bankruptcy"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 46.41,
+      "text": "Chapter 11 bankruptcy"
+     }
+    ]
+   },
+   "sfx": [
+    {
+     "at_s": 46.41,
+     "kind": "impact"
+    }
+   ],
+   "vfx": []
+  },
+  {
+   "scene": 20,
+   "narration": "On December 12, 2022, Bankman-Fried was arrested",
+   "start_s": 47.74,
+   "end_s": 50.38,
+   "est_duration_s": 2.64,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "police handcuffs closeup",
+   "keyword_query": "police car lights",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 50.04,
+      "text": "arrested"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 21,
+   "narration": "by Bahamian authorities at the request of the US government.",
+   "start_s": 50.38,
+   "end_s": 54.11,
+   "est_duration_s": 3.73,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "Bahamas coastline aerial",
+   "keyword_query": "tropical island police car",
+   "transition": "wipe",
+   "highlight_words": [
+    "Bahamian authorities"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 50.73,
+      "text": "Bahamian authorities"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 22,
+   "narration": "The new CEO, John J. Ray III,",
+   "start_s": 54.11,
+   "end_s": 57.05,
+   "est_duration_s": 2.94,
+   "visual": "branded",
+   "asset_id": "",
+   "asset_query": "",
+   "keyword_query": "",
+   "transition": "slide",
+   "highlight_words": [
+    "new CEO"
+   ],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [],
+    "callouts": [
+     {
+      "at_s": 54.8,
+      "text": "new CEO"
+     }
+    ]
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 23,
+   "narration": "specializes in recovering funds from failed corporations.",
+   "start_s": 57.05,
+   "end_s": 59.75,
+   "est_duration_s": 2.7,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "empty office desks",
+   "keyword_query": "boxes in abandoned office",
+   "transition": "cut",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [
+     {
+      "at_s": 57.74,
+      "text": "recovering"
+     }
+    ],
+    "count_ups": [],
+    "callouts": []
+   },
+   "sfx": [],
+   "vfx": []
+  },
+  {
+   "scene": 24,
+   "narration": "One token helped undo 32 billion dollars.",
+   "start_s": 59.75,
+   "end_s": 62.45,
+   "est_duration_s": 2.7,
+   "visual": "stock",
+   "asset_id": "",
+   "asset_query": "falling gold coins",
+   "keyword_query": "crypto coins scattered",
+   "transition": "wipe",
+   "highlight_words": [],
+   "motion": {
+    "word_pops": [],
+    "count_ups": [
+     {
+      "at_s": 61.12,
+      "word": "32"
+     }
+    ],
+    "callouts": []
+   },
+   "sfx": [
+    {
+     "at_s": 61.12,
+     "kind": "impact"
+    }
+   ],
+   "vfx": [
+    {
+     "at_s": 59.75,
+     "kind": "flat-blocks"
+    }
+   ]
+  }
+ ],
+ "style_id": "vox-explainer",
+ "words_sha": "48847df1a69c7104cdf49cf4f759e8dfaa331a5d155938b686b011980ad4ac6a",
+ "attempts": 2,
+ "rejected": [
+  "scene 3 (words 15 to 20): count_ups word 18 ('one') is not a countable figure"
+ ]
+}

@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["music_mood", "scenes"],
+  "properties": {
+    "music_mood": {"type": "string", "enum": ["upbeat", "curious", "tense", "calm", "epic", "somber"]},
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["first_word", "last_word", "visual", "footage_queries", "asset_id", "transition", "word_pops", "count_ups", "callouts", "sfx", "vfx"],
+        "properties": {
+          "first_word": {"type": "integer", "minimum": 0},
+          "last_word": {"type": "integer", "minimum": 0},
+          "visual": {"type": "string", "enum": ["stock", "asset", "branded"]},
+          "footage_queries": {"type": "array", "items": {"type": "string"}},
+          "asset_id": {"type": "string"},
+          "transition": {"type": "string", "enum": ["cut", "crossfade", "wipe", "slide", "zoom", "draw-on"]},
+          "word_pops": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+          "count_ups": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+          "callouts": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["word", "text"],
+            "properties": {"word": {"type": "integer", "minimum": 0}, "text": {"type": "string"}}}},
+          "sfx": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["at_s", "kind"],
+            "properties": {"at_s": {"type": "number", "minimum": 0}, "kind": {"type": "string", "enum": ["whoosh", "click", "pop", "impact", "riser"]}}}},
+          "vfx": {"type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["at_s", "kind"],
+            "properties": {"at_s": {"type": "number", "minimum": 0}, "kind": {"type": "string"}}}}
+        }
+      }
+    }
+  }
+}

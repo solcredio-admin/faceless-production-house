@@ -30,6 +30,23 @@ export default async function Portfolio() {
         <div><dt>Paid AI spend</dt><dd>${t.paid_ai_usd.toFixed(2)}</dd></div>
         <div><dt>Review storage</dt><dd>{t.nas ? `${Number(t.nas.review_gb).toFixed(1)} / 100 GB` : "–"}</dd></div>
       </dl>
+      {d.styles?.length > 0 && (
+        <section className="panel">
+          <h2>Visual styles</h2>
+          <table className="users">
+            <thead><tr><th>Style</th><th>Videos</th><th>Approved</th><th>Not approved</th><th>Approval rate</th><th>7-day audience score</th></tr></thead>
+            <tbody>
+              {d.styles.map((s) => (
+                <tr key={s.id}>
+                  <td>{s.id}</td><td>{s.videos}</td><td>{s.approved}</td><td>{s.not_approved}</td>
+                  <td>{s.approval_pct == null ? "not reviewed" : `${s.approval_pct}%`}</td>
+                  <td>{s.audience_score == null ? "no data" : `${s.audience_score} / 100 (${s.audience_videos})`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
       <div className="chan-grid">
         {d.channels.map((c) => {
           const dec = c.decisions || {};

@@ -61,6 +61,35 @@ No em or en dashes in any file under `styles/`; the checks enforce it. `render_e
 - Fonts come only from `fonts/` (or `FPHOUSE_FONTS_DIR`, a folder with the same `fonts.json`). Each entry needs a license file and a checksum.
 - Output: `frames/00001.png` onward, or `motion.mov` (ProRes 4444) with `--mov`, plus `manifest.json` listing every frame.
 
+## Mac render worker
+
+[worker/mac/](worker/mac/) renders `render` jobs on the Mac: it claims them from the VM worker API over the tailnet, draws the Blender motion layer, composites with ffmpeg, copies the MP4 to a NAS staging folder, verifies it, and uploads it to the VM, where media QA and the rest of the pipeline continue unchanged.
+
+Set up, in this order:
+
+1. Deploy a worker image that has the `/remote` endpoints (leave `REMOTE_KINDS` empty, so emeruth keeps rendering).
+2. Mount a NAS staging folder on the Mac. Nothing cleans it up yet.
+3. Copy `worker/mac/.env.example` to `worker/mac/.env`, fill it in and `chmod 600` it. The Mac needs ffmpeg, the pinned Blender and `.venv` with the worker's `psycopg`.
+4. Try one poll by hand, then install the launchd agent (it runs under `caffeinate`; log in `~/Library/Logs/fphouse-render.log`):
+
+```bash
+.venv/bin/python worker/mac/render_worker.py --once
+```
+
+```bash
+.venv/bin/python worker/mac/install_agent.py install
+```
+
+5. Set `REMOTE_KINDS=render` on emeruth and restart the worker. Empty it to go back to rendering on emeruth.
+
+Behaviour: heartbeat every 20 s; no claiming after 2 minutes without an answer from the VM, or while the staging folder is not mounted; a failed job keeps its local folder in `WORK_DIR`. Encoder: `libx264 -crf 18 -preset slow`, or `RENDER_ENCODER=videotoolbox`, both capped at 8 Mbit/s. A channel picks its look with `strategy.style` (default `vox-explainer`). Music and sound effects are mixed only when a production has `music` or `sfx_cues` artifacts; no pipeline stage creates them yet.
+
+The end-to-end test runs a 20 second sample through a throwaway Postgres, the real API, the worker and the VM's media QA (needs `postgresql@17`, uvicorn and Blender; a few minutes):
+
+```bash
+cd worker/mac && ../../.venv/bin/python -m unittest test_worker test_e2e
+```
+
 ## Run locally
 
 ```bash
@@ -77,3 +106,54 @@ ssh emeruth 'cd ~/compose/fphouse && docker compose pull && docker compose up -d
 ```
 
 The dashboard and worker images are published to GHCR. The worker image is built from the repository root so its database migrations are included.
+
+## Structured scripts and Claude
+
+`backend/worker/script_revision.py` writes the script as hook, turn, problem, solution and close, and returns the
+fact-sheet line behind each claim (stored on the script artifact). It is off by default (migration 0025). Switch in
+`settings.content`:
+
+```sql
+UPDATE settings SET value = value || '{"script_revision": true}' WHERE key='content';  -- use the structure
+UPDATE settings SET value = value || '{"script_llm": "claude"}'  WHERE key='content';  -- Claude instead of local
+```
+
+Claude is paid and needs `ANTHROPIC_API_KEY` in the deploy `.env`; `"script_llm": "writer"` goes back to the local
+model. Compare the two on three test topics with `scripts/compare_scripts.py`; results are in
+`docs/SCRIPT_REVISION_TEST.md`.
+
+## Edit decisions
+
+With `edit_decisions` on, the assets stage asks an LLM to cut the recorded narration into scenes and cues
+(`backend/worker/edit_decisions.py`, prompt `prompts/storyboard.md`, contract `schemas/storyboard.schema.json`).
+Invalid replies are retried twice and every call is logged in `ai_usage`. Scenes with no honest footage get a moving
+background in the channel's colours. Off by default; needs `ANTHROPIC_API_KEY`:
+
+```sql
+UPDATE settings SET value = value || '{"edit_decisions": true}' WHERE key='content';
+```
+
+Rendered today: scene cuts, footage, word pops, callouts, count-ups, and (Mac renderer only) transitions. SFX, VFX
+and music mood are recorded in the storyboard but nothing plays or draws them yet.
+
+## Commands (bin/fph)
+
+- `bin/fph revise <project> "<instruction>"` shows a plan and asks before running (`--yes` skips the question).
+  "move the count-up to 12.4s" and "remove the callout 'x'" are applied without Claude. Unchanged stages are skipped.
+  `bin/fph versions <project>` lists versions, `bin/fph revert <project> <n>` goes back. Needs `WORKER_URL` and
+  `WORKER_TOKEN` in `worker/mac/.env`. With no `ANTHROPIC_API_KEY`, Claude runs through your Claude Code login.
+- `bin/fph style-from-reference <file>` (or `<url> --i-have-rights`) writes a draft style; the media is not kept.
+  Register it with `bin/fph style-approve <id> --tags ...`.
+- `bin/fph sfx-add <file> --pack p --kind whoosh --source URL --license CC0-1.0` copies a licensed sound to
+  `SFX_LIBRARY_DIR` on the NAS and records it in `sfx/manifest.json`; `bin/fph sfx-verify` checks the two match.
+  Audio is never committed. Renders do not use the library yet.
+
+Style trends: `styles/<id>/trends.md`. A monthly Claude scheduled task writes proposals to `docs/trend-proposals/`.
+
+## Styles as bandit arms, and the render fallback
+
+`settings.content.style_arms` (off) lets every registered style compete per channel; Portfolio shows a score per style.
+Only turn it on with the Mac renderer: the VM renderer draws no styles and credits none.
+With `REMOTE_KINDS=render`, a render waiting `REMOTE_FALLBACK_MIN` (15) minutes with no Mac heard from is rendered
+on the VM. Scheduling, the queue, publishing, analytics, watchdog, backups, NAS housekeeping and the bandit stay on
+the VM and use no Claude. Acceptance tests: `docs/ACCEPTANCE.md`.

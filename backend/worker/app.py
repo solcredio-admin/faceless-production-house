@@ -146,10 +146,24 @@ def run_job(name, job):
     finish(job, status == "ok", result=value if status == "ok" else None, error=None if status == "ok" else value, worker=name)
 
 
-def runner(name, kind, stop):
+# Minutes a render may wait for the Mac before this machine renders it itself (0 = wait for the Mac forever).
+FALLBACK_MIN = float(os.environ.get("REMOTE_FALLBACK_MIN", "15"))
+
+
+def claim_if_remote_away(name, kind):
+    """A render job, but only if one has waited FALLBACK_MIN and no remote renderer was heard from in that time."""
+    with pool.connection() as c:
+        needed = c.execute(
+            "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind=%s AND status='queued' AND run_after < now() - make_interval(secs => %s)) "
+            "AND NOT EXISTS (SELECT 1 FROM workers WHERE kind=%s AND host<>%s AND heartbeat_at > now() - make_interval(secs => %s))",
+            (kind, FALLBACK_MIN * 60, kind, HOST, FALLBACK_MIN * 60)).fetchone()[0]
+    return claim(name, kind) if needed else None
+
+
+def runner(name, kind, stop, take=None):
     while not stop.is_set():
         try:
-            job = claim(name, kind)
+            job = (take or claim)(name, kind)
             if job:
                 run_job(name, job)
                 continue
@@ -376,6 +390,8 @@ def startup():
     for kind, n in KINDS.items():
         for i in range(n):
             threading.Thread(target=runner, args=(f"{HOST}-{kind.replace('+', '-')}-{i}", kind, stop), daemon=True).start()
+    if "render" in REMOTE and FALLBACK_MIN > 0:
+        threading.Thread(target=runner, args=(f"{HOST}-render-fallback", "render", stop, claim_if_remote_away), daemon=True).start()
     threading.Thread(target=reaper, args=(stop,), daemon=True).start()
     threading.Thread(target=feeder, args=(stop,), daemon=True).start()
 
@@ -655,6 +671,49 @@ def accounts_callback(b: OAuthIn, actor: str = "admin"):
 STAGE_ORDER = ["scripting", "storyboard", "tts", "subtitles", "assets", "animating", "rendering"]
 
 
+# ---------- revisions (bin/fph) ----------
+
+class ReviseIn(BaseModel):
+    instruction: str = Field(min_length=1, max_length=2000)
+    plan: dict
+    check_only: bool = False
+
+
+class RevertIn(BaseModel):
+    version: int = Field(ge=1)
+
+
+def _revising(fn):
+    import revise
+    try:
+        with pool.connection() as c:
+            return fn(revise, c)
+    except revise.Refused as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/projects/{pid}", dependencies=[Depends(auth)])
+def project(pid: str):
+    return _revising(lambda revise, c: revise.state(c, pid))
+
+
+@app.post("/projects/{pid}/revise", dependencies=[Depends(auth)])
+def project_revise(pid: str, b: ReviseIn):
+    def run(revise, c):
+        if not b.check_only:
+            return revise.apply(c, pid, b.instruction, b.plan)
+        revise._locked(c, pid)
+        first = revise.check_plan(b.plan)
+        revise._new_board(c, pid, b.plan, first)  # writes nothing
+        return {"restarts_at": first}
+    return _revising(run)
+
+
+@app.post("/projects/{pid}/revert", dependencies=[Depends(auth)])
+def project_revert(pid: str, b: RevertIn):
+    return _revising(lambda revise, c: revise.revert(c, pid, b.version))
+
+
 @app.get("/review-bot", dependencies=[Depends(auth)])
 def review_bot_settings():
     with pool.connection() as c:
@@ -707,15 +766,15 @@ def review(pid: str, r: ReviewIn):
         if r.decision != "approve" and positive and len(positive) == len(r.reasons) and not r.notes:
             raise HTTPException(422, "a revise/reject needs at least one 'what's wrong' reason or a comment")
         row = c.execute(
-            "SELECT p.channel_id, p.status, p.template, p.hook_type, p.topic_id, p.persona, p.voice_speed, ch.name, t.title "
+            "SELECT p.channel_id, p.status, p.template, p.hook_type, p.topic_id, p.persona, p.voice_speed, ch.name, t.title, p.style "
             "FROM productions p JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s",
             (pid,),
         ).fetchone()
         if not row:
             raise HTTPException(404, "no such production")
-        ch, status, template, hook, topic_id, persona, speed, channel_name, topic = row
-        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id) "
-                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id))
+        ch, status, template, hook, topic_id, persona, speed, channel_name, topic, style = row
+        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id, style) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id, style))
         topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
         if r.decision == "reject" or (r.decision == "revise" and topic_problem):
             new = "rejected"
@@ -1036,4 +1095,26 @@ def portfolio_view():
                         "reasons": [[r, n] for c_, r, n in reasons if c_ == ch][:6], "learning": best, "topics_ready": topics.get(ch, 0),
                         "review": dict(zip(["class", "reasons", "stats", "at"], review[ch])) if ch in review else None,
                         "audience": dict(zip(["videos_7d", "median_views_7d", "est_revenue_usd"], aud[ch])) if ch in aud else None})
-    return {"channels": out, "totals": totals}
+        styles = style_scores(c)
+    return {"channels": out, "totals": totals, "styles": styles}
+
+
+def style_scores(c):
+    """How each visual style is doing across channels: reviews and 7-day audience score. Display only."""
+    import style_registry
+    videos = dict(c.execute("SELECT style, count(*) FROM productions WHERE style IS NOT NULL GROUP BY 1").fetchall())
+    reviews = {r[0]: r[1:] for r in c.execute(
+        "SELECT style, count(*) FILTER (WHERE decision='approve'), count(*) FILTER (WHERE decision<>'approve') "
+        "FROM feedback WHERE style IS NOT NULL GROUP BY 1").fetchall()}
+    audience = {r[0]: r[1:] for r in c.execute(
+        "SELECT p.style, count(*), avg(ms.score) FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
+        "JOIN productions p ON p.id=pu.production_id WHERE ms.age_bucket='7d' AND ms.score IS NOT NULL AND p.style IS NOT NULL "
+        "GROUP BY 1").fetchall()}
+    out = []
+    for sid in dict.fromkeys([*style_registry.find(), *videos]):
+        yes, no = reviews.get(sid, (0, 0))
+        n, score = audience.get(sid, (0, None))
+        out.append({"id": sid, "videos": videos.get(sid, 0), "approved": yes, "not_approved": no,
+                    "approval_pct": round(100 * yes / (yes + no)) if yes + no else None,
+                    "audience_videos": n, "audience_score": None if score is None else round(float(score))})
+    return out

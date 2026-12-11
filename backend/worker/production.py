@@ -11,6 +11,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 import learning
+import style_registry
 import llm
 from research import fetch, wiki, norm
 
@@ -40,6 +41,12 @@ def latest(c, pid, kind):
     if not r:
         raise RuntimeError(f"{pid}: no {kind} artifact yet")
     return Path(r[0]), r[1]
+
+
+def style_for(c, pid):
+    """The production's own style arm, else the channel's setting, else the default."""
+    return c.execute("SELECT coalesce(p.style, ch.strategy->>'style', 'vox-explainer') FROM productions p "
+                     "JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
 
 
 def set_status(c, pid, status, detail=None):
@@ -72,10 +79,13 @@ def start_production(payload):
         personas = [p["id"] for p in strat.get("personas", [])] or ["default"]
         speeds = [float(x) for x in strat.get("voice_speeds", [1.0])]
         pick = lambda col, opts: learning.choose(opts, learning.arm_stats(c, ch, col))  # each channel learns its own arms
-        c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path) "
-                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s)",
+        style = strat.get("style")
+        if cfg.get("style_arms"):  # every registered style competes unless the channel lists its own
+            style = pick("style", strat.get("styles") or style_registry.find())
+        c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path, style) "
+                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s,%s)",
                   (pid, ch, tid, pick("template", cfg["templates"]), pick("hook_type", cfg["hooks"]),
-                   pick("persona", personas), pick("voice_speed", speeds), str(path)))
+                   pick("persona", personas), pick("voice_speed", speeds), str(path), style))
         c.execute("UPDATE topics SET status='used' WHERE id=%s", (tid,))
         set_status(c, pid, "scripting", {"topic_id": tid})
         return {"started": pid, "topic_id": tid}
@@ -194,8 +204,30 @@ def script(payload):
         if rev:
             guidance = [f'Revision request for this video: "{rev[0] or ", ".join(rev[1])}"'] + guidance
         lessons_txt = ("\nLessons from the reviewer (apply them):\n" + "\n".join(f"- {g}" for g in guidance)) if guidance else ""
+        def similarity(text):
+            return c.execute("SELECT coalesce(max(similarity(%s, a.meta->>'text')), 0) FROM artifacts a JOIN productions p ON p.id=a.production_id "
+                             "WHERE a.kind='script' AND p.channel_id=%s AND p.id<>%s", (text, ch, pid)).fetchone()[0]
+
+        def accept(text, checks, attempts, **extra):
+            save_artifact(c, pid, "script", "script/script-v{v}.txt", text,
+                          {"text": text, "words": len(text.split()), "hook": hook, "template": template, "qa": checks,
+                           "attempts": attempts, "lessons_applied": guidance, "persona": persona_id, **extra})
+            set_status(c, pid, "storyboard", {"attempts": len(attempts)})
+            return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
+
         feedback, attempts = "", []
-        for attempt in range(cfg["script_attempts"]):
+        revising = cfg.get("script_revision")
+        if revising:
+            import script_revision  # imports this module, so not at the top
+            ok, attempts = script_revision.generate(
+                c, sheet, persona, style_for(c, pid), cfg, quality_profile, target_words,
+                role=cfg.get("script_llm", "writer"), attempts=cfg["script_attempts"], lessons=guidance,
+                similarity=similarity, production_id=pid)
+            if ok:
+                last = attempts[-1]
+                return accept(last["script"], last["checks"], attempts, parts=last["parts"], claims=last["claims"])
+            c.commit()
+        for attempt in range(0 if revising else cfg["script_attempts"]):
             prompt = (f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
                       f"Write narration for a 60-second vertical video, aim for {target_words} words "
                       f"(between {quality_profile['min_words']} and {quality_profile['max_words']}). "
@@ -214,17 +246,11 @@ def script(payload):
                                        max_tokens=450, production_id=pid, task="script",
                                        temperature=persona.get("temperature") if persona else None)
             text = clean_script(text)
-            sim = c.execute("SELECT coalesce(max(similarity(%s, a.meta->>'text')), 0) FROM artifacts a JOIN productions p ON p.id=a.production_id "
-                            "WHERE a.kind='script' AND p.channel_id=%s AND p.id<>%s", (text, ch, pid)).fetchone()[0]
-            ok, checks, stray = script_qa(text, sheet, cfg, sim, quality_profile)
+            ok, checks, stray = script_qa(text, sheet, cfg, similarity(text), quality_profile)
             attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()),
                              "specificity": specificity(text), **usage})
             if ok:
-                save_artifact(c, pid, "script", "script/script-v{v}.txt", text,
-                              {"text": text, "words": len(text.split()), "hook": hook, "template": template, "qa": checks,
-                               "attempts": attempts, "lessons_applied": guidance, "persona": persona_id})
-                set_status(c, pid, "storyboard", {"attempts": len(attempts)})
-                return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
+                return accept(text, checks, attempts)
             failed = [k for k, v in checks.items() if not v]
             hints = {"no_meta_narration": "stop describing what the viewer will learn; state the facts directly as a story",
                      "specific": "name more concrete facts (names, places, numbers) from the fact sheet",

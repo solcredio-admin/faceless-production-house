@@ -9,12 +9,15 @@ metadata: title options (local LLM), description with source attribution, hashta
 import json, os, re, subprocess
 from pathlib import Path
 
+import tempfile
+
+import edit_decisions
 import llm
-from production import db, latest, save_artifact, set_status
+from production import db, latest, save_artifact, set_status, style_for
 
 
-def run(cmd, timeout=900):
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+def run(cmd, timeout=900, cwd=None):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
     if p.returncode != 0:
         raise RuntimeError(f"{cmd[0]} failed: {p.stderr[-800:]}")
     return p
@@ -126,8 +129,8 @@ def stock_queries(scene, fallback_terms=()):
     return candidates
 
 
-def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=()):
-    """Search Pixabay, then use the nearest eligible clip if no exact match exists."""
+def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=(), relevant_only=False):
+    """Search Pixabay, then use the nearest eligible clip if no exact match exists (unless relevant_only)."""
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
         raise RuntimeError("PIXABAY_API_KEY is required to produce full-stock-footage videos")
@@ -144,6 +147,8 @@ def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=()):
             query = q
             break
         fallback_hits.extend(hits)
+    if not selected and relevant_only:
+        return None
     if not selected:
         for q in channel_queries:
             hits = pixabay_search(c, key, q, None).get("hits", [])
@@ -169,23 +174,66 @@ def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=()):
     return path
 
 
+def branded_clip(c, pid, sc, brand, seconds):
+    """A slowly moving gradient in the channel's colours, for scenes no footage can honestly show."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "branded.mp4"
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+             f"gradients=s=1080x1920:r=30:c0={brand['bg1']}:c1={brand['bg2']}:speed=0.02:d={max(seconds, 2):.2f}",
+             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out)])
+        path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4",
+                                out.read_bytes(), {"source": "branded", "query": sc.get("asset_query", "")})
+    return path
+
+
+def held_assets(c, pid, strat):
+    """What the editor may choose from: clips already fetched for this production, else stock search or brand cards."""
+    rows = c.execute("SELECT DISTINCT ON (sha256) id, meta->>'query', path FROM artifacts WHERE production_id=%s "
+                     "AND kind LIKE 'scene%%_video' AND meta->>'source'='pixabay' ORDER BY sha256, id", (pid,)).fetchall()
+    return ({"held": [{"id": str(i), "shows": q} for i, q, _ in rows],
+             "stock_video_search": strat.get("pixabay_category") or "any", "branded_background": True},
+            {str(i): p for i, _, p in rows})
+
+
 def assets(payload):
     pid = payload["production_id"]
     with db() as c:
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
         strat = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
-        used, stock = set(), 0
+        content = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
+        available, files = {}, {}
+        if content.get("edit_decisions") or any(sc.get("visual") == "asset" for sc in board["scenes"]):
+            available, files = held_assets(c, pid, strat)
+        if content.get("edit_decisions"):
+            words = json.loads(latest(c, pid, "words")[0].read_text())
+            if board.get("words_sha") != edit_decisions.words_sha(words):  # new recording or keyword storyboard
+                board = {"production_id": pid, **edit_decisions.decide(
+                    c, words, style_for(c, pid), available, float(latest(c, pid, "narration")[1]["duration_s"]),
+                    role=content.get("edit_llm", "claude"), production_id=pid, commit=c.commit, note=board.get("revision_note", ""))}
+                save_artifact(c, pid, "storyboard", "storyboard/storyboard-v{v}.json", board)
+        used, stock, branded = set(), 0, 0
         for sc in board["scenes"]:
-            clip = stock_clip(c, pid, sc, used, sc.get("est_duration_s", 5), strat.get("pixabay_category"),
-                              strat.get("stock_fallbacks", []))
+            seconds = sc.get("est_duration_s", 5)
+            if sc.get("visual") == "asset" and sc["asset_id"] in files:
+                save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4",
+                              Path(files[sc["asset_id"]]).read_bytes(), {"source": "reused", "asset_id": sc["asset_id"]})
+                stock += 1
+                continue
+            clip = None if sc.get("visual") == "branded" else stock_clip(
+                c, pid, sc, used, seconds, strat.get("pixabay_category"), strat.get("stock_fallbacks", []),
+                relevant_only="motion" in sc)
+            if not clip and "motion" in sc:
+                branded_clip(c, pid, sc, strat["brand"], seconds)
+                branded += 1
+                continue
             if not clip:
                 raise RuntimeError(
                     f"No Pixabay stock footage was returned for scene {sc['scene']} ({sc.get('asset_query')!r}) "
                     "or its scene/channel fallback searches."
                 )
             stock += 1
-        set_status(c, pid, "animating", {"scenes": len(board["scenes"]), "stock_clips": stock})
-        return {"production_id": pid, "scenes": len(board["scenes"]), "stock_clips": stock}
+        set_status(c, pid, "animating", {"scenes": len(board["scenes"]), "stock_clips": stock, "branded": branded})
+        return {"production_id": pid, "scenes": len(board["scenes"]), "stock_clips": stock, "branded": branded}
 
 
 # ---------- render ----------
@@ -289,6 +337,7 @@ def render(payload):
     pid = payload["production_id"]
     import speech
     with db() as c:
+        c.execute("UPDATE productions SET style=NULL WHERE id=%s", (pid,))  # this renderer draws no styles: credit none
         cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
         words = json.loads(latest(c, pid, "words")[0].read_text())

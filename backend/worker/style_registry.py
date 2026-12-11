@@ -58,11 +58,12 @@ def find(*tags):
     return [i for n, i in sorted(scored, key=lambda x: -x[0]) if n or not tags]
 
 
-def load(style_id):
-    """A validated style.json plus 'dir', the style's folder."""
-    if style_id not in {s["id"] for s in registry()}:
-        raise ValueError(f"unknown style {style_id!r}; registered: {find()}")
+def load(style_id, draft=False):
+    """A validated style.json plus 'dir', the style's folder. draft=True also reads an unapproved draft."""
     folder = STYLES / style_id
+    is_draft = draft and re.fullmatch(r"[a-z0-9-]+", style_id) and (folder / "DRAFT").is_file()
+    if not is_draft and style_id not in {s["id"] for s in registry()}:
+        raise ValueError(f"unknown style {style_id!r}; registered: {find()}")
     style = json.loads((folder / "style.json").read_text())
     validate(style, json.loads((STYLES / "schema.json").read_text()))
     if style["id"] != style_id:
@@ -75,10 +76,10 @@ def load(style_id):
     return {**style, "dir": str(folder)}
 
 
-def render_example(style_id, out):
+def render_example(style_id, out, draft=False):
     """Render the style's example. motion/*.py runs in Blender; motion/*.txt is an ffmpeg filter graph."""
     from animate import bgr
-    style, out = load(style_id), Path(out).resolve()
+    style, out = load(style_id, draft), Path(out).resolve()
     motion = Path(style["dir"]) / style["motion"]
     values = dict(style["palette"], **{f"{k}_ass": bgr(v) + "&" for k, v in style["palette"].items()},
                   font_display=style["fonts"]["display"], font_body=style["fonts"]["body"])
