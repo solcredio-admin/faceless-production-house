@@ -19,6 +19,8 @@ export default async function RootLayout({ children }) {
         <header className="top">
           <nav className="corner left" aria-label="Sections">
             {user && <NavLink href="/review">Review</NavLink>}
+            {admin && <NavLink href="/inbox">Upload</NavLink>}
+            {admin && <NavLink href="/niches">Niches</NavLink>}
             {admin && <NavLink href="/portfolio">Portfolio</NavLink>}
             {admin && <NavLink href="/accounts">Accounts</NavLink>}
             {admin && <NavLink href="/reports">Reports</NavLink>}

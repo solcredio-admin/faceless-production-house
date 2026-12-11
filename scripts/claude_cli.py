@@ -15,4 +15,7 @@ def complete(conn, role, messages, schema=None, **_):
     d = json.loads(r.stdout or "{}")
     if r.returncode or d.get("is_error") or "structured_output" not in d:
         raise RuntimeError(f"claude -p failed: {d.get('result') or r.stderr[-500:]}")
-    return json.dumps(d["structured_output"]), {"seconds": round(time.time() - t0, 1), "cost_usd": 0}
+    u = d.get("usage") or {}
+    tokens_in = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return json.dumps(d["structured_output"]), {"seconds": round(time.time() - t0, 1), "cost_usd": 0,
+                                                "input_tokens": tokens_in, "output_tokens": u.get("output_tokens") or 0}

@@ -111,7 +111,7 @@ def decide(conn, words, style_id, assets, audio_s, role="claude", production_id=
     style = {k: v for k, v in style_registry.load(style_id).items() if k != "dir"}
     payload = {"words": [[i, w["w"], round(w["s"], 2), round(w["e"], 2)] for i, w in enumerate(words)],
                "audio_s": round(audio_s, 2), "style": style, "assets": assets, **({"owner_note": note} if note else {})}
-    messages = [{"role": "system", "content": (ROOT / "prompts" / "storyboard.md").read_text()},
+    messages = [{"role": "system", "content": (ROOT / "prompts" / "storyboard.md").read_text().split("<!-- talking-head -->")[0].strip()},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
     ids = {a["id"] for a in assets.get("held", [])}
     rejected = []

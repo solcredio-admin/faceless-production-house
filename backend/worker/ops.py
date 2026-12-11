@@ -50,7 +50,8 @@ def checks(c, cfg):
     dead = c.execute("SELECT count(*) FROM jobs WHERE status='dead'").fetchone()[0]
     out["dead_jobs"] = None if dead == 0 else f"{dead} job(s) failed for good and need a human (retry from the dead-letter queue)"
     active = c.execute("SELECT count(*) FROM channels WHERE status='active'").fetchone()[0]
-    last = c.execute("SELECT extract(epoch FROM now() - max(at)) / 3600 FROM events WHERE action='awaiting_review'").fetchone()[0]
+    last = c.execute("SELECT extract(epoch FROM now() - max(e.at)) / 3600 FROM events e JOIN productions p ON p.id=e.entity_id "
+                     "WHERE e.entity='production' AND e.action='awaiting_review' AND p.source='auto'").fetchone()[0]
     stalled = active and last is not None and last > cfg["stall_hours"]
     out["pipeline_stall"] = f"no new video reached review in {last:.1f} h" if stalled else None
     down = [r[0] for r in c.execute("SELECT name FROM workers WHERE heartbeat_at < now() - interval '3 minutes' AND name NOT LIKE '%%-noop-%%' "

@@ -1,0 +1,321 @@
+"""Curated workflow: pure checks, then the whole path with a real Postgres, ffmpeg and the real job queue.
+
+Stand-ins: Whisper, Claude (the Mac worker itself is real), Telegram, the NAS (a folder) and the media server (a local HTTP server).
+The end-to-end part needs postgresql@17 (PG_BIN) and ffmpeg, otherwise it is skipped. Set E2E_KEEP=<dir> to keep the MP4.
+"""
+import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("DATABASE_URL", "postgresql://localhost/fphouse")
+os.environ.setdefault("WORKER_TOKEN", "test-token")
+
+import app
+import curated
+import curated_stages as stages
+import handlers
+import production
+import remote
+import render
+import sandbox
+
+PG_BIN = Path(os.environ.get("PG_BIN", "/opt/homebrew/opt/postgresql@17/bin"))
+REPO = Path(__file__).resolve().parents[2]
+
+
+def words(text, gap=None):
+    out, t = [], 0.5
+    for i, w in enumerate(text.split()):
+        t += (gap or {}).get(i, 0)
+        out.append({"w": w, "s": round(t, 2), "e": round(t + 0.35, 2), "p": 0.9})
+        t += 0.45
+    return out
+
+
+class Pure(unittest.TestCase):
+    W = words("We sold We sold 40 units to Acme today. It was great.")
+
+    def reply(self, **change):
+        return {"keep": [{"first": 2, "last": 11}], "hook": {"first": 9, "last": 11}, "emphasis": [4], "callouts": [{"first": 4, "last": 4}],
+                "caption_style": "karaoke", "broll": [], **change}
+
+    def test_claude_can_only_point_at_the_speakers_words(self):
+        stages.check(self.reply(), self.W)
+        for bad in ({"hook": {"first": 9, "last": 10}},                      # not a whole sentence
+                    {"callouts": [{"first": 5, "last": 5}]},                 # "units" is neither a number nor a name
+                    {"emphasis": [0]},                                       # a cut word
+                    {"keep": [{"first": 2, "last": 99}]},
+                    {"keep": [{"first": 2, "last": 8}, {"first": 5, "last": 11}]},
+                    {"title": "new words"}):
+            with self.assertRaises(ValueError, msg=bad):
+                stages.check(self.reply(**bad), self.W)
+
+    def test_false_start_is_found(self):
+        w = words("The market is going. The market is going up fast. Buy nothing.")
+        self.assertEqual(stages.false_starts(w), [[0, 3]])
+
+    def test_timeline_cuts_words_and_long_silences(self):
+        w = words("one two three four five", gap={3: 2.0})
+        segments, new, total = stages.timeline(w, {1, 2, 3, 4}, [[w[2]["e"], w[3]["s"]]])
+        self.assertEqual(len(segments), 2)
+        self.assertGreaterEqual(segments[0][0], w[0]["e"])                   # never into the cut word
+        self.assertLess(total, 2.5)
+        self.assertEqual([new[i]["w"] for i in sorted(new)], ["two", "three", "four", "five"])
+
+    def test_names_are_safe(self):
+        self.assertEqual(curated.safe_name("../../etc/My Clip?.MP4"), "My Clip_.mp4")
+
+    def test_bot_never_sees_curated(self):
+        sql = next(s for k, s in app.STAGES if k == "bot_review")
+        self.assertIn("p.source='auto'", sql)
+        with mock.patch.object(stages, "source_of", return_value="video"), mock.patch("review_bot.review") as bot:
+            self.assertEqual(handlers.REGISTRY["bot_review"]({"production_id": "P-1"})["decision"], "skipped")
+        bot.assert_not_called()
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@unittest.skipUnless((PG_BIN / "initdb").is_file() and shutil.which("ffmpeg"), "needs postgresql@17 and ffmpeg")
+class EndToEnd(unittest.TestCase):
+    SAID = ("Today we sold. Today we sold 40 units to Acme in one afternoon. That is more than all of last week. "
+            "Here is the one change that did it. We answered every message within five minutes.")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="fph-curated-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        port, data = free_port(), self.tmp / "pg"
+        env = {**os.environ, "LC_ALL": "en_US.UTF-8"}
+        subprocess.run([PG_BIN / "initdb", "-D", data, "-U", "fph", "--auth=trust", "-E", "UTF8"], env=env, check=True, capture_output=True)
+        subprocess.run([PG_BIN / "pg_ctl", "-D", data, "-l", self.tmp / "pg.log", "-w", "-o", f"-p {port} -h 127.0.0.1 -k ''", "start"],
+                       env=env, check=True, capture_output=True)
+        self.addCleanup(subprocess.run, [PG_BIN / "pg_ctl", "-D", data, "-m", "immediate", "stop"], capture_output=True)
+        url = f"postgresql://fph@127.0.0.1:{port}/postgres"
+        (self.tmp / "nas/inbox").mkdir(parents=True)
+        self.alerts = []
+        pool = app.ConnectionPool(url, min_size=1, max_size=4, open=True)
+        self.addCleanup(pool.close)
+        media = self.media()
+        patches = [mock.patch.dict(os.environ, {"DATABASE_URL": url, "SANDBOX_INLINE": "1", "PIXABAY_API_KEY": ""}),
+                   mock.patch.object(app, "pool", pool), mock.patch.object(app, "MIGRATIONS", REPO / "database/migrations"),
+                   mock.patch.object(app, "telegram", self.alerts.append), mock.patch.object(render, "telegram", self.alerts.append),
+                   mock.patch.object(render, "MEDIA", media),
+                   mock.patch.object(production, "WORK", self.tmp / "work"), mock.patch.object(curated, "WORK", self.tmp / "work"),
+                   mock.patch.object(stages, "WORK", self.tmp / "work"), mock.patch.object(curated, "ROOT", self.tmp / "nas"),
+                   mock.patch.object(sandbox, "DIR", self.tmp / "work/sandbox"),
+                   mock.patch.object(stages, "whisper", lambda wav: {"language": "en", "words": words(self.SAID), "low_confidence": []})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        app.migrate()
+        self.db = pool.connection
+
+    def media(self):
+        tmp = self
+
+        class Media(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                _, _, pid, folder, name = self.path.split("/")
+                data = next((tmp.tmp / "work/projects").glob(f"*/*/{pid}/{folder}/{name}")).read_bytes()
+                self.send_response(206 if self.headers.get("Range") else 200)
+                self.end_headers()
+                self.wfile.write(data[:1024] if self.headers.get("Range") else data)
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Media)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    # ---------- helpers ----------
+
+    def one(self, sql, *args):
+        with self.db() as c:
+            row = c.execute(sql, args).fetchone()
+        return row[0] if row else None
+
+    def call(self, fn, *args):
+        with self.db() as c:
+            return fn(c, *args)
+
+    def upload(self, name, data, drop_after=None):
+        """Chunked upload; drop_after simulates a lost connection after that many chunks, then resumes."""
+        sha = hashlib.sha256(data).hexdigest()
+        with mock.patch.object(curated, "config", lambda c: {"max_mb": 1024, "chunk_mb": 1, "max_seconds": 600}):
+            start = self.call(curated.create_upload, name, len(data), sha, "owner")
+            offset, sent = start["offset"], 0
+            while True:
+                out = self.call(curated.add_chunk, start["id"], offset, data[offset:offset + start["chunk"]])
+                offset, sent = out["offset"], sent + 1
+                if out["status"] != "receiving":
+                    return start["id"]
+                if sent == drop_after:
+                    again = self.call(curated.create_upload, name, len(data), sha, "owner")
+                    self.assertEqual((again["id"], again["offset"]), (start["id"], offset))
+                    with self.assertRaises(curated.Refused) as wrong:
+                        self.call(curated.add_chunk, start["id"], 0, data[:10])
+                    self.assertEqual(wrong.exception.extra["offset"], offset)
+
+    def drain(self, skip=None):
+        """Feed and run local jobs until nothing moves (the Mac's jobs are left queued)."""
+        local = "ingest+transcribe+detect+assets+render+video_qa+metadata+playback_check+bot_review+schedule+publish+verify"
+        local = "+".join(k for k in local.split("+") if k != skip)
+        with mock.patch.object(app, "ENABLED", set(local.split("+"))):
+            for _ in range(60):
+                app.feed_once()
+                job = app.claim("test", local)
+                if not job:
+                    return
+                try:
+                    app.finish(job, True, result=handlers.REGISTRY[job["kind"]](job["payload"]), worker="test")
+                except Exception as e:
+                    app.finish(job, False, error=str(e), worker="test")
+
+    def video(self, seconds=60):
+        path = self.tmp / "talk.mp4"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=s=720x1280:r=30:d={seconds}",
+                        "-f", "lavfi", "-i", f"sine=f=220:r=48000:d={seconds}", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
+        return path.read_bytes()
+
+    def mac(self):
+        """The real Mac worker against the real /remote API; only Claude is a stand-in."""
+        import uvicorn
+        from fastapi import FastAPI
+        sys.path.insert(0, str(REPO / "worker/mac"))
+        import render_worker
+        api = FastAPI()
+        api.include_router(remote.router(app.pool, app.auth, app.claim, app.finish, app.set_worker, {"render"}))
+        port = free_port()
+        server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="error"))
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(setattr, server, "should_exit", True)
+        while not server.started:
+            time.sleep(0.05)
+        (self.tmp / "staging").mkdir()
+        return render_worker, render_worker.Api({"url": f"http://127.0.0.1:{port}", "token": os.environ["WORKER_TOKEN"], "name": "mac",
+                                                 "host": "mac", "nas": self.tmp / "staging", "work": self.tmp / "mac", "encoder": "videotoolbox"})
+
+    def storyboard(self, worker, api):
+        """A rejected reply is retried with the reason; the second one is accepted."""
+        said = words(self.SAID)
+        good = {"keep": [{"first": 3, "last": len(said) - 1}], "hook": {"first": 3, "last": 12}, "emphasis": [7],
+                "callouts": [{"first": 6, "last": 6}], "caption_style": "karaoke", "broll": [{"word": 15, "query": "busy phone screen"}]}
+        asked = []
+
+        def claude(client, model, messages, schema):
+            asked.append(json.loads(messages[1]["content"]))
+            reply = good if len(asked) > 1 else {**good, "emphasis": [0]}
+            return json.dumps(reply), {"input_tokens": 10, "output_tokens": 5, "seconds": 1}
+
+        with mock.patch.object(worker.claude_cli, "complete", claude):
+            self.assertFalse(worker.step(api))
+            self.assertTrue(worker.step(api))
+        self.assertEqual(asked[0]["false_starts"], [[0, 2]])
+        self.assertIn("emphasis points at a word that is not kept", asked[1]["previous_reply_rejected"])
+        self.assertEqual(self.one("SELECT sum(input_tokens) FROM ai_usage WHERE task='curated_storyboard'"), 20)
+
+    # ---------- the flow ----------
+
+    def test_curated_flow(self):
+        # a new niche with a dry-run account; CH01-CH04 keep their settings
+        self.assertEqual(self.one("SELECT string_agg(slug, ',' ORDER BY id) FROM niches"),
+                         "applied-ai-tech,business-finance,science-engineering,history-documentary")
+        niche = self.call(curated.create_niche, "Shop Talk", "", "flat-2d", "en", "owner")
+        self.assertEqual(niche, {"id": "CH05", "slug": "shop-talk"})
+        with self.db() as c:
+            mine = app.acc.add(c, "CH05", "dryrun", "test")
+            c.execute("UPDATE platform_accounts SET enabled=true WHERE id=%s OR channel_id='CH01'", (mine,))
+        app.feed_once()
+        self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE payload->>'channel_id'='CH05'"), 0)  # no auto production
+
+        # 1 + 4: upload with a dropped connection, assign, run to review
+        data = self.video()
+        uid = self.upload("talk.mp4", data, drop_after=1) if len(data) > 1 << 20 else self.upload("talk.mp4", data)
+        self.assertEqual(self.one("SELECT status FROM uploads WHERE id=%s", uid), "inbox")
+        self.assertEqual((self.tmp / "nas/inbox" / uid / "talk.mp4").read_bytes(), data)
+
+        # 2: a second copy, by the dashboard or by hand, is refused
+        with self.assertRaisesRegex(curated.Refused, "already uploaded"):
+            self.upload("again.mp4", data)
+        (self.tmp / "nas/inbox/by-hand.mp4").write_bytes(data)
+        self.assertEqual(self.call(curated.scan), [])                      # waits until the size is stable
+        self.assertEqual([s for _, s in self.call(curated.scan)], ["duplicate"])
+        self.assertEqual(self.call(curated.scan), [])
+        self.assertEqual(self.one("SELECT count(*) FROM uploads WHERE status='inbox'"), 1)
+
+        app.feed_once()
+        self.assertEqual(self.one("SELECT count(*) FROM productions"), 0)    # unassigned never enters the pipeline
+        pid = self.call(curated.assign, uid, "CH05", "owner")["production_id"]
+        self.assertTrue((self.tmp / "nas/shop-talk" / uid / "talk.mp4").is_file())
+        self.drain()
+        self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "storyboard")
+        self.assertEqual(self.one("SELECT string_agg(kind, ',') FROM jobs WHERE status='queued' AND kind LIKE '%%storyboard'"), "curated_storyboard")
+        worker, api = self.mac()
+        self.storyboard(worker, api)
+        with mock.patch.object(app, "REMOTE", {"render"}):
+            self.drain(skip="render")
+            self.assertTrue(worker.step(api))                              # the Mac renders it
+            self.drain(skip="render")
+        errors = self.one("SELECT string_agg(error, '; ') FROM jobs WHERE status='dead'")
+        self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review", errors)
+
+        detail = app.production_detail(pid)
+        self.assertEqual((detail["source"], detail["metadata"]["generated"]), ("video", True))
+        m = detail["qa"]["checks"]["measurements"]
+        self.assertEqual((m["width"], m["height"], m["has_audio"]), (1080, 1920, True))
+        self.assertNotIn("Today we sold. Today", detail["script"])
+        if keep := os.environ.get("E2E_KEEP"):
+            shutil.copy(next((self.tmp / "work/projects").glob(f"*/*/{pid}/renders/*.mp4")), Path(keep) / "curated.mp4")
+
+        # 7: the bot is never queued or called
+        with self.db() as c:
+            c.execute("UPDATE productions SET updated_at=now() - interval '1 hour' WHERE id=%s", (pid,))
+        self.drain()
+        self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE kind='bot_review'"), 0)
+
+        # edit the title, approve, publish to this niche's account only (dry run)
+        self.call(stages.edit_metadata, pid, "Forty units in a day", "How we did it.", "owner")
+        app.review(pid, app.ReviewIn(decision="approve", notes="good", reviewer="owner"))
+        self.drain()
+        self.assertEqual(self.one("SELECT string_agg(DISTINCT pa.channel_id, ',') FROM publications pu "
+                                  "JOIN platform_accounts pa ON pa.id=pu.platform_account_id"), "CH05")
+        for action in ("upload_registered", "upload_assigned", "transcribe", "curated_approve"):
+            self.assertTrue(self.one("SELECT detail->>'sha256' FROM events WHERE action=%s LIMIT 1", action), action)
+
+        # 3: a script skips the LLM script step and is labelled human-supplied
+        script = ("Most shops answer too slowly. " + "We reply to every customer message within five minutes, and sales follow. " * 10).encode()
+        sid = self.upload("tip.txt", script)
+        spid = self.call(curated.assign, sid, "CH05", "owner")["production_id"]
+        with mock.patch.object(app, "ENABLED", {"script", "storyboard"}):
+            app.feed_once()
+        self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE kind='script'"), 0)
+        self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE kind='storyboard' AND payload->>'production_id'=%s", spid), 1)
+        self.assertTrue(app.production_detail(spid)["script_meta"]["human_supplied"])
+        bad = self.upload("short.txt", b"Too short.")
+        with self.assertRaisesRegex(curated.Refused, "script checks failed: length"):
+            self.call(curated.assign, bad, "CH05", "owner")
+
+        # pausing stops new productions
+        self.call(curated.update_niche, "CH05", "owner", None, None, None, None, "paused")
+        with self.assertRaisesRegex(curated.Refused, "paused"):
+            self.call(curated.assign, bad, "CH05", "owner")
+
+        # 5: a corrupt file dead-letters with an alert, and is not reworked
+        cid = self.upload("broken.mp4", b"not a video at all" * 100)
+        cpid = self.call(curated.assign, cid, "CH01", "owner")["production_id"]
+        self.drain()
+        self.assertIn("broken.mp4: corrupt", self.one("SELECT error FROM jobs WHERE status='dead' AND payload->>'production_id'=%s", cpid))
+        self.assertTrue(any("broken.mp4" in a for a in self.alerts))
+        with self.db() as c:
+            c.execute("UPDATE jobs SET finished_at=now() - interval '1 hour' WHERE status='dead'")
+            self.assertEqual(app.heal(c), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -62,7 +62,7 @@ def arm_stats(conn, channel_id, column):
     assert column in ("template", "hook_type", "persona", "voice_speed", "style")
     rows = conn.execute(
         f"SELECT channel_id = %s, {column}, count(*) FILTER (WHERE decision='approve'), count(*) FILTER (WHERE decision<>'approve') "
-        f"FROM feedback WHERE {column} IS NOT NULL GROUP BY 1, 2", (channel_id,)).fetchall()
+        f"FROM feedback WHERE {column} IS NOT NULL AND template IS DISTINCT FROM 'curated' GROUP BY 1, 2", (channel_id,)).fetchall()
     key = (lambda v: float(v)) if column == "voice_speed" else (lambda v: v)
     own = {key(r[1]): (r[2], r[3]) for r in rows if r[0]}
     others = {key(r[1]): (r[2], r[3]) for r in rows if not r[0]}
@@ -112,7 +112,7 @@ def from_audience(profile, top, bottom):
 
 def channel_lessons(conn, channel_id):
     cfg = conn.execute("SELECT value FROM settings WHERE key='feedback'").fetchone()[0]
-    rows = conn.execute("SELECT decision, reasons, notes FROM feedback WHERE channel_id=%s ORDER BY created_at DESC LIMIT %s",
+    rows = conn.execute("SELECT decision, reasons, notes FROM feedback WHERE channel_id=%s AND template IS DISTINCT FROM 'curated' ORDER BY created_at DESC LIMIT %s",
                         (channel_id, cfg["lessons_window"])).fetchall()
     return lessons(rows, cfg["tags"], cfg["notes_in_prompt"])
 

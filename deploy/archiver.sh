@@ -25,7 +25,7 @@ gb() { du -sk "$1" 2>/dev/null | awk '{printf "%.2f", $1/1048576}'; }
 
 state=idle; n=0
 while true; do
-  if ! mkdir -p $NAS/review $NAS/approved $NAS/rejected $NAS/published $NAS/backups $NAS/research $NAS/analytics $NAS/logs 2>/dev/null; then
+  if ! mkdir -p $NAS/review $NAS/approved $NAS/rejected $NAS/published $NAS/backups $NAS/research $NAS/analytics $NAS/logs $NAS/curated/inbox 2>/dev/null; then
     echo "NAS not writable; will retry"; state=down; beat down; sleep 60; continue
   fi
   ok=1

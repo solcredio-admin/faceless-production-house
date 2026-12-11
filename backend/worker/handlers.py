@@ -30,6 +30,27 @@ def topic_qa(payload):
     return q.run(payload)
 
 
+def _curated(fn, auto, sources=("video",)):
+    """Curated productions use their own version of a stage; everything else keeps the automatic one."""
+    def run(payload):
+        import curated_stages
+        if curated_stages.source_of(payload["production_id"]) in sources:
+            return getattr(curated_stages, fn)(payload)
+        return auto(payload)
+    return run
+
+
+def _bot_review(payload):
+    import curated_stages
+    if curated_stages.source_of(payload["production_id"]) != "auto":
+        return {"production_id": payload["production_id"], "decision": "skipped", "reason": "curated videos are reviewed by a human"}
+    return _lazy("review_bot", "review")(payload)
+
+
+def _on_the_mac(payload):
+    raise RuntimeError("curated_storyboard runs on the Mac worker (Claude Code login), not on the server")
+
+
 def _lazy(module, fn, stage=None):
     def run(payload):
         if stage:  # during a revision, a stage with unchanged inputs does not run again
@@ -43,10 +64,13 @@ def _lazy(module, fn, stage=None):
 REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "topic_qa": topic_qa,
             "start_production": _lazy("production", "start_production"), "script": _lazy("production", "script"),
             "storyboard": _lazy("production", "storyboard", "storyboard"), "tts": _lazy("speech", "tts", "tts"), "subtitles": _lazy("speech", "subtitles", "subtitles"),
-            "assets": _lazy("render", "assets", "assets"), "render": _lazy("render", "render", "render"),
-            "video_qa": _lazy("render", "video_qa"), "metadata": _lazy("render", "metadata", "metadata"),
+            "assets": _curated("assets", _lazy("render", "assets", "assets")), "render": _curated("render", _lazy("render", "render", "render")),
+            "video_qa": _curated("video_qa", _lazy("render", "video_qa"), ("video", "script")),
+            "metadata": _curated("metadata", _lazy("render", "metadata", "metadata"), ("video", "script")),
             "playback_check": _lazy("render", "playback_check"), "animate": _lazy("animate", "animate", "animate"),
-            "bot_review": _lazy("review_bot", "review"),
+            "bot_review": _bot_review,
+            "ingest": _lazy("curated_stages", "ingest"), "transcribe": _lazy("curated_stages", "transcribe"),
+            "detect": _lazy("curated_stages", "detect"), "curated_storyboard": _on_the_mac,
             "schedule": _lazy("publishing", "schedule"), "publish": _lazy("publishing", "publish"), "verify": _lazy("publishing", "verify"),
             "analytics": _lazy("analytics", "collect"), "portfolio": _lazy("analytics", "portfolio"),
             "watchdog": _lazy("ops", "watchdog"), "report": _lazy("ops", "report")}

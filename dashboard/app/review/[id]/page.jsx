@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { worker, TAG_LABELS, STATUS_LABELS } from "../../../lib/worker";
+import { currentUser, isPublicHost } from "../../../lib/session";
+import MetadataEdit from "./MetadataEdit";
 import Player from "./Player";
 import ReviewForm from "./ReviewForm";
 
@@ -24,6 +26,8 @@ export default async function ReviewPage({ params, searchParams }) {
   const waiting = await worker(`/productions?status=awaiting_review&limit=200`).catch(() => []);
   const next = waiting.find((w) => w.id !== p.id)?.id ?? null;
   const md = p.metadata || {};
+  const curated = p.source !== "auto";
+  const canEdit = curated && p.status === "awaiting_review" && (await currentUser())?.role === "admin" && !(await isPublicHost());
   const qa = p.qa?.checks || {};
 
   return (
@@ -32,7 +36,15 @@ export default async function ReviewPage({ params, searchParams }) {
       <header className="masthead small">
         <h1>{md.title || p.topic}</h1>
         <p className="lede">{p.channel} · {p.id} · {STATUS_LABELS[p.status] || p.status}</p>
+        {curated && <p><span className="status s-hold">Curated</span> {p.source === "script" ? "Script is human-supplied" : "Your own recording"}{p.upload_name ? `: ${p.upload_name}` : ""}</p>}
       </header>
+
+      {p.qa?.checks?.warnings?.length > 0 && (
+        <section className="panel">
+          <h2>Warnings</h2>
+          <ul className="plain small">{p.qa.checks.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+        </section>
+      )}
 
       <div className="review-grid">
         <section className="player">
@@ -71,11 +83,18 @@ export default async function ReviewPage({ params, searchParams }) {
       <div className="cols even">
         <section>
           <h2>Title and description</h2>
-          <ol className="plain">{(md.title_options || []).map((t) => <li key={t}>{t}</li>)}</ol>
-          <pre className="desc">{md.description}</pre>
+          {canEdit ? (
+            <MetadataEdit key={md.title + md.description} id={p.id} title={md.title} description={md.description} generated={md.generated} />
+          ) : (
+            <>
+              {curated && md.generated && <p className="note">Generated.</p>}
+              <ol className="plain">{(md.title_options || []).map((t) => <li key={t}>{t}</li>)}</ol>
+              <pre className="desc">{md.description}</pre>
+            </>
+          )}
         </section>
         <section>
-          <h2>Script</h2>
+          <h2>Script{p.script_meta?.human_supplied ? " (human-supplied)" : p.script_meta?.from === "speaker" ? " (your words, as kept)" : ""}</h2>
           <p className="script">{p.script}</p>
           <p className="note">
             Persona {p.persona || "default"} · template {p.template} · hook {p.hook_type} · voice speed {p.voice_speed ?? 1}
@@ -93,8 +112,12 @@ export default async function ReviewPage({ params, searchParams }) {
       <div className="cols even">
         <section>
           <h2>Facts it was written from</h2>
-          <p className="note">Source: <a href={p.source_url} target="_blank" rel="noreferrer">{p.source_url}</a> (single source; check anything surprising).</p>
-          <ul className="facts">{(p.facts || []).map((f) => <li key={f}>{f}</li>)}</ul>
+          {curated ? <p className="note">No fact sheet: nothing was written or fact-checked by the studio. Check the claims yourself.</p> : (
+            <>
+              <p className="note">Source: <a href={p.source_url} target="_blank" rel="noreferrer">{p.source_url}</a> (single source; check anything surprising).</p>
+              <ul className="facts">{(p.facts || []).map((f) => <li key={f}>{f}</li>)}</ul>
+            </>
+          )}
         </section>
         <section>
           <h2>Quality checks</h2>
@@ -114,7 +137,7 @@ export default async function ReviewPage({ params, searchParams }) {
               {" "}{qa.measurements.lufs} LUFS, peak {qa.measurements.true_peak_db} dB, {qa.measurements.mb} MB
             </p>
           )}
-          <p className="note">Topic score {p.topic_score} ({(p.topic_class || "").replaceAll("_", " ")}).</p>
+          {!curated && <p className="note">Topic score {p.topic_score} ({(p.topic_class || "").replaceAll("_", " ")}).</p>}
           <h3>Footage credits</h3>
           {p.credits?.length ? (
             <ul className="plain small">

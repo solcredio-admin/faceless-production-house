@@ -13,6 +13,7 @@ import tempfile
 
 import edit_decisions
 import llm
+from notifications import telegram
 from production import db, latest, save_artifact, set_status, style_for
 
 
@@ -282,7 +283,7 @@ def footage_filter(clip, scene_number, W, H, fps):
             f"lutyuv=y=16+(val-16)*{dim},eq=saturation=1.05,setsar=1,format=yuv420p")
 
 
-def caption_groups(timed):
+def caption_groups(timed, skip_hook=True):
     """timed: [(word, start, end)]. One line per group, none during the opening sentence (the hook is shown instead)."""
     grouped, cur = [], []
     for t in timed:  # same grouping as the SRT, but keep per-word times for karaoke
@@ -293,7 +294,7 @@ def caption_groups(timed):
             grouped.append(cur); cur = []
     if cur:
         grouped.append(cur)
-    hook_end = next((e for w, _, e in timed if re.search(r"[.!?][\"'\u201d]?$", w)), 0.0)
+    hook_end = next((e for w, _, e in timed if re.search(r"[.!?][\"'\u201d]?$", w)), 0.0) if skip_hook else 0.0
     return [g for g in grouped if g[0][1] >= hook_end - 0.05]  # owner feedback: the hook is the caption at the start
 
 
@@ -305,7 +306,7 @@ def ass_time(t):
 SUB_SIZE = 60
 
 
-def ass_subtitles(cues_words, brand, cfg):
+def ass_subtitles(cues_words, brand, cfg, emphasis=()):
     """Karaoke: each word fills with the accent colour as it is spoken. One rounded translucent box per line
     (a drawing on a lower layer), so the background is clean instead of per-word patches."""
     acc = "&H00%s%s%s" % tuple(brand["accent"].lstrip("#").upper()[i:i + 2] for i in (4, 2, 0))  # ASS is BGR
@@ -328,7 +329,8 @@ def ass_subtitles(cues_words, brand, cfg):
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Box,,0,0,0,,{box}")
         # \kf runs from the line start, so each word lasts until the next word begins (pauses included).
         nxt = [x[1] for x in cue[1:]] + [cue[-1][2]]
-        parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}}}{re.sub(r'[{}]', '', re.sub(r'[\u2014\u2013]', ', ', w))}" for (w, s, _), n in zip(cue, nxt)]
+        big = lambda s: r"\fscx118\fscy118" if s in emphasis else r"\fscx100\fscy100" if emphasis else ""
+        parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}{big(s)}}}{re.sub(r'[{}]', '', re.sub(r'[\u2014\u2013]', ', ', w))}" for (w, s, _), n in zip(cue, nxt)]
         lines.append(f"Dialogue: 1,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{' '.join(parts)}")
     return head + "\n".join(lines) + "\n"
 
@@ -516,6 +518,8 @@ def playback_check(payload):
         set_status(c, pid, "awaiting_review", {"playback": "verified from TrueNAS"})
         c.commit()
         notify_review(c, pid, meta)
+        if c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "script":
+            telegram(f"Script of {pid} (human-supplied):\n\n{latest(c, pid, 'script')[0].read_text()[:3500]}")
         return {"production_id": pid, "playable": True, "url": url}
 
 
@@ -527,11 +531,13 @@ def notify_review(c, pid, meta):
         return
     mp4, _ = latest(c, pid, "render")
     cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
-    _, nmeta = latest(c, pid, "narration")
+    source = c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0]
+    dur = (c.execute("SELECT checks->'measurements'->>'duration_s' FROM qa_reports WHERE production_id=%s ORDER BY id DESC LIMIT 1",
+                     (pid,)).fetchone() or [0])[0] or 0
     thumb = mp4.with_suffix(".thumb.jpg")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "1.5", "-i", str(mp4), "-frames:v", "1", "-vf", "scale=320:-2", str(thumb)], timeout=60)
     url = os.environ.get("DASHBOARD_URL", "https://fphouse.ts.solcredio.net")
-    caption = f"Ready for review: {pid}\n{meta['channel']}\n\n{meta['title']}\n\nReview: {url}/review/{pid}"[:1000]
+    caption = f"Ready for review{'' if source == 'auto' else ' (curated)'}: {pid}\n{meta['channel']}\n\n{meta['title']}\n\nReview: {url}/review/{pid}"[:1000]
     b = uuid.uuid4().hex
     body = b"".join([
         f"--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n".encode(),
@@ -539,7 +545,7 @@ def notify_review(c, pid, meta):
         f"--{b}\r\nContent-Disposition: form-data; name=\"supports_streaming\"\r\n\r\ntrue\r\n".encode(),
         f"--{b}\r\nContent-Disposition: form-data; name=\"width\"\r\n\r\n{cfg['width']}\r\n".encode(),
         f"--{b}\r\nContent-Disposition: form-data; name=\"height\"\r\n\r\n{cfg['height']}\r\n".encode(),
-        f"--{b}\r\nContent-Disposition: form-data; name=\"duration\"\r\n\r\n{int(round(float(nmeta['duration_s'])))}\r\n".encode(),
+        f"--{b}\r\nContent-Disposition: form-data; name=\"duration\"\r\n\r\n{int(round(float(dur)))}\r\n".encode(),
         *([f"--{b}\r\nContent-Disposition: form-data; name=\"thumbnail\"; filename=\"thumb.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".encode(),
            thumb.read_bytes(), b"\r\n"] if thumb.exists() else []),
         f"--{b}\r\nContent-Disposition: form-data; name=\"video\"; filename=\"{pid}.mp4\"\r\nContent-Type: video/mp4\r\n\r\n".encode(),

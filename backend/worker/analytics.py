@@ -138,6 +138,7 @@ def calibrate_from_audience(c, ch):
     acfg = c.execute("SELECT value FROM settings WHERE key='analytics'").fetchone()[0]
     rows = c.execute(
         "SELECT ms.score, a.meta FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+        "JOIN productions p ON p.id=pu.production_id AND p.source='auto' "
         "JOIN LATERAL (SELECT meta FROM artifacts WHERE production_id=pu.production_id AND kind='script' ORDER BY version DESC LIMIT 1) a ON true "
         "WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket='7d' AND ms.score IS NOT NULL ORDER BY ms.score DESC", (ch,)).fetchall()
     if len(rows) < acfg["min_videos_for_learning"]:
