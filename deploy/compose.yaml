@@ -53,6 +53,7 @@ services:
       WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1,research:1,topic_qa:1,start_production:1,assets:1,animate:1,playback_check:1,schedule+publish+verify:1,script:2,storyboard:1,tts+subtitles:1,render:1,video_qa+metadata+bot_review:1,analytics+portfolio:1,watchdog+report:1}
       WORKER_HOST: emeruth
       REMOTE_KINDS: ${REMOTE_KINDS:-}            # 'render' hands rendering to the Mac worker (worker/mac)
+      REMOTE_FALLBACK_MIN: ${REMOTE_FALLBACK_MIN:-15}   # Mac away this long: render here instead (0 = never)
       DASHBOARD_URL: https://review.solcredio.net   # review links (Telegram)
       ADMIN_URL: https://fphouse.ts.solcredio.net   # watchdog/report links (tailnet)
       HF_HOME: /models/hf                         # model cache must be writable; the rest of the FS is read-only
@@ -61,6 +62,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # only used when settings.content.script_llm is 'claude'
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
       YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
     ports:

@@ -11,7 +11,7 @@ SCHEMA = json.loads((sr.STYLES / "schema.json").read_text())
 class Styles(unittest.TestCase):
     def test_every_folder_is_registered_and_loads(self):
         ids = sr.find()
-        self.assertEqual(sorted(ids), sorted(p.name for p in sr.STYLES.iterdir() if p.is_dir()))
+        self.assertEqual(sorted(ids), sorted(p.name for p in sr.STYLES.iterdir() if p.is_dir() and not (p / "DRAFT").exists()))
         for style_id in ids:
             self.assertEqual(sr.load(style_id)["id"], style_id)
 
@@ -33,6 +33,12 @@ class Styles(unittest.TestCase):
             sr.validate(good, SCHEMA)
         with self.assertRaises(ValueError):
             sr.load("../secrets")
+
+    def test_every_style_has_trends(self):
+        for style_id in sr.find():
+            text = (sr.STYLES / style_id / "trends.md").read_text()
+            for part in ("Checked: ", "## Sources", "## SFX presets", "## VFX presets"):
+                self.assertIn(part, text, style_id)
 
     def test_find_ranks_by_tag_overlap(self):
         self.assertEqual(sr.find("history", "places")[0], "flat-2d")

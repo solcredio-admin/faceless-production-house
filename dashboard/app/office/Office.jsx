@@ -233,7 +233,7 @@ function advance(town, bots, workers, still) {
 export default function Office() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [viewMode, setViewMode] = useState("workflow");
+  const [viewMode, setViewMode] = useState("town");
   const [positions, setPositions] = useState({});
   const [hover, setHover] = useState(null);
   const workersRef = useRef([]);

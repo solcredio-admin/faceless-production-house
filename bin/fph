@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""FPHouse commands.
+
+  fph style-from-reference <file> [--id my-style]
+  fph style-from-reference <url> --i-have-rights [--id my-style]
+  fph style-approve <id> --tags history,places
+  fph revise <project-id> "<instruction>" [--yes]
+  fph revert <project-id> <version> [--yes]
+  fph versions <project-id>
+  fph sfx-add <file> --pack p --kind whoosh --source URL --license CC0-1.0
+  fph sfx-verify
+"""
+import os, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VENV = ROOT / ".venv" / "bin" / "python"
+if VENV.exists() and Path(sys.prefix) != ROOT / ".venv":
+    os.execv(VENV, [str(VENV), __file__, *sys.argv[1:]])
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "backend" / "worker")]
+
+import argparse
+
+ap = argparse.ArgumentParser(prog="fph", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+sub = ap.add_subparsers(dest="command", required=True)
+p = sub.add_parser("style-from-reference")
+p.add_argument("reference")
+p.add_argument("--id")
+p.add_argument("--i-have-rights", action="store_true")
+p = sub.add_parser("style-approve")
+p.add_argument("id")
+p.add_argument("--tags", default="")
+p = sub.add_parser("revise")
+p.add_argument("project")
+p.add_argument("instruction")
+p.add_argument("--yes", action="store_true")
+p = sub.add_parser("revert")
+p.add_argument("project")
+p.add_argument("version", type=int)
+p.add_argument("--yes", action="store_true")
+sub.add_parser("versions").add_argument("project")
+p = sub.add_parser("sfx-add")
+p.add_argument("file")
+for flag in ("--pack", "--kind", "--source", "--license"):
+    p.add_argument(flag, required=True)
+p.add_argument("--attribution", default="")
+sub.add_parser("sfx-verify")
+a = ap.parse_args()
+
+if a.command.startswith("style-"):
+    import style_from_reference
+    style_from_reference.command(a)
+elif a.command.startswith("sfx-"):
+    import sfx_library
+    if a.command == "sfx-add":
+        print(sfx_library.add(a.file, a.pack, a.kind, a.source, a.license, a.attribution))
+    else:
+        found = sfx_library.verify()
+        print("\n".join(found) or "every file on the NAS matches the manifest")
+        sys.exit(1 if found else 0)
+else:
+    import revise_cli
+    if a.command == "revise":
+        revise_cli.revise(a.project, a.instruction, a.yes)
+    elif a.command == "revert":
+        revise_cli.revert(a.project, a.version, a.yes)
+    else:
+        revise_cli.versions(a.project)

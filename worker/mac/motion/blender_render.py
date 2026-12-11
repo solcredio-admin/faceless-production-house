@@ -18,6 +18,7 @@ W, H, FPS = plan["width"], plan["height"], plan["fps"]
 LENS, SENSOR = 50.0, 36.0
 DIST = H / 100 * LENS / SENSOR  # 100 px = 1 Blender unit; the z=0 plane fills the frame exactly
 MAX_LINE_PX = 920
+MAX_HOOK_PX = 850  # block height, centred on y=760: clear of the top even during a push-in
 HOOK_PX, COUNTER_PX, CALLOUT_PX = 230, 440, 180  # matches the on-screen size of the ASS layer's Anton
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -120,15 +121,22 @@ class Label:
 def hook_labels(i, block, px=HOOK_PX):
     """Words keep fixed places, wrapped by measured width, centred on y=760."""
     labels = [Label(w["w"], "display", px, plan["palette"]["text"], W / 2, 0) for w in block["words"]]
-    space, lines, used = px * 0.22, [[]], 0.0
-    widths = [width_px(l.face) * l.fit for l in labels]
-    for j, w in enumerate(widths):
-        if lines[-1] and used + space + w > MAX_LINE_PX:
-            lines.append([])
-            used = 0.0
-        used += (space if lines[-1] else 0) + w
-        lines[-1].append(j)
-    line_h = px * 1.15
+    base = [width_px(l.face) for l in labels]
+    size = 1.0
+    while True:  # shrink a long hook until the block clears the app's top and side controls
+        widths = [min(w * size, MAX_LINE_PX) for w in base]
+        space, line_h, lines, used = px * size * 0.22, px * size * 1.1, [[]], 0.0
+        for j, w in enumerate(widths):
+            if lines[-1] and used + space + w > MAX_LINE_PX:
+                lines.append([])
+                used = 0.0
+            used += (space if lines[-1] else 0) + w
+            lines[-1].append(j)
+        if len(lines) * line_h <= MAX_HOOK_PX or size <= 0.5:
+            break
+        size -= 0.05
+    for j, label in enumerate(labels):
+        label.fit = widths[j] / max(base[j], 1)
     for n, line in enumerate(lines):
         x = (W - sum(widths[j] for j in line) - space * (len(line) - 1)) / 2
         y = 760 + (n - (len(lines) - 1) / 2) * line_h

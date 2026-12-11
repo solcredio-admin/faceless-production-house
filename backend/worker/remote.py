@@ -9,9 +9,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from motion_plan import build_plan
-from production import latest, save_artifact, set_status
+from production import latest, save_artifact, set_status, style_for
 
-DEFAULT_STYLE = "vox-explainer"  # until channels.strategy.style is set
 MAX_UPLOAD = 300 * 1024 * 1024
 
 
@@ -46,7 +45,7 @@ def render_inputs(c, pid):
             if not ref:
                 raise RuntimeError(f"SFX cue names {cue['kind']!r}, which has no file")
             cues.append({"at_s": cue["at_s"], "gain_db": cue.get("gain_db", 0), "file": ref})
-    style_id = strategy.get("style") or DEFAULT_STYLE
+    style_id = style_for(c, pid)
     return {"production_id": pid, "style_id": style_id, "render": cfg, "brand": strategy["brand"], "storyboard": board,
             "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
             "music": file_ref(c, pid, "music"), "sfx": cues, "motion_plan": build_plan(style_id, board, words, audio_s)}

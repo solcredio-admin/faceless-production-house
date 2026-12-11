@@ -30,18 +30,22 @@ def topic_qa(payload):
     return q.run(payload)
 
 
-def _lazy(module, fn):
+def _lazy(module, fn, stage=None):
     def run(payload):
+        if stage:  # during a revision, a stage with unchanged inputs does not run again
+            skipped = __import__("revise").skip(stage, payload)
+            if skipped:
+                return skipped
         return getattr(__import__(module), fn)(payload)
     return run
 
 
 REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "topic_qa": topic_qa,
             "start_production": _lazy("production", "start_production"), "script": _lazy("production", "script"),
-            "storyboard": _lazy("production", "storyboard"), "tts": _lazy("speech", "tts"), "subtitles": _lazy("speech", "subtitles"),
-            "assets": _lazy("render", "assets"), "render": _lazy("render", "render"),
-            "video_qa": _lazy("render", "video_qa"), "metadata": _lazy("render", "metadata"),
-            "playback_check": _lazy("render", "playback_check"), "animate": _lazy("animate", "animate"),
+            "storyboard": _lazy("production", "storyboard", "storyboard"), "tts": _lazy("speech", "tts", "tts"), "subtitles": _lazy("speech", "subtitles", "subtitles"),
+            "assets": _lazy("render", "assets", "assets"), "render": _lazy("render", "render", "render"),
+            "video_qa": _lazy("render", "video_qa"), "metadata": _lazy("render", "metadata", "metadata"),
+            "playback_check": _lazy("render", "playback_check"), "animate": _lazy("animate", "animate", "animate"),
             "bot_review": _lazy("review_bot", "review"),
             "schedule": _lazy("publishing", "schedule"), "publish": _lazy("publishing", "publish"), "verify": _lazy("publishing", "verify"),
             "analytics": _lazy("analytics", "collect"), "portfolio": _lazy("analytics", "portfolio"),

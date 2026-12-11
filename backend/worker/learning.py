@@ -59,7 +59,7 @@ def summarize_arms(stats, options):
 def arm_stats(conn, channel_id, column):
     """Human decisions count fully, bot decisions at 0.25 weight, audience scores fractionally.
     Other channels transfer at half weight except for channel-specific personas."""
-    assert column in ("template", "hook_type", "persona", "voice_speed")
+    assert column in ("template", "hook_type", "persona", "voice_speed", "style")
     rows = conn.execute(
         f"SELECT channel_id = %s, {column}, count(*) FILTER (WHERE decision='approve'), count(*) FILTER (WHERE decision<>'approve') "
         f"FROM feedback WHERE {column} IS NOT NULL GROUP BY 1, 2", (channel_id,)).fetchall()
