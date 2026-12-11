@@ -21,3 +21,9 @@ test("every bot can hop from its desk to its bed and back, one block and one lev
     }
   }
 });
+
+test("scenery surrounds the town without ever covering a walkable block", () => {
+  const { cells, scenery } = buildTown(16);
+  assert.ok(scenery.size > 0);
+  for (const k of scenery.keys()) assert.ok(!cells.has(k));
+});

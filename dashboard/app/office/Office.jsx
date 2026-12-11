@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldReturnToQuarters } from "../../lib/worker-room.mjs";
-import { buildTown, findPath, key, neighbors } from "../../lib/town.mjs";
+import { buildTown, findPath, hash, key, neighbors } from "../../lib/town.mjs";
+import { Asset, at, Block, poly, Texture } from "./scenery";
+import { Prop, roomTheme } from "./rooms";
 import WorkflowCanvas from "./WorkflowCanvas";
 import sw from "./bot/sw.png";
 import swAccent from "./bot/sw-accent.png";
@@ -12,23 +14,10 @@ import neAccent from "./bot/ne-accent.png";
 import nw from "./bot/nw.png";
 import nwAccent from "./bot/nw-accent.png";
 
-// Isometric block dungeon: a sleeping hall in the middle, one room or cave per worker, stepped trails between them.
-const TW = 48, TH = 24, LV = 14, SLAB = 18, WALL = 20, STEP_MS = 420;
-const at = (x, y, h = 0) => [(x - y) * TW / 2, (x + y) * TH / 2 - h];
+// Isometric block village: a sleeping hall in the middle, one room or grove per worker, boardwalks between them.
+// Heights are in pixels above ground; the landscape sits one level (LV) below the lowest floor.
+const LV = 14, SLAB = 18, WALL = 20, STEP_MS = 420, BASE = -LV - SLAB;
 const center = (x, y, z) => at(x + 0.5, y + 0.5, z * LV);
-const poly = (pts) => pts.map((q) => q.join(",")).join(" ");
-
-// A block standing at height z: base (x, y), w along x, d along y, h pixels tall.
-function Block({ x, y, w, d, h, z = 0, top, left, right, className }) {
-  const A = at(x, y, z + h), B = at(x + w, y, z + h), C = at(x + w, y + d, z + h), Dd = at(x, y + d, z + h);
-  return (
-    <g className={className}>
-      <polygon points={poly([at(x, y + d, z), at(x + w, y + d, z), C, Dd])} fill={left} />
-      <polygon points={poly([at(x + w, y, z), at(x + w, y + d, z), C, B])} fill={right} />
-      <polygon points={poly([A, B, C, Dd])} fill={top} />
-    </g>
-  );
-}
 const WOOD = { top: "#b97a45", left: "#8a552c", right: "#6e4222" };
 
 const ROOM_LABELS = {
@@ -40,13 +29,6 @@ const ROOM_LABELS = {
   "watchdog+report": "Operations Watch", noop: "Utility Hut", sleep: "Utility Hut", fail: "Retry Workshop",
 };
 const roomLabel = (kind = "") => ROOM_LABELS[kind] || kind.split("+").map((part) => part.replaceAll("_", " ")).join(" & ") || "Worker Hut";
-// Two themed props per room, picked by the first matching job kind.
-const ROOM_PROPS = [
-  ["research", "books", "lamp"], ["script", "books", "plant"], ["storyboard", "books", "lamp"], ["archiver", "crate", "barrel"],
-  ["assets", "plant", "crate"], ["animate", "plant", "lamp"], ["tts", "lamp", "barrel"], ["render", "crate", "lamp"],
-  ["publish", "crate", "books"], ["analytics", "books", "plant"], ["video_qa", "crate", "lamp"],
-];
-const roomProps = (kind = "") => ROOM_PROPS.find(([token]) => kind.includes(token))?.slice(1) || ["barrel", "plant"];
 // Every worker gets its own accent: golden-angle hues, the first one being the orange of the art.
 const ART_HUE = 32;
 const theme = (i) => { const hue = Math.round(ART_HUE + i * 137.5) % 360; return { hue, color: `hsl(${hue} 92% 54%)` }; };
@@ -78,31 +60,6 @@ export function mood(w) {
 export function dreamOf(w) {
   if (w.done_today > 0) return `✅ ${w.done_today} today`;
   if (w.done_total > 0) return `⭐ ${w.done_total} done`;
-  return null;
-}
-
-function Prop({ kind, x, y, z = 0 }) {
-  const [cx, cy] = at(x, y, z);
-  if (kind === "barrel") return (
-    <g transform={`translate(${cx},${cy})`}>
-      <rect x="-10" y="-20" width="20" height="21" rx="4" fill="#b8733f" /><rect x="-10" y="-14" width="20" height="3" fill="#7c4a24" />
-      <rect x="-10" y="-6" width="20" height="3" fill="#7c4a24" /><ellipse cx="0" cy="-20" rx="10" ry="4" fill="#d08a50" stroke="#7c4a24" strokeWidth="1.5" /></g>);
-  if (kind === "crate") return <Block x={x - 0.3} y={y - 0.3} w={0.6} d={0.6} h={18} z={z} top="#d9a066" left="#b8733f" right="#9a5c2e" />;
-  if (kind === "plant") return (
-    <g transform={`translate(${cx},${cy})`}>
-      <path d="M-7,-10 h14 l-3,12 h-8z" fill="#c97b4a" /><circle cx="-5" cy="-17" r="6" fill="#3f9f5a" /><circle cx="4" cy="-20" r="7" fill="#4fb46a" /><circle cx="0" cy="-27" r="5" fill="#5cc477" /></g>);
-  if (kind === "lamp") return (
-    <g transform={`translate(${cx},${cy})`}>
-      <ellipse cx="0" cy="0" rx="8" ry="3" fill="#7d583b" />
-      <path d="M0,-2 V-32 M-8,-32 H8 L5,-42 H-5Z" fill="#d79c42" stroke="#80552f" strokeWidth="1.5" />
-      <path d="M-4,-35 H4" stroke="#fff1b3" strokeWidth="2" />
-    </g>);
-  if (kind === "books") return (
-    <g>
-      <Block x={x - 0.24} y={y - 0.2} w={0.42} d={0.35} h={5} z={z} top="#d4ae68" left="#9b4b42" right="#713b37" />
-      <Block x={x - 0.18} y={y - 0.16} w={0.42} d={0.35} h={10} z={z + 5} top="#568b8c" left="#3c5960" right="#334950" />
-      <Block x={x - 0.12} y={y - 0.12} w={0.42} d={0.35} h={5} z={z + 15} top="#d6b57c" left="#805c3c" right="#64462f" />
-    </g>);
   return null;
 }
 
@@ -149,13 +106,32 @@ function Rubble({ kind, x, y, z, color }) {
   );
 }
 
+// A block of the landscape below the town.
+function ground(town, x, y) {
+  const { water, asset } = town.scenery.get(key(x, y)), n = hash(x, y), h = water ? -LV - 4 : -LV;
+  const shaded = (a, b) => town.cells.has(key(a, b)); // a floor behind casts onto this tile
+  const strip = (pts) => <polygon className="tx-shadow" points={poly(pts.map(([u, v]) => at(x + u, y + v, h)))} />;
+  return (
+    <g>
+      <Block x={x} y={y} w={1} d={1} h={h - BASE} z={BASE} cls={water ? "water" : n % 4 ? "grass" : "meadow"} />
+      <Texture kind={water ? "water" : "grass"} x={x} y={y} h={h} n={n} />
+      {shaded(x - 1, y) && strip([[0, 0], [0.35, 0], [0.35, 1], [0, 1]])}
+      {shaded(x, y - 1) && strip([[0, 0], [1, 0], [1, 0.35], [0, 0.35]])}
+      {asset && <Asset kind={asset} x={x} y={y} h={h} />}
+    </g>
+  );
+}
+
 // One floor block, with whatever stands on it: back walls, a door, a prop, a desk or a bed.
 function tile(town, x, y, owners) {
   const cell = town.cells.get(key(x, y)), h = cell.z * LV;
   const room = cell.room === "quarters" ? town.quarters : town.rooms[cell.room];
   const owner = owners[cell.room];
   const hue = owner?.hue ?? (cell.room === "quarters" ? 255 : 35);
-  const shade = (l) => `hsl(${hue} ${cell.room === null ? 12 : 28}% ${l}%)`;
+  const surface = cell.room === null ? "plank" : room.cave ? "grass" : owner?.floor || "stone";
+  // a rug in the owner's colour round the work spot
+  const rug = owner && Math.abs(x - room.spot[0]) <= 1 && Math.abs(y - room.spot[1]) <= 1 && !cell.blocked;
+  const n = hash(x, y);
   const quad = (a, b, from, to) => poly([at(...a, h + from), at(...b, h + from), at(...b, h + to), at(...a, h + to)]);
   // Back walls on built rooms only, open wherever a trail arrives; every few blocks gets an arched door.
   const wall = (a, b, nx, ny, light) => {
@@ -164,9 +140,14 @@ function tile(town, x, y, owners) {
     const point = (t, up) => at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, h + up);
     return (
       <>
-        <polygon points={quad(a, b, 0, WALL)} fill={shade(light)} />
-        <polygon points={quad(a, b, WALL, WALL + 3)} fill={shade(90)} />
-        {arch && <polygon points={poly([point(0.22, 0), point(0.22, 12), point(0.36, 16), point(0.5, 17), point(0.64, 16), point(0.78, 12), point(0.78, 0)])} fill="#8a5f3f" />}
+        <polygon points={quad(a, b, 0, WALL)} className={light} />
+        <polygon points={quad(a, b, WALL * 0.5, WALL * 0.5 + 0.8)} className="tx-mortar" />
+        <polygon points={quad(a, b, WALL, WALL + 3)} className="cap" />
+        {owner && !arch && Math.abs(x * 5 + y * 3) % 4 === 0 && (
+          <><polygon points={poly([point(0.2, 5), point(0.8, 5), point(0.8, 18), point(0.2, 18)])} className="poster" />
+            <text x={point(0.5, 8)[0]} y={point(0.5, 8)[1]} textAnchor="middle" fontSize="9">{owner.icon}</text></>
+        )}
+        {arch && <polygon points={poly([point(0.22, 0), point(0.22, 12), point(0.36, 16), point(0.5, 17), point(0.64, 16), point(0.78, 12), point(0.78, 0)])} className="door" />}
       </>
     );
   };
@@ -178,18 +159,35 @@ function tile(town, x, y, owners) {
   } else if (cell.prop === "crystal" || cell.prop === "rock") {
     item = <Rubble kind={cell.prop} x={x + 0.5} y={y + 0.5} z={h} color={owner.color} />;
   } else if (cell.prop) {
-    item = <Prop kind={owner.props[cell.prop === "a" ? 0 : 1]} x={x + 0.5} y={y + 0.5} z={h} />;
+    item = <Prop kind={owner.props[Number(cell.prop.slice(1))]} x={x} y={y} z={h} color={owner.color} busy={owner.busy} />;
   } else if (cell.bed != null) {
     item = <><Block x={x + 0.08} y={y + 0.08} w={0.84} d={0.84} h={3} z={h} top={owners[cell.bed].color} left="#8b5e3c" right="#6e482c" />
       <Block x={x + 0.14} y={y + 0.14} w={0.3} d={0.55} h={3} z={h + 3} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" /></>;
   }
   return (
-    <g>
-      <Block x={x} y={y} w={1} d={1} h={h + SLAB} z={-SLAB} top={shade((x * 7 + y * 3) % 5 === 0 ? 80 : 85)} left={shade(60)} right={shade(47)} />
-      {wall([x, y], [x, y + 1], x - 1, y, 64)}
-      {wall([x, y], [x + 1, y], x, y - 1, 73)}
+    <g style={{ "--h": hue }}>
+      <Block x={x} y={y} w={1} d={1} h={h - BASE} z={BASE} cls={surface === "grass" ? "grass" : cell.room === null ? "walk" : "floor"} />
+      <polygon className="tx-strata" points={poly([at(x, y + 1, h - 8), at(x + 1, y + 1, h - 8), at(x + 1, y, h - 8), at(x + 1, y, h - 11), at(x + 1, y + 1, h - 11), at(x, y + 1, h - 11)])} />
+      <Texture kind={surface} x={x} y={y} h={h} n={n} />
+      {rug && <polygon className="rug" points={poly([at(x, y, h), at(x + 1, y, h), at(x + 1, y + 1, h), at(x, y + 1, h)])} />}
+      {wall([x, y], [x, y + 1], x - 1, y, "wall-l")}
+      {wall([x, y], [x + 1, y], x, y - 1, "wall-r")}
       {item}
     </g>
+  );
+}
+
+// Placeholder platforms in roughly the town's footprint, shown until the first worker list arrives.
+const SKELETON = [[0, 0, 5], [-8, 3, 3], [3, -8, 3], [8, -2, 3], [-2, 8, 3], [-11, 11, 3], [11, -11, 3]];
+function TownSkeleton() {
+  return (
+    <svg className="skeleton" viewBox="-600 -240 1200 480" role="status" aria-label="Loading the worker town">
+      {[...SKELETON].sort((a, b) => a[0] + a[1] - b[0] - b[1]).map(([x, y, size], i) => (
+        <g key={i} style={{ animationDelay: `${i * 0.12}s` }}>
+          <Block x={x - size / 2} y={y - size / 2} w={size} d={size} h={16} cls="bone" />
+        </g>
+      ))}
+    </svg>
   );
 }
 
@@ -272,7 +270,7 @@ export default function Office() {
     const pos = here && town.cells.has(key(...here.pos)) ? here.pos : town.rooms[i].spot;
     const from = here && town.cells.has(key(...here.from)) ? here.from : pos;
     const moving = key(...pos) !== key(...from);
-    return { ...w, ...m, ...theme(i), role: totals.get(w.kind) > 1 ? `${label} #${ordinal}` : label, props: roomProps(w.kind || ""),
+    return { ...w, ...m, ...theme(i), role: totals.get(w.kind) > 1 ? `${label} #${ordinal}` : label, ...roomTheme(w.kind || ""),
       busy: BUSY.includes(m.mood), pos, from, moving, facing: here?.facing || "sw",
       z: town.cells.get(key(...pos)).z, fromZ: town.cells.get(key(...from)).z,
       dream: shouldReturnToQuarters(w) ? dreamOf(w) : null };
@@ -281,20 +279,23 @@ export default function Office() {
 
   // Floor tiles only change when a room's owner or busy state does, not on every hop.
   const looks = bots.map((b) => `${b.kind}:${b.busy}`).join("|");
-  const tiles = useMemo(() => [...town.cells.keys()].map((k) => {
-    const [x, y] = k.split(",").map(Number);
-    return { d: x + y, el: <g key={k}>{bots.length > 0 && tile(town, x, y, bots)}</g> };
-  }), [town, looks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tiles = useMemo(() => {
+    if (!bots.length) return [];
+    return [[town.cells, tile], [town.scenery, ground]].flatMap(([map, draw]) => [...map.keys()].map((k) => {
+      const [x, y] = k.split(",").map(Number);
+      return { d: x + y, el: <g key={k}>{draw(town, x, y, bots)}</g> };
+    }));
+  }, [town, looks]); // eslint-disable-line react-hooks/exhaustive-deps
   // Painter's order. A hopping bot sorts with the nearer of its two blocks so neither one covers it.
   const scene = [...tiles, ...bots.map((b) => ({
     d: Math.max(b.pos[0] + b.pos[1], b.from[0] + b.from[1]) + 0.5, el: <Bot key={b.name} b={b} onHover={setHover} />,
   }))].sort((a, b) => a.d - b.d);
 
   const q = town.quarters;
-  const corners = [...town.cells].map(([k, c]) => { const [x, y] = k.split(",").map(Number); return center(x, y, c.z); });
+  const corners = [...town.cells, ...town.scenery].map(([k, c]) => { const [x, y] = k.split(",").map(Number); return center(x, y, c.z ?? -1); });
   const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
-  const minX = Math.min(...xs) - 50, maxX = Math.max(...xs) + 50;
-  const minY = Math.min(...ys) - 80, maxY = Math.max(...ys) + 50;
+  const minX = Math.min(...xs) - 30, maxX = Math.max(...xs) + 30;
+  const minY = Math.min(...ys) - 70, maxY = Math.max(...ys) + SLAB + 20;
 
   const hb = bots.find((b) => b.name === hover);
   const tip = hb && (() => {
@@ -303,7 +304,7 @@ export default function Office() {
     const w = Math.max(hb.role.length * 6.6, l2.length * 5.7) + 20;
     return (
       <g pointerEvents="none" transform={`translate(${a},${b - 58})`}>
-        <rect x={-w / 2} y="-30" width={w} height="38" rx="8" fill="#fff" stroke="#e4e4e2" />
+        <rect x={-w / 2} y="-30" width={w} height="38" rx="8" className="tip-box" />
         <text x="0" y="-15" textAnchor="middle" className="tip1">{hb.role}</text>
         <text x="0" y="1" textAnchor="middle" className="tip2">{l2}</text>
       </g>
@@ -316,13 +317,15 @@ export default function Office() {
       {viewMode === "workflow" ? (
         <WorkflowCanvas workers={roster} jobs={data?.jobs || {}} queuedByKind={data?.queued_by_kind || {}} />
       ) : (
-        <div className="floor2">
-          <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="group" aria-label={`Isometric worker town: ${town.rooms.length} worker rooms, ${bots.filter((b) => b.busy).length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
-            {scene.map((item) => item.el)}
-            {bots.map((b, i) => <RoomSign key={b.name} room={town.rooms[i]} label={b.role} color={b.color} task={b.state === "working" ? JOB[b.job_kind] || b.job_kind : null} />)}
-            <RoomSign room={q} label="Sleeping quarters" color="#8b7bd8" />
-            {tip}
-          </svg>
+        <div className="floor2 town">
+          {roster.length ? (
+            <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="group" aria-label={`Isometric worker town: ${town.rooms.length} worker rooms, ${bots.filter((b) => b.busy).length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
+              {scene.map((item) => item.el)}
+              {bots.map((b, i) => <RoomSign key={b.name} room={town.rooms[i]} label={`${b.icon} ${b.role}`} color={b.color} task={b.state === "working" ? JOB[b.job_kind] || b.job_kind : null} />)}
+              <RoomSign room={q} label="Sleeping quarters" color="#8b7bd8" />
+              {tip}
+            </svg>
+          ) : data ? <p className="note">No workers have checked in yet.</p> : !error && <TownSkeleton />}
         </div>
       )}
       <div className="office-view-footer">
