@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 import accounts
 import style_registry
 from production import WORK, db, save_artifact, script_qa, set_status
+from render import LONG
 
 log = logging.getLogger("fphouse")
 ROOT = Path(os.environ.get("CURATED_DIR", "/curated"))   # the NAS curated/ folder; never created by us: it is a mount
@@ -265,6 +266,11 @@ def assign(c, uid, channel_id, actor):
     if not src.is_file() or sha256_file(src) != sha:
         raise Refused("the file in the Inbox is missing or has changed", 409)
 
+    if kind == "video":
+        floor = c.execute("SELECT (value->>'local_min_free_gb')::numeric FROM settings WHERE key='ops'").fetchone()[0]
+        if shutil.disk_usage(WORK if WORK.exists() else "/").free / 1e9 < float(floor):
+            raise Refused(f"the server has less than {floor} GB free: review or reject waiting videos first", 507)
+
     text = None
     if kind == "script":
         try:
@@ -284,8 +290,8 @@ def assign(c, uid, channel_id, actor):
                     (channel_id, title, f"curated {uid}".lower(), Jsonb({"passed": False, "curated": True}))).fetchone()[0]
     style = style if style in style_registry.find() else "vox-explainer"
     c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, voice_speed, status, storage_path, style, source) "
-              "VALUES (%s,%s,%s,'short-9x16','curated',1.0,%s,%s,%s,%s)",
-              (pid, channel_id, tid, "ingest" if kind == "video" else "storyboard",
+              "VALUES (%s,%s,%s,%s,'curated',1.0,%s,%s,%s,%s)",
+              (pid, channel_id, tid, LONG if kind == "video" else "short-9x16", "ingest" if kind == "video" else "storyboard",
                str(WORK / "projects" / f"{today:%Y}" / f"{today:%m}" / pid), style, kind))
     if text:
         save_artifact(c, pid, "script", "script/script-v{v}.txt", text,

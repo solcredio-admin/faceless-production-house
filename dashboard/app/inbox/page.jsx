@@ -15,7 +15,7 @@ export default async function InboxPage() {
     <main>
       <header className="masthead small">
         <h1>Curated uploads</h1>
-        <p className="lede">Your own video or script becomes a finished short. Pick its niche to start; it always comes back to you for review, never to the bot.</p>
+        <p className="lede">Your own video becomes a finished 16:9 long-form video, and a script becomes a short. Pick its niche to start; it always comes back to you for review, never to the bot.</p>
       </header>
       {error ? <p className="error">Couldn't reach the worker: {error}</p> : <Inbox items={items} niches={niches} />}
     </main>

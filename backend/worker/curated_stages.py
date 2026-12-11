@@ -13,7 +13,7 @@ from animate import bgr, clean, number_value, wrap_lines
 from curated import config, event, root, sha256_file
 from edit_decisions import ROOT as REPO, api_schema, sentence_ends
 from production import WORK, db, latest, save_artifact, set_status, style_for
-from render import ass_subtitles, ass_time, caption_groups, footage_filter, no_dashes, parse_qa, run, stock_clip
+from render import LONG, ass_subtitles, ass_time, caption_groups, footage_filter, frame, hook_time, no_dashes, parse_qa, run, stock_clip, thumbnail
 
 MARKER = "<!-- talking-head -->"
 LOW_LOGPROB, LOW_WORD = -1.0, 0.4
@@ -24,6 +24,14 @@ def source_of(pid):
     with db() as c:
         row = c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()
     return row[0] if row else None
+
+
+def format_of(c, pid):
+    return c.execute("SELECT format FROM productions WHERE id=%s", (pid,)).fetchone()[0]
+
+
+def max_broll(fmt):
+    return 12 if fmt == LONG else 4
 
 
 def info(c, pid):
@@ -58,10 +66,10 @@ def ingest(payload):
             if sha256_file(folder / "input") != sha:
                 raise RuntimeError(f"{name}: the file on the NAS changed since it was registered")
             try:
-                found = sandbox.call(folder, config(c)["max_seconds"])
+                found = sandbox.call(folder, config(c)["max_seconds"], landscape=format_of(c, pid) == LONG)
             except sandbox.Rejected as e:
                 raise RuntimeError(f"{name}: {e}")
-            keep = WORK / "curated" / pid  # shortcut: never cleaned up; remove after publish when the disk gets tight
+            keep = WORK / "curated" / pid  # removed by ops.clear_curated_work once published or rejected
             keep.mkdir(parents=True, exist_ok=True)
             for f in ("clean.mp4", "audio.wav"):
                 if (folder / f).is_symlink():
@@ -147,7 +155,8 @@ def storyboard_request(c, pid, previous_error=None):
     found = json.loads(latest(c, pid, "detect")[0].read_text())
     style = {k: v for k, v in style_registry.load(style_for(c, pid)).items() if k != "dir"}
     note = c.execute("SELECT notes FROM feedback WHERE production_id=%s AND decision='revise' ORDER BY created_at DESC LIMIT 1", (pid,)).fetchone()
-    payload = {"words": [[i, w["w"], round(w["s"], 2), round(w["e"], 2)] for i, w in enumerate(words)], **found, "style": style}
+    payload = {"words": [[i, w["w"], round(w["s"], 2), round(w["e"], 2)] for i, w in enumerate(words)], **found, "style": style,
+               "aspect": "16:9" if format_of(c, pid) == LONG else "9:16", "max_broll": max_broll(format_of(c, pid))}
     if note and note[0]:
         payload["owner_note"] = note[0]
     if previous_error:
@@ -258,14 +267,15 @@ def assets(payload):
     pid = payload["production_id"]
     with db() as c:
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
+        fmt = format_of(c, pid)
         category = c.execute("SELECT ch.strategy->>'pixabay_category' FROM productions p JOIN channels ch ON ch.id=p.channel_id "
                              "WHERE p.id=%s", (pid,)).fetchone()[0]
         used, picked, busy = set(), [], 3.0  # the speaker owns the first seconds
-        for n, b in enumerate(board["broll"][:4], 1):
+        for n, b in enumerate(board["broll"][:max_broll(fmt)], 1):
             if b["at_s"] < busy or b["at_s"] > board["duration_s"] - 1.5:
                 continue
             try:  # relevant_only: no matching footage means no B-roll, never a stand-in
-                clip = stock_clip(c, pid, {"scene": n, "asset_query": b["query"]}, used, 3.0, category, (), relevant_only=True)
+                clip = stock_clip(c, pid, {"scene": n, "asset_query": b["query"]}, used, 3.0, category, (), relevant_only=True, wide=fmt == LONG)
             except Exception as e:  # optional: a missing key or an outage must not stop the video
                 event(c, "pipeline", "production", pid, "broll_skipped", {**info(c, pid), "error": str(e)[:200]})
                 break
@@ -283,7 +293,7 @@ def assets(payload):
 def render_inputs(c, pid):
     from remote import file_ref
     board = json.loads(latest(c, pid, "storyboard")[0].read_text())
-    cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
+    cfg = frame(c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0], format_of(c, pid))
     brand = c.execute("SELECT ch.strategy->'brand' FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
     style = style_registry.load(style_for(c, pid))
     broll = [{**b, "file": file_ref(c, pid, b["kind"])} for b in json.loads(latest(c, pid, "broll")[0].read_text())]
@@ -343,8 +353,10 @@ def captions(inputs, headline=True):
     brand = {**(inputs["brand"] or {}), "accent": pal["accent"] if board["caption_style"] == "karaoke" else "#FFFFFF"}
     timed = [(w["w"], w["s"], w["e"]) for w in inputs["words"]]
     ass = ass_subtitles(caption_groups(timed, skip_hook=False), brand, cfg, emphasis=set(board["emphasis"]))
-    style = (f"Style: Head,{inputs['fonts']['display']},104,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,230,1\n"
-             f"Style: Call,{inputs['fonts']['display']},120,{bgr(pal['accent'])},&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,60,60,620,1\n")
+    wide = cfg["width"] > cfg["height"]
+    head_v, call_v, head_chars, call_chars = (60, 280, 36, 24) if wide else (230, 620, 18, 14)
+    style = (f"Style: Head,{inputs['fonts']['display']},104,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,8,60,60,{head_v},1\n"
+             f"Style: Call,{inputs['fonts']['display']},120,{bgr(pal['accent'])},&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,7,2,8,60,60,{call_v},1\n")
     ass = ass.replace("\n[Events]", style + "\n[Events]", 1)
     pop = r"{\fad(120,120)}"
 
@@ -359,13 +371,13 @@ def captions(inputs, headline=True):
         return ass
     hook = board["hook"]
     hook_end = min(hook["start"] + 3.5, board["duration_s"])
-    ass += f"Dialogue: 2,{ass_time(hook['start'])},{ass_time(hook_end)},Head,,0,0,0,,{pop}{lines(hook['text'], 18)}\n"
+    ass += f"Dialogue: 2,{ass_time(hook['start'])},{ass_time(hook_end)},Head,,0,0,0,,{pop}{lines(hook['text'], head_chars)}\n"
     busy = 0.0
     for x in board["callouts"]:
         if x["start"] < busy:
             continue
         busy = x["start"] + 1.8
-        ass += f"Dialogue: 2,{ass_time(x['start'])},{ass_time(min(busy, board['duration_s']))},Call,,0,0,0,,{pop}{lines(x['text'], 14)}\n"
+        ass += f"Dialogue: 2,{ass_time(x['start'])},{ass_time(min(busy, board['duration_s']))},Call,,0,0,0,,{pop}{lines(x['text'], call_chars)}\n"
     return ass
 
 
@@ -379,16 +391,20 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
     if fonts_dir:
         shutil.copytree(fonts_dir, work / "fonts", dirs_exist_ok=True)
         fonts = ":fontsdir=fonts"
-    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
-    graph, pads = [], ""
+    # One segment at a time: opening them all at once costs gigabytes on a 10 minute upload with hundreds of cuts.
+    names, clock = [], 0.0
     for i, (s, e) in enumerate(board["segments"]):
-        cmd += ["-ss", f"{s:.3f}", "-t", f"{e - s:.3f}", "-i", str(files["source"])]
-        graph.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}];[{i}:a]asetpts=PTS-STARTPTS,afade=t=in:d=0.015,"
-                     f"afade=t=out:st={max(e - s - 0.015, 0):.3f}:d=0.015[a{i}]")
-        pads += f"[v{i}][a{i}]"
-    n = len(board["segments"])
-    graph.append(f"{pads}concat=n={n}:v=1:a=1[cut][voice]")
-    video = "cut"
+        # frames are counted on the running clock, so rounding never adds up and captions stay in sync
+        frames, clock = round((clock + e - s) * fps) - round(clock * fps), clock + e - s
+        if frames < 1:
+            continue
+        names.append(f"cut{i:04d}.mov")
+        run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{s:.3f}", "-i", str(files["source"]), "-t", f"{frames / fps:.4f}",
+             "-af", f"afade=t=in:d=0.015,afade=t=out:st={max(e - s - 0.015, 0):.3f}:d=0.015,apad", "-frames:v", str(frames),
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "pcm_s16le", str(work / names[-1])], timeout=600)
+    (work / "cuts.txt").write_text("".join(f"file '{x}'\n" for x in names))
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "cuts.txt"]
+    graph, n, video = [], 1, "0:v"
     for j, b in enumerate(inputs["broll"]):
         cmd += ["-stream_loop", "-1", "-t", f"{b['dur']:.3f}", "-i", str(files[f"broll{j}"])]
         graph.append(f"[{n + j}:v]{footage_filter(files[f'broll{j}'], 2, W, H, fps)},setpts=PTS-STARTPTS+{b['at_s']:.3f}/TB[b{j}]")
@@ -399,7 +415,7 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
         graph.append(f"[{video}][{n + len(inputs['broll'])}:v]overlay=eof_action=pass:format=auto[motion]")
         video = "motion"
     graph.append(f"[{video}]ass=subs.ass{fonts},format=yuv420p[vout]")
-    graph.append("[voice]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=192000,alimiter=limit=0.794:level=disabled,aresample=48000[aout]")
+    graph.append("[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=192000,alimiter=limit=0.794:level=disabled,aresample=48000[aout]")
     out = work / "final.mp4"
     run(cmd + ["-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]", "-t", f"{total:.3f}", "-r", str(fps), *encoder_args,
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out.name], timeout=3600, cwd=work)
@@ -437,8 +453,9 @@ def warnings_for(m, cfg, source_meta):
         out.append(f"Dark or black frames for {m['max_black_s']} s")
     if (m["width"], m["height"]) != (cfg["width"], cfg["height"]):
         out.append(f"Odd size: {m['width']}x{m['height']}")
-    if source_meta and abs(source_meta["source_width"] / source_meta["source_height"] - 9 / 16) > 0.02:
-        out.append(f"The upload was {source_meta['source_width']}x{source_meta['source_height']}, not 9:16: it was centre-cropped")
+    wide = cfg["width"] > cfg["height"]
+    if source_meta and abs(source_meta["source_width"] / source_meta["source_height"] - cfg["width"] / cfg["height"]) > 0.02:
+        out.append(f"The upload was {source_meta['source_width']}x{source_meta['source_height']}, not {'16:9: black bars were added' if wide else '9:16: it was centre-cropped'}")
     if m["duration_s"] < 10:
         out.append(f"Short clip: {m['duration_s']} s")
     return out
@@ -447,7 +464,7 @@ def warnings_for(m, cfg, source_meta):
 def video_qa(payload):
     pid = payload["production_id"]
     with db() as c:
-        cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
+        cfg = frame(c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0], format_of(c, pid))
         mp4, _ = latest(c, pid, "render")
         name = info(c, pid)["file"]
         try:
@@ -469,6 +486,10 @@ def video_qa(payload):
                    json.dumps({"measurements": m, "checks": {"playable": True, "audio_present": True}, "warnings": warnings})))
         if warnings:
             event(c, "pipeline", "production", pid, "curated_warnings", {**info(c, pid), "warnings": warnings})
+        video_upload = c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "video"
+        at = json.loads(latest(c, pid, "storyboard")[0].read_text())["hook"]["start"] + 1.0 if video_upload else hook_time(
+            json.loads(latest(c, pid, "words")[0].read_text()))
+        thumbnail(c, pid, at, 1280 if format_of(c, pid) == LONG else 720)
         advance(c, pid, "metadata", warnings=len(warnings))
         return {"production_id": pid, "warnings": warnings}
 
@@ -494,7 +515,8 @@ def metadata(payload):
         hook = sentences[0]
         if source == "video":
             hook = json.loads(latest(c, pid, "storyboard")[0].read_text())["hook"]["text"]
-        tags = list(dict.fromkeys(["#" + re.sub(r"[^A-Za-z0-9]", "", slug), "#shorts"]))
+        long = format_of(c, pid) == LONG
+        tags = list(dict.fromkeys(["#" + re.sub(r"[^A-Za-z0-9]", "", slug), *([] if long else ["#shorts"])]))
         creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id "
                                             "WHERE pa.production_id=%s", (pid,))]
         lines = [no_dashes(" ".join(sentences[:2]))]
@@ -504,7 +526,7 @@ def metadata(payload):
             lines.append("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ".")
         title = short_title(hook)
         meta = {"title": title, "title_options": [title], "description": "\n\n".join([*lines, " ".join(tags)]), "hashtags": tags,
-                "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name, "generated": True}
+                "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name, "generated": True, "format": LONG if long else "short-9x16"}
         save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)
         advance(c, pid, "staging", title=title)
         return {"production_id": pid, "title": title}

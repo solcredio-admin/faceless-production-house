@@ -46,3 +46,13 @@ class Cues(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JoinNumbers(unittest.TestCase):
+    def test_whisper_split_figures_match_the_script_again(self):
+        from speech import join_numbers
+        asr = [(w, i, i + 1) for i, w in enumerate(["Ash", "fell", "1", ",000", "km,", "50", "%", "in", "1", ",471."])]
+        joined = join_numbers(asr)
+        self.assertEqual([w for w, _, _ in joined], ["Ash", "fell", "1,000", "km,", "50%", "in", "1,471."])
+        self.assertEqual(joined[2][1:], (2, 4))  # the joined figure keeps both timings
+        self.assertEqual(match_ratio(["Ash", "fell", "1,000", "km,", "50%", "in", "1471."], joined), 1.0)

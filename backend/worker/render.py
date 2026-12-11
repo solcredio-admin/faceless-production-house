@@ -6,7 +6,7 @@ render:   FFmpeg. Full-frame stock footage cropped to 9:16, scene timing from re
 video_qa: ffprobe + ebur128 + blackdetect + freezedetect against settings.render.qa. Failures never reach review.
 metadata: title options (local LLM), description with source attribution, hashtags; then Telegram preview.
 """
-import json, os, re, subprocess
+import json, logging, os, re, subprocess
 from pathlib import Path
 
 import tempfile
@@ -47,7 +47,7 @@ def relevance(query, tags):
     return sum(1 for w in q if any(same(w, x) for x in t)) / len(q) if q else 0.0
 
 
-def pick_clip(hits, used, min_s, query="", min_relevance=0.5):
+def pick_clip(hits, used, min_s, query="", min_relevance=0.5, wide=False):
     """Choose a strong tag match first; the caller falls back to nearest footage if none qualifies."""
     ok = [h for h in hits if h["id"] not in used and h.get("duration", 0) >= min_s * 0.6
           and (not query or relevance(query, h.get("tags", "")) >= min_relevance)]
@@ -56,7 +56,7 @@ def pick_clip(hits, used, min_s, query="", min_relevance=0.5):
     def size(h):
         v = h["videos"].get("medium") or {}
         return v.get("width") or 1, v.get("height") or 1
-    return max(ok, key=lambda h: (relevance(query, h.get("tags", "")) if query else 0, size(h)[1] / size(h)[0], min(size(h)[1], 1920)))
+    return max(ok, key=lambda h: (relevance(query, h.get("tags", "")) if query else 0, size(h)[0] / size(h)[1] if wide else size(h)[1] / size(h)[0], min(size(h)[1], 1920)))
 
 
 def nearest_clip(hits, used, min_s, queries):
@@ -130,7 +130,7 @@ def stock_queries(scene, fallback_terms=()):
     return candidates
 
 
-def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=(), relevant_only=False):
+def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=(), relevant_only=False, wide=False):
     """Search Pixabay, then use the nearest eligible clip if no exact match exists (unless relevant_only)."""
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
@@ -143,7 +143,7 @@ def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=(), relevant
     fallback_hits, selected, query = [], None, scene_queries[0] if scene_queries else ""
     for q in scene_queries:
         hits = pixabay_search(c, key, q, category if q == primary_query else None).get("hits", [])
-        selected = pick_clip(hits, used, dur, q)
+        selected = pick_clip(hits, used, dur, q, wide=wide)
         if selected:
             query = q
             break
@@ -273,6 +273,14 @@ def scene_clip(clips, scene_number):
     if not clip:
         raise RuntimeError(f"Scene {scene_number} has no selected stock footage.")
     return clip
+
+
+LONG = "long-16x9"   # curated video uploads: landscape long-form
+
+
+def frame(cfg, fmt):
+    """Render settings for a production's format. Shorts use settings.render as it is."""
+    return {**cfg, "width": 1920, "height": 1080, "subtitle_margin_v": 90} if fmt == LONG else cfg
 
 
 def footage_filter(clip, scene_number, W, H, fps):
@@ -446,11 +454,36 @@ def video_qa(payload):
         if not ok:
             c.commit()
             raise RuntimeError(f"media QA failed: {[k for k, v in checks.items() if not v]} {m}")
+        try:
+            at = hook_time(json.loads(latest(c, pid, "words")[0].read_text()))
+        except RuntimeError:
+            at = 1.5
+        thumbnail(c, pid, at, 720)
         set_status(c, pid, "metadata", {"qa_score": score})
         return {"production_id": pid, "passed": True, **m}
 
 
 # ---------- metadata ----------
+
+def hook_time(words):
+    """When the whole opening sentence is on screen: just after its last word. Pure."""
+    return next((w["e"] for w in words if re.search(r"[.!?]$", w["w"])), 1.0) + 0.1
+
+
+def thumbnail(c, pid, at_s, width):
+    """A frame of the finished video with the hook on it. Optional: a failure never holds a video back."""
+    try:
+        mp4, _ = latest(c, pid, "render")
+        sha = c.execute("SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "thumb.png"
+            run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{at_s:.2f}", "-i", str(mp4), "-frames:v", "1",
+                 "-vf", f"scale={width}:-2", str(out)], timeout=60)
+            save_artifact(c, pid, "thumbnail", "assets/thumbnail-v{v}.png", out.read_bytes(), {"at_s": round(at_s, 2), "render_sha256": sha})
+    except Exception as e:
+        logging.getLogger("fphouse").warning("%s: no thumbnail: %s", pid, e)
+
+
 
 def no_dashes(text):
     """Owner rule: no em/en dashes in titles. A joined en dash (1914\u20131918) becomes a hyphen, any other a comma."""
@@ -530,8 +563,12 @@ def notify_review(c, pid, meta):
     if not (tok and chat):
         return
     mp4, _ = latest(c, pid, "render")
-    cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
-    source = c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0]
+    source, fmt = c.execute("SELECT source, format FROM productions WHERE id=%s", (pid,)).fetchone()
+    cfg = frame(c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0], fmt)
+    if mp4.stat().st_size > 49_000_000:
+        url = os.environ.get("DASHBOARD_URL", "https://fphouse.ts.solcredio.net")
+        telegram(f"Ready for review{'' if source == 'auto' else ' (curated)'}: {pid}\n{meta['channel']}\n\n{meta['title']}\n\nReview: {url}/review/{pid}")
+        return
     dur = (c.execute("SELECT checks->'measurements'->>'duration_s' FROM qa_reports WHERE production_id=%s ORDER BY id DESC LIMIT 1",
                      (pid,)).fetchone() or [0])[0] or 0
     thumb = mp4.with_suffix(".thumb.jpg")

@@ -9,7 +9,9 @@ services:
     environment:
       WORKER_URL: http://worker:8000                # private network; the token never reaches browsers
       WORKER_TOKEN: ${WORKER_TOKEN}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-}   # shown on /privacy and /terms
       MEDIA_URL: http://media:8080                  # videos stream through the dashboard after a session check
+      SITE_URL: https://fphouse.solcredio.net       # where platform sign-ins return to
       PUBLIC_HOST: review.solcredio.net             # on this host only review pages exist (see proxy.js)
     ports:
       - 127.0.0.1:3022:3000                         # Traefik (tailnet admin access)
@@ -50,19 +52,20 @@ services:
     environment:
       DATABASE_URL: postgresql://fphouse:${POSTGRES_PASSWORD}@db:5432/fphouse
       WORKER_TOKEN: ${WORKER_TOKEN:?set in .env}
-      WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1,research:1,topic_qa:1,start_production:1,assets:1,animate:1,playback_check:1,schedule+publish+verify:1,script:2,storyboard:1,tts+subtitles:1,render:1,video_qa+metadata+bot_review:1,analytics+portfolio:1,watchdog+report:1}
+      WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1,research:1,topic_qa:1,start_production:1,assets:1,animate:1,playback_check:1,schedule+publish+verify:1,script:1,storyboard:1,tts+subtitles:1,render:1,video_qa+metadata+bot_review:1,analytics+portfolio:1,watchdog+report:1}
       WORKER_HOST: emeruth
       CURATED_DIR: /nas-curated/curated
       REMOTE_KINDS: ${REMOTE_KINDS:-}            # 'render' hands rendering to the Mac worker (worker/mac)
       REMOTE_FALLBACK_MIN: ${REMOTE_FALLBACK_MIN:-15}   # Mac away this long: render here instead (0 = never)
       DASHBOARD_URL: https://review.solcredio.net   # review links (Telegram)
-      ADMIN_URL: https://fphouse.ts.solcredio.net   # watchdog/report links (tailnet)
+      ADMIN_URL: https://fphouse.solcredio.net      # watchdog/report links and the platform sign-in redirect URI
       HF_HOME: /models/hf                         # model cache must be writable; the rest of the FS is read-only
       XDG_CACHE_HOME: /tmp                        # fontconfig cache
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}       # optional: measures topic competition
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # only used when settings.content.script_llm is 'claude'
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
       YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}

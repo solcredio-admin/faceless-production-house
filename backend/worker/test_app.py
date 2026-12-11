@@ -73,6 +73,10 @@ class ReworkTargetTest(unittest.TestCase):
         self.assertEqual(app.rework_target("assets", 0), "storyboard")
         self.assertEqual(app.rework_target("script", 2), "scripting")
 
+    def test_bad_frames_get_new_footage_not_new_narration(self):
+        self.assertEqual(app.rework_target("video_qa", 0, "media QA failed: ['no_black_frames'] {}"), "storyboard")
+        self.assertEqual(app.rework_target("video_qa", 0, "media QA failed: ['loudness'] {'max_freeze_s': 0}"), "tts")
+
     def test_gives_up_after_max_reworks_so_the_slot_frees(self):
         self.assertEqual(app.rework_target("video_qa", app.MAX_REWORKS), "failed")
 

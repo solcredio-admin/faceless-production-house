@@ -27,7 +27,7 @@ def run(cmd, timeout):
     return p
 
 
-def ingest(folder, max_seconds):
+def ingest(folder, max_seconds, landscape=False):
     src = folder / "input"
     probe = json.loads(run(["ffprobe", "-v", "error", *SAFE_IN, "-show_streams", "-show_format", "-of", "json", str(src)], 60).stdout)
     video = next((s for s in probe["streams"] if s["codec_type"] == "video"), None)
@@ -42,9 +42,11 @@ def ingest(folder, max_seconds):
         raise Rejected(f"too long: {duration:.0f} s, the limit is {max_seconds} s")
     turned = any(abs(int(d.get("rotation", 0))) % 180 == 90 for d in video.get("side_data_list", []))
     width, height = (video["height"], video["width"]) if turned else (video["width"], video["height"])
-    # A clean, constant-frame-rate 9:16 copy: every later step reads this, never the upload.
+    # A clean, constant-frame-rate copy: every later step reads this, never the upload.
+    fit = (f"scale={H}:{W}:force_original_aspect_ratio=decrease,pad={H}:{W}:(ow-iw)/2:(oh-ih)/2" if landscape
+           else f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}")
     run(["ffmpeg", "-y", "-loglevel", "error", *SAFE_IN, "-i", str(src), "-map", "0:v:0", "-map", "0:a:0", "-t", str(max_seconds),
-         "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={FPS},setsar=1,format=yuv420p",
+         "-vf", f"{fit},fps={FPS},setsar=1,format=yuv420p",
          "-af", f"{LOUDNORM},aresample=48000", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-maxrate", "12M",
          "-bufsize", "24M", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(folder / "clean.mp4")], 1500)
     run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(folder / "clean.mp4"), "-vn", "-ac", "1", "-ar", "16000", str(folder / "audio.wav")], 300)
@@ -60,15 +62,15 @@ def handle(folder):
     """Run one request. Errors become part of the response: the sandbox itself never dies on a bad file."""
     try:
         req = json.loads((folder / "request.json").read_text())
-        return {"ok": True, **ingest(folder, int(req["max_seconds"]))}
+        return {"ok": True, **ingest(folder, int(req["max_seconds"]), req.get("landscape") is True)}
     except Exception as e:
         return {"ok": False, "error": str(e)[:600]}
 
 
-def call(folder, max_seconds, wait_s=1800):
+def call(folder, max_seconds, wait_s=1800, landscape=False):
     """Worker side: ask for `folder`/input to be ingested and wait for the answer."""
     (folder / "response.json").unlink(missing_ok=True)
-    (folder / "request.json").write_text(json.dumps({"max_seconds": max_seconds}))
+    (folder / "request.json").write_text(json.dumps({"max_seconds": max_seconds, "landscape": landscape}))
     if os.environ.get("SANDBOX_INLINE") == "1":
         answer = handle(folder)
     else:

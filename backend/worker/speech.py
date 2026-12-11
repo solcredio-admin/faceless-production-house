@@ -45,6 +45,17 @@ def _key(w):
     return re.sub(r"[^a-z0-9']", "", w.lower().replace("\u2019", "'").replace("\u2018", "'")).strip("'")
 
 
+def join_numbers(asr_words):
+    """Whisper returns "1,000" as "1" + ",000" and "50%" as "50" + "%": rejoin them so figures match the script."""
+    out = []
+    for w, s, e in asr_words:
+        if out and re.match(r"[,.]\d|%$", w) and re.search(r"\d$", out[-1][0]):
+            out[-1] = (out[-1][0] + w, out[-1][1], e)
+        else:
+            out.append((w, s, e))
+    return out
+
+
 def align(script_words, asr_words, audio_end=None):
     """Display words keep their punctuation; matching uses sub-tokens split on dashes ("eclipses—long")."""
     owner, subs = [], []
@@ -140,6 +151,7 @@ def subtitles(payload):
         model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=5, download_root=f"{MODELS}/hf")
         segs, info = model.transcribe(audio16, word_timestamps=True, vad_filter=False)
         asr = [(w.word.strip(), float(w.start), float(w.end)) for s in segs for w in s.words]  # plain floats: numpy types break JSON
+        asr = join_numbers(asr)
         script_words = script_text.split()
         audio_s = len(audio) / sr
         timed = align(script_words, asr, audio_end=audio_s)  # keeps the script's own words and punctuation for display

@@ -9,9 +9,9 @@
       "status": "todo"
     },
     {
-      "title": "Create the publishing accounts",
-      "detail": "YouTube is connected for CH01 to CH03. CH04 still needs its channel connected on the Accounts page.",
-      "status": "done"
+      "title": "Reconnect YouTube",
+      "detail": "The CH01 to CH03 sign-ins have expired or been revoked, so publishing and analytics are stopped. Set the Google OAuth consent screen to In production, then reconnect CH01 to CH04 on the Accounts page.",
+      "status": "todo"
     },
     {
       "title": "Allow a contact in research requests?",
@@ -144,8 +144,8 @@
         },
         {
           "title": "Connect the existing n8n to the worker API",
-          "status": "doing",
-          "note": "n8n reaches the worker API. Its workflows get built with the first real jobs in Phase 3."
+          "status": "done",
+          "note": "n8n's daily 06:00 run (WF-001) calls the worker API."
         },
         {
           "title": "Error notifications to Telegram (WF-024)",
@@ -172,7 +172,7 @@
         {
           "title": "YouTube search and competitor data",
           "status": "blocked",
-          "note": "Waiting on a YouTube Data API key. Competition is scored as 'not measured' (neutral) until then."
+          "note": "Built: competition is measured from YouTube's top recent videos, 80 topics a day. Switches on when YOUTUBE_API_KEY is added to emeruth's .env; until then it stays neutral."
         },
         {
           "title": "Deterministic topic scoring with configurable weights",
@@ -201,8 +201,8 @@
         },
         {
           "title": "Topic approval screen",
-          "status": "todo",
-          "note": "Moves into the approval center (Phase 6). Until then the pipeline only uses topics scoring 70+ that passed QA, and every finished video still needs your approval."
+          "status": "done",
+          "note": "Topics page: approve to produce first, reject to never produce. An optional switch produces only approved topics."
         },
         {
           "title": "Refine Phase 3 against the built system",
@@ -253,12 +253,13 @@
         },
         {
           "title": "Licensed asset collection with attribution records",
-          "status": "blocked",
-          "note": "Needs Pexels and Pixabay API keys. Moves into Phase 5."
+          "status": "done",
+          "note": "Pixabay footage with a licence record per clip and credits in the description."
         },
         {
-          "title": "Long-form 16:9 script format",
-          "status": "todo"
+          "title": "Long-form 16:9 format",
+          "status": "done",
+          "note": "Long-form is your own uploaded video: 1920x1080, up to 10 minutes. Uploaded scripts and automatic videos stay 9:16 shorts."
         }
       ]
     },
@@ -314,7 +315,8 @@
         },
         {
           "title": "Thumbnail generation",
-          "status": "todo"
+          "status": "done",
+          "note": "A frame with the hook on it, shown on the review page and sent with the upload. A refused thumbnail never fails an upload."
         }
       ]
     },
@@ -341,7 +343,7 @@
         {
           "title": "YouTube adapter",
           "status": "blocked",
-          "note": "Built (resumable upload, privacy, synthetic-media flag, status check). Needs the Google Cloud OAuth client and a token per channel; see docs/ACCOUNTS.md."
+          "note": "Uploaded 16 videos, but the CH01 to CH03 sign-ins have expired or been revoked. Set the Google consent screen to In production, then reconnect on the Accounts page."
         },
         {
           "title": "TikTok, Instagram and Facebook adapters",
@@ -398,7 +400,7 @@
         {
           "title": "First real analytics",
           "status": "blocked",
-          "note": "Waiting on the publishing accounts. Nothing is estimated or invented until real data arrives."
+          "note": "Waiting for the YouTube channels to be reconnected. Collection resumes by itself."
         }
       ]
     },

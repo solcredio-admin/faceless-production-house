@@ -21,6 +21,7 @@ export default async function RootLayout({ children }) {
             {user && <NavLink href="/review">Review</NavLink>}
             {admin && <NavLink href="/inbox">Upload</NavLink>}
             {admin && <NavLink href="/niches">Niches</NavLink>}
+            {admin && <NavLink href="/topics">Topics</NavLink>}
             {admin && <NavLink href="/portfolio">Portfolio</NavLink>}
             {admin && <NavLink href="/accounts">Accounts</NavLink>}
             {admin && <NavLink href="/reports">Reports</NavLink>}
@@ -36,7 +37,7 @@ export default async function RootLayout({ children }) {
         <div id="content">{children}</div>
         <footer className="foot">
           <span>Faceless video studio, run by bots</span>
-          <span>Self-hosted, CPU only</span>
+          <span><Link href="/privacy">Privacy</Link> · <Link href="/terms">Terms</Link></span>
         </footer>
       </body>
     </html>

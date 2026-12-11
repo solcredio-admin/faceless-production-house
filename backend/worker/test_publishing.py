@@ -68,6 +68,8 @@ class PublishNotifications(unittest.TestCase):
                     return mock.Mock(fetchone=mock.Mock(return_value=row))
                 if query.startswith("SELECT DISTINCT ON"):
                     return mock.Mock(fetchall=mock.Mock(return_value=[("render", "render"), ("metadata", "metadata")]))
+                if query.startswith("SELECT path FROM artifacts"):
+                    return mock.Mock(fetchone=mock.Mock(return_value=None))
                 if query.startswith("SELECT value FROM settings"):
                     return mock.Mock(fetchone=mock.Mock(return_value=({"youtube": {"privacy": "private"}},)))
                 return mock.Mock()
@@ -111,3 +113,26 @@ class PublishNotifications(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignedOut(unittest.TestCase):
+    def test_expired_token_says_to_reconnect(self):
+        import io, json, tempfile, urllib.error
+        from unittest import mock
+        import publishing
+        err = urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(b'{"error":"invalid_grant"}'))
+        with tempfile.TemporaryDirectory() as d:
+            open(f"{d}/youtube-X.json", "w").write(json.dumps({"refresh_token": "t"}))
+            with mock.patch.object(publishing, "SECRETS", d), mock.patch("accounts.app_keys", return_value={"client_id": "a", "client_secret": "b"}), \
+                    mock.patch.object(publishing, "_json", side_effect=err):
+                with self.assertRaisesRegex(publishing.NotConfigured, "reconnect"):
+                    publishing.YouTube().token({"credential_ref": "youtube-X"})
+
+
+class Thumbnail(unittest.TestCase):
+    def test_a_refused_thumbnail_never_fails_the_upload(self):
+        from unittest import mock
+        import publishing
+        with mock.patch.object(publishing.subprocess, "run", side_effect=OSError("no ffmpeg")):
+            self.assertEqual(publishing.YouTube().set_thumbnail("t", "v", "/x.png"), "skipped: OSError")
+        self.assertEqual(publishing.YouTube().set_thumbnail("t", "v", None), "none")

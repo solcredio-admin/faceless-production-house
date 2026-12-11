@@ -1,6 +1,7 @@
 # Curated uploads and niches
 
-Your own video (.mp4, .mov) or script (.txt) becomes a short. It always goes to human review, never to the review bot.
+Your own video (.mp4, .mov, up to 10 minutes and 1 GB) becomes a 1920x1080 long-form video; a script (.txt) becomes a
+9:16 short. An upload that is not 16:9 gets black bars, never a crop. It always goes to human review, never to the review bot.
 
 ## Flow
 
