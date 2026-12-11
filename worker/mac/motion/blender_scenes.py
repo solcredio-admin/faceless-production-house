@@ -10,9 +10,14 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import looks
+
 job = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 plan = job["plan"]
 FPS, PAL = plan["fps"], plan["palette"]
+LOOK = plan.get("look", "3d")  # 3d: lit sets; flat: cut-outs; blocks: bold vox graphics; marker: stick figure
 TAU = math.tau
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -44,6 +49,7 @@ def material(color, glow=0.0):
         if glow:
             shader.inputs["Emission Color"].default_value = linear(color)
             shader.inputs["Emission Strength"].default_value = glow
+        m.diffuse_color = linear(color)  # what the flat looks draw
         MATS[key] = m
     return MATS[key]
 
@@ -318,10 +324,17 @@ def tunnel(s, rng):
 BUILD = {"globe": globe, "city": city, "coins": coins, "rocket": rocket, "clock": clock, "water": water,
          "mountains": mountains, "trees": trees, "people": people, "orbit": orbits, "blocks": blocks, "tunnel": tunnel}
 
+ROLES = {"text": TEXT, "accent": ACCENT, "secondary": SECOND, "dots": mix(BG, TEXT, 0.22)}
 sets = []
 for i, sc in enumerate(plan["scenes"]):
     s = Set(f"s{i}")
-    BUILD[sc.get("subject", "orbit")](s, random.Random(f"{sc.get('subject')}-{i}"))
+    subject, rng = sc.get("subject", "orbit"), random.Random(f"{sc.get('subject')}-{i}")
+    if LOOK == "marker":
+        looks.marker(s, subject, rng, lambda role: material(ROLES[role]))
+    else:
+        BUILD[subject](s, rng)
+        if LOOK == "blocks":
+            looks.blocks_backdrop(s, rng, lambda kind, role, at, size, move: s.add(kind, ROLES[role], at, size, move=move))
     sets.append(s)
 
 world = bpy.data.worlds.new("w")
@@ -353,14 +366,32 @@ def aim(move, u):
         dist = 16 + 5 * u
     elif move in ("pan-left", "pan-right"):
         yaw = (0.3 - 0.6 * u) * (1 if move == "pan-left" else -1)
+    if LOOK != "3d":
+        slide = {"pan-left": 0.8, "pan-right": -0.8}.get(move, 0.0) * (0.5 - u)
+        cam.data.ortho_scale = 19.2 * (1 - 0.07 * u)  # always drifting: a still frame fails the freeze check
+        if LOOK == "marker":
+            cam.location, cam.rotation_euler = (slide, -30, 0), (math.pi / 2, 0, 0)
+        else:  # a slight look down, so floors read as ground
+            cam.location = (slide, -30, 3.0 + 30 * math.tan(0.16))
+            cam.rotation_euler = (math.pi / 2 - 0.16, 0, 0)
+        return
     target = Vector((0, 0.5, 3.6))
     cam.location = (dist * math.sin(yaw), -dist * math.cos(yaw), height)
     cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
 
 
 r = scene.render
-r.engine = "BLENDER_EEVEE"
-scene.eevee.taa_render_samples = job["samples"]
+if LOOK == "3d":
+    r.engine = "BLENDER_EEVEE"
+    scene.eevee.taa_render_samples = job["samples"]
+else:  # flat colour, straight-on: no lights, no perspective
+    r.engine = "BLENDER_WORKBENCH"
+    shading = scene.display.shading
+    shading.light, shading.color_type, shading.background_type = "FLAT", "MATERIAL", "WORLD"
+    world.color = linear(BG)[:3]
+    if LOOK == "flat":
+        shading.show_object_outline, shading.object_outline_color = True, linear(TEXT)[:3]
+    cam.data.type, cam.data.ortho_scale = "ORTHO", 19.2
 scene.view_settings.view_transform = "Standard"
 r.resolution_x, r.resolution_y, r.resolution_percentage = plan["width"], plan["height"], job["scale"]
 r.image_settings.file_format, r.image_settings.quality = "JPEG", 92

@@ -160,9 +160,19 @@ the VM and use no Claude. Acceptance tests: `docs/ACCEPTANCE.md`.
 
 ## Blender-only visuals
 
-`settings.render.visuals = "blender"` replaces stock footage with 3D scenes the Mac draws from primitives
-(globe, city, coins, rocket, clock, water, mountains, trees, people, three abstract sets), picked from the words in
-each scene (`backend/worker/subjects.py`). The server never renders these: with the Mac off or its dashboard switch
-off, they wait. Update the Mac checkout the worker runs from **before** switching it on.
+`settings.render.visuals = "blender"` replaces stock footage with scenes the Mac draws in Blender for every
+production that has a style. Each style's `look` (style.json) decides how:
+
+| style | look |
+|---|---|
+| blender-3d | lit 3D sets |
+| flat-2d | flat cut-outs with outlines |
+| vox-explainer | flat colour with bold bars and a dot grid |
+| stick-figure | marker drawings that draw themselves, with a stick presenter |
+
+Subjects (globe, city, coins, rocket, clock, water, mountains, trees, people, three abstract ones) are picked from
+the words in each scene (`backend/worker/subjects.py`). Productions without a style keep using stock footage.
+The server never renders Blender scenes: with the Mac off or its dashboard switch off, they wait. Update the Mac
+checkout the worker runs from **before** switching it on.
 
     UPDATE settings SET value = value || '{"visuals": "blender"}' WHERE key='render';

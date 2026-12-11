@@ -49,6 +49,13 @@ def style_for(c, pid):
                      "JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
 
 
+def draws_with_blender(c, pid):
+    """True when Blender draws the whole frame: render.visuals is 'blender' and the production has a style."""
+    return c.execute("SELECT s.value->>'visuals' = 'blender' AND coalesce(p.style, ch.strategy->>'style') IS NOT NULL "
+                     "FROM settings s, productions p JOIN channels ch ON ch.id=p.channel_id WHERE s.key='render' AND p.id=%s",
+                     (pid,)).fetchone()[0] is True
+
+
 def set_status(c, pid, status, detail=None):
     c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (status, pid))
     c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('pipeline','production',%s,%s,%s)",

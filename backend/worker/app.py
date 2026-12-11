@@ -125,7 +125,8 @@ def claim(name, kind, host=None):
             "WHERE id=(SELECT id FROM jobs WHERE status='queued' AND kind = ANY(%s) AND run_after<=now() "
             # only the Mac has Blender: while visuals are 'blender' the server leaves auto renders queued for it
             "AND (%s::text IS NOT NULL OR kind<>'render' OR NOT EXISTS (SELECT 1 FROM settings s, productions p WHERE s.key='render' "
-            "AND s.value->>'visuals'='blender' AND p.id=jobs.payload->>'production_id' AND p.source='auto')) "
+            "AND s.value->>'visuals'='blender' AND p.id=jobs.payload->>'production_id' AND p.source='auto' "
+            "AND coalesce(p.style, (SELECT strategy->>'style' FROM channels WHERE id=p.channel_id)) IS NOT NULL)) "
             "ORDER BY priority, id FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"), host)).fetchone()
         if row:

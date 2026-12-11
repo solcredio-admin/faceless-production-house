@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 import curated_stages
 import subjects
 from motion_plan import build_plan
-from production import latest, save_artifact, set_status, style_for
+from production import draws_with_blender, latest, save_artifact, set_status, style_for
 
 MAX_UPLOAD = 800 * 1024 * 1024   # 10 min of 1080p at the 8 Mbit/s cap
 
@@ -44,7 +44,7 @@ def render_inputs(c, pid):
     board = json.loads(latest(c, pid, "storyboard")[0].read_text())
     words = json.loads(latest(c, pid, "words")[0].read_text())
     audio_s = float(latest(c, pid, "narration")[1]["duration_s"])
-    blender = cfg.get("visuals") == "blender"
+    blender = draws_with_blender(c, pid)
     footage = []
     for scene in [] if blender else board["scenes"]:
         ref = file_ref(c, pid, f"scene{scene['scene']:02d}_video")

@@ -52,7 +52,7 @@ def build_plan(style_id, board, words, audio_s):
             else:
                 busy = round(at + 1.8, 3)
                 callouts.append({"start": at, "end": round(min(at + 1.6, scene_end), 3), "text": clean(w.strip(".,;:!?").upper())})
-    plan = {"version": 1, "style": style_id, "width": WIDTH, "height": HEIGHT, "fps": FPS,
+    plan = {"version": 1, "style": style_id, "look": style.get("look", "3d"), "width": WIDTH, "height": HEIGHT, "fps": FPS,
             "duration_s": round(audio_s, 3), "engine": style["render_engine"], "palette": style["palette"],
             "fonts": style["fonts"], "block_highlight": "block-highlight" in style["text_animations"],
             "scenes": out_scenes, "text": text, "counters": counters, "callouts": callouts}

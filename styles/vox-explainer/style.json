@@ -33,6 +33,7 @@
   "vfx": [
     "flat-blocks"
   ],
+  "look": "blocks",
   "sfx_pack": "punchy-clicks",
   "voiceover": {
     "engine": "kokoro",

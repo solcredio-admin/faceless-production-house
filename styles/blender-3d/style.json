@@ -32,6 +32,7 @@
     "depth-of-field",
     "soft-glow"
   ],
+  "look": "3d",
   "sfx_pack": "deep-whooshes",
   "voiceover": {
     "engine": "kokoro",

@@ -32,6 +32,7 @@
     "parallax",
     "paper-grain"
   ],
+  "look": "flat",
   "sfx_pack": "paper-foley",
   "voiceover": {
     "engine": "kokoro",

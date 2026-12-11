@@ -14,7 +14,7 @@ import tempfile
 import edit_decisions
 import llm
 from notifications import telegram
-from production import db, latest, save_artifact, set_status, style_for
+from production import db, draws_with_blender, latest, save_artifact, set_status, style_for
 
 
 def run(cmd, timeout=900, cwd=None):
@@ -202,7 +202,7 @@ def assets(payload):
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
         strat = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
         content = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
-        blender = c.execute("SELECT value->>'visuals' FROM settings WHERE key='render'").fetchone()[0] == "blender"
+        blender = draws_with_blender(c, pid)
         available, files = {}, {}
         if content.get("edit_decisions") or any(sc.get("visual") == "asset" for sc in board["scenes"]):
             available, files = held_assets(c, pid, strat)
