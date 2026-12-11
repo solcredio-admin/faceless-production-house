@@ -18,7 +18,7 @@ def plist():
     return {"Label": LABEL,
             "ProgramArguments": ["/usr/bin/caffeinate", "-i", "-s", str(python), str(HERE / "render_worker.py")],
             "WorkingDirectory": str(HERE), "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 60,
-            "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},  # ffmpeg, ffprobe
+            "EnvironmentVariables": {"PATH": f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},  # claude, ffmpeg
             "StandardOutPath": str(LOG), "StandardErrorPath": str(LOG)}
 
 

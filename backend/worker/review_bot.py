@@ -205,7 +205,7 @@ def review(payload):
                 "stock_asset_queries": [{"scene": k, "query": m.get("query")} for k, m in scene_assets],
             }
             training = c.execute(
-                "SELECT channel_id, decision, reasons, notes FROM feedback WHERE reviewer <> 'quality-bot' "
+                "SELECT channel_id, decision, reasons, notes FROM feedback WHERE reviewer <> 'quality-bot' AND template IS DISTINCT FROM 'curated' "
                 "ORDER BY created_at DESC LIMIT 500"
             ).fetchall()
             tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]

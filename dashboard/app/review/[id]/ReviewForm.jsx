@@ -9,7 +9,7 @@ const DECISIONS = {
   reject: { label: "Reject", button: "Reject video", prompt: "What's wrong with it?", done: "Rejected" },
 };
 
-const IN_PRODUCTION = ["queued", "scripting", "script_qa", "storyboard", "tts", "subtitles", "assets", "animating",
+const IN_PRODUCTION = ["ingest", "transcribe", "detect", "queued", "scripting", "script_qa", "storyboard", "tts", "subtitles", "assets", "animating",
   "rendering", "video_qa", "metadata", "staging", "revision"];
 
 function StatusPanel({ status, statusLabel, last, labels, nextId, botRejected, reopen, busy, error }) {

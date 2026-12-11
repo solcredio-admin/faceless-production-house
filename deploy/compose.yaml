@@ -52,6 +52,7 @@ services:
       WORKER_TOKEN: ${WORKER_TOKEN:?set in .env}
       WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1,research:1,topic_qa:1,start_production:1,assets:1,animate:1,playback_check:1,schedule+publish+verify:1,script:2,storyboard:1,tts+subtitles:1,render:1,video_qa+metadata+bot_review:1,analytics+portfolio:1,watchdog+report:1}
       WORKER_HOST: emeruth
+      CURATED_DIR: /nas-curated/curated
       REMOTE_KINDS: ${REMOTE_KINDS:-}            # 'render' hands rendering to the Mac worker (worker/mac)
       REMOTE_FALLBACK_MIN: ${REMOTE_FALLBACK_MIN:-15}   # Mac away this long: render here instead (0 = never)
       DASHBOARD_URL: https://review.solcredio.net   # review links (Telegram)
@@ -70,6 +71,11 @@ services:
     volumes:
       - /home/don/fphouse-data/work:/work
       - /home/don/fphouse-data/models:/models      # Kokoro + faster-whisper models (whisper caches into /models/hf)
+      - type: bind                                 # host mount of NAS FPHouse/curated (docs/CURATED.md): unlike a
+        source: /home/don/fphouse-nas              # Docker NFS volume, a NAS outage cannot stop the worker starting
+        target: /nas-curated
+        bind:
+          propagation: rslave
       - ./secrets:/secrets                          # app keys + per-account refresh tokens, written by the Accounts page (chmod 600, never in git)
     networks: [fphouse]
     read_only: true
@@ -85,6 +91,28 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+
+  sandbox:
+    # ffprobe/ffmpeg on uploaded files only: no network, no database, sees one scratch folder.
+    image: ghcr.io/solcredio-admin/fphouse-worker:latest
+    restart: unless-stopped
+    command: ["python", "sandbox.py"]
+    environment:
+      SANDBOX_DIR: /sandbox
+    volumes:
+      - /home/don/fphouse-data/work/sandbox:/sandbox
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 200
+    healthcheck:
+      disable: true
 
   media:
     # Review videos from the TrueNAS share, read-only. Traefik: fphouse.ts.solcredio.net/media/* -> 127.0.0.1:3024.

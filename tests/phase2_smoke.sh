@@ -41,7 +41,7 @@ wait_for $id done 90 && ok "job survives worker crash (requeued, finished)" || b
 curl -sf "${H[@]}" $API/workers | python3 -c "import json,sys; d=json.load(sys.stdin); w=d['workers']; assert w and all(x['state'] in ('idle','working') for x in w), w" \
   && ok "worker heartbeats present" || bad "heartbeats"
 
-docker compose exec -T backup sh -c 'pg_dump -Fc -f /backups/smoke.dump && createdb fphouse_restore_test && pg_restore -d fphouse_restore_test /backups/smoke.dump && psql -tAc "select count(*) from channels" fphouse_restore_test; dropdb fphouse_restore_test; rm /backups/smoke.dump' | grep -qx 4 \
-  && ok "backup restores (4 channels in restored copy)" || bad "backup restore"
+docker compose exec -T backup sh -c 'pg_dump -Fc -f /backups/smoke.dump && createdb fphouse_restore_test && pg_restore -d fphouse_restore_test /backups/smoke.dump && psql -tAc "select count(*) from channels" fphouse_restore_test; dropdb fphouse_restore_test; rm /backups/smoke.dump' | awk '$1 >= 4' | grep -q . \
+  && ok "backup restores (channels present in restored copy)" || bad "backup restore"
 
 echo "== $pass passed, $fail failed"; [ $fail = 0 ]

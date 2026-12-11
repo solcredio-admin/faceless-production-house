@@ -3,6 +3,7 @@
 
   YOUTUBE_CLIENT_ID=... YOUTUBE_CLIENT_SECRET=... python3 scripts/youtube_auth.py CH03
 
+For an account added in the dashboard, pass the id it shows (for example CH05-12).
 Writes secrets/youtube-CH03.json (chmod 600) containing only the refresh token. Copy it to emeruth:
   scp secrets/youtube-CH03.json emeruth:compose/fphouse/secrets/
 Scopes: upload, read own channel, read own analytics (least privilege for publishing + analytics).

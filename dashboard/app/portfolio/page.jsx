@@ -1,4 +1,5 @@
 import { worker, TAG_LABELS } from "../../lib/worker";
+import NicheAccounts from "./NicheAccounts";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Channel portfolio" };
@@ -11,8 +12,8 @@ const FUNNEL = ["scripting", "storyboard", "tts", "subtitles", "assets", "animat
   "awaiting_review", "approved", "scheduled", "published", "rejected", "failed"];
 
 export default async function Portfolio() {
-  let d, error = null;
-  try { d = await worker("/portfolio"); } catch (e) { error = e.message; }
+  let d, niches = [], error = null;
+  try { [d, { niches }] = await Promise.all([worker("/portfolio"), worker("/niches")]); } catch (e) { error = e.message; }
   if (error) return <main><h1>Channel portfolio</h1><p className="error">Couldn't reach the worker: {error}</p></main>;
   const t = d.totals;
   const inPipe = (p) => FUNNEL.slice(0, 10).reduce((n, s) => n + (p[s] || 0), 0);
@@ -50,6 +51,7 @@ export default async function Portfolio() {
       <div className="chan-grid">
         {d.channels.map((c) => {
           const dec = c.decisions || {};
+          const niche = niches.find((n) => n.id === c.id);
           const reviewed = (dec.approve || 0) + (dec.revise || 0) + (dec.reject || 0);
           return (
             <section key={c.id} className="panel chan">
@@ -58,6 +60,22 @@ export default async function Portfolio() {
                 <span className={`status s-${c.status === "active" ? "done" : c.status === "paused" ? "blocked" : "todo"}`}>{c.status}</span>
               </header>
               {c.pause_reason && <p className="error">Paused: {c.pause_reason}</p>}
+              {niche && (
+                <>
+                  <h3>Top videos ({niche.uploaded} uploaded)</h3>
+                  {niche.top.length ? (
+                    <ol className="plain small">
+                      {niche.top.map((v, i) => (
+                        <li key={`${v.url}-${i}`}>
+                          {v.url ? <a href={v.url} target="_blank" rel="noreferrer">{v.title}</a> : v.title}
+                          <span className="note"> {v.views == null ? "no view data yet" : `${v.views.toLocaleString("en-US")} views (${v.bucket} reading)`} · uploaded {v.days === 0 ? "today" : `${v.days} day${v.days === 1 ? "" : "s"} ago`}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : <p className="note">Nothing uploaded yet.</p>}
+                  <NicheAccounts niche={niche} />
+                </>
+              )}
               <h3>Verdict</h3>
               <p><strong>{c.review?.class?.replace("_", " ") || "Not reviewed yet"}</strong>{c.review ? `: ${CLASS_NOTE[c.review.class]}` : ""}</p>
               {c.review?.reasons?.length > 0 && <p className="note">{c.review.reasons.join("; ")}</p>}

@@ -8,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+import curated_stages
 from motion_plan import build_plan
 from production import latest, save_artifact, set_status, style_for
 
@@ -18,6 +19,16 @@ class Worker(BaseModel):
     worker: str = Field(min_length=1, max_length=100)
     host: str = Field("remote", max_length=100)
     error: str = Field("", max_length=4000)
+    kinds: list[str] = Field(default_factory=lambda: ["render"], max_length=4)
+
+
+class Storyboard(BaseModel):
+    worker: str = Field(min_length=1, max_length=100)
+    reply: str = Field(max_length=200_000)
+    model: str = Field("claude-code-cli", max_length=100)
+    input_tokens: int = Field(0, ge=0)
+    output_tokens: int = Field(0, ge=0)
+    seconds: float = Field(0, ge=0)
 
 
 def file_ref(c, pid, kind):
@@ -64,16 +75,24 @@ def router(pool, auth, claim, finish, set_worker, remote_kinds):
 
     @api.post("/claim")
     def claim_job(w: Worker):
-        if "render" not in remote_kinds:
+        # the storyboard always runs remotely (there is no API key on the server); rendering only when REMOTE_KINDS says so
+        kinds = [k for k in w.kinds if k == "curated_storyboard" or (k == "render" and "render" in remote_kinds)]
+        if not kinds:
             raise HTTPException(409, "remote rendering is not enabled (REMOTE_KINDS)")
-        job = claim(w.worker, "render", w.host)
+        job = claim(w.worker, "+".join(kinds), w.host)
         return {"job": job}
 
     @api.get("/jobs/{job_id}/inputs")
     def inputs(job_id: int, worker: str):
         with pool.connection() as c:
-            pid = owned(c, job_id, worker)["payload"]["production_id"]
+            job = owned(c, job_id, worker)
+            pid = job["payload"]["production_id"]
             try:
+                if job["kind"] == "curated_storyboard":
+                    previous = c.execute("SELECT error FROM jobs WHERE id=%s", (job_id,)).fetchone()[0]
+                    return curated_stages.storyboard_request(c, pid, previous)
+                if c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "video":
+                    return curated_stages.render_inputs(c, pid)
                 return render_inputs(c, pid)
             except (RuntimeError, ValueError, KeyError) as e:
                 raise HTTPException(422, f"{type(e).__name__}: {e}")
@@ -101,6 +120,26 @@ def router(pool, auth, claim, finish, set_worker, remote_kinds):
             job = owned(c, job_id, w.worker)
         finish(job, False, error=w.error or "remote render failed", worker=w.worker)
         return {"ok": True}
+
+    @api.post("/jobs/{job_id}/storyboard")
+    def storyboard(job_id: int, b: Storyboard):
+        with pool.connection() as c:
+            job = owned(c, job_id, b.worker)
+            pid = job["payload"]["production_id"]
+            status = c.execute("SELECT status FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()[0]
+            if job["kind"] != "curated_storyboard" or status != "storyboard":
+                raise HTTPException(409, f"production is {status}, not waiting for a storyboard")
+            c.execute("INSERT INTO ai_usage (production_id, provider, model, task, input_tokens, output_tokens, seconds, cost_usd) "
+                      "VALUES (%s,'claude-code-cli',%s,'curated_storyboard',%s,%s,%s,0)",
+                      (pid, b.model, b.input_tokens, b.output_tokens, round(b.seconds, 2)))
+            c.commit()  # the tokens are spent even if this reply is rejected
+            try:
+                result = curated_stages.apply_storyboard(c, pid, b.reply)
+            except (ValueError, KeyError, TypeError) as e:
+                c.rollback()
+                raise HTTPException(422, f"{type(e).__name__}: {e}")
+        finish(job, True, result=result, worker=b.worker)
+        return result
 
     def complete(job_id, worker, sha256, nas_path, encoder, data):
         if hashlib.sha256(data).hexdigest() != sha256:

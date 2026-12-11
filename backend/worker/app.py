@@ -12,6 +12,9 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
+import curated
+import curated_api
+import curated_stages
 import handlers
 import remote
 from notifications import notify_review_decision, telegram
@@ -36,6 +39,11 @@ if REMOTE - {"render"}:
     raise RuntimeError(f"REMOTE_KINDS only supports 'render', not {sorted(REMOTE - {'render'})}")
 KINDS = {local: n for group, n in KINDS.items() if (local := "+".join(k for k in group.split("+") if k not in REMOTE))}
 ENABLED = {k for group in KINDS for k in group.split("+")}
+# Curated stages get their own runner (even when WORKER_KINDS predates them), so a long upload never delays CH videos.
+if "ingest" not in ENABLED:
+    KINDS["ingest+transcribe+detect"] = 1
+    ENABLED |= {"ingest", "transcribe", "detect"}
+ALWAYS_REMOTE = {"curated_storyboard"}  # Claude runs through the Mac's own login
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
@@ -106,7 +114,7 @@ def notify(body):
 
 def set_worker(c, name, kind, state, job_id=None, host=None):
     c.execute("INSERT INTO workers (name, kind, host, state, current_job, heartbeat_at) VALUES (%s,%s,%s,%s,%s,now()) "
-              "ON CONFLICT (name) DO UPDATE SET state=EXCLUDED.state, current_job=EXCLUDED.current_job, heartbeat_at=now()",
+              "ON CONFLICT (name) DO UPDATE SET kind=CASE WHEN EXCLUDED.state='idle' THEN EXCLUDED.kind ELSE workers.kind END, state=EXCLUDED.state, current_job=EXCLUDED.current_job, heartbeat_at=now()",
               (name, kind, host or HOST, state, job_id))
 
 
@@ -155,7 +163,7 @@ def claim_if_remote_away(name, kind):
     with pool.connection() as c:
         needed = c.execute(
             "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind=%s AND status='queued' AND run_after < now() - make_interval(secs => %s)) "
-            "AND NOT EXISTS (SELECT 1 FROM workers WHERE kind=%s AND host<>%s AND heartbeat_at > now() - make_interval(secs => %s))",
+            "AND NOT EXISTS (SELECT 1 FROM workers WHERE %s = ANY(string_to_array(kind, '+')) AND host<>%s AND heartbeat_at > now() - make_interval(secs => %s))",
             (kind, FALLBACK_MIN * 60, kind, HOST, FALLBACK_MIN * 60)).fetchone()[0]
     return claim(name, kind) if needed else None
 
@@ -197,7 +205,7 @@ def reaper(stop):
 STAGES = [
     ("research",  # keep each channel's QA-passed topic pool at target; politely rate-limited per channel
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='pipeline' "
-     "AND ch.status NOT IN ('retired','paused') "
+     "AND ch.status NOT IN ('retired','paused') AND (ch.strategy ? 'wikipedia_categories' OR ch.strategy ? 'rss') "
      # count the same pool production draws from: QA-passed, unused, at or above the production threshold
      "AND (SELECT count(*) FROM topics t, settings ct WHERE ct.key='content' AND t.channel_id=ch.id AND t.status IN ('candidate','research') "
      "     AND (t.qa->>'passed')::boolean AND t.score >= (ct.value->>'min_topic_score')::numeric "
@@ -208,7 +216,7 @@ STAGES = [
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
     ("start_production",  # active channels only, capped in-flight so review keeps up with production
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
-     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.status NOT IN ('published','rejected','failed','approved','scheduled')) "
+     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled')) "
      "    < (s.value->>'max_in_flight_per_channel')::int "
      # storage guard: unreviewed videos on the NAS stay under the cap, and the NAS keeps a free margin
      "AND coalesce((SELECT (u.value->>'review_gb')::numeric < (g.value->>'review_cap_gb')::numeric "
@@ -216,13 +224,15 @@ STAGES = [
      "     FROM settings u, settings g WHERE u.key='nas_usage' AND g.key='storage'), true) "
      "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status IN ('candidate','research') AND (t.qa->>'passed')::boolean "
      "    AND t.score >= (s.value->>'min_topic_score')::numeric AND t.id NOT IN (SELECT topic_id FROM productions))"),
+] + [("storyboard", "SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='storyboard' AND source<>'video'"),
+     ("curated_storyboard", "SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='storyboard' AND source='video'")
 ] + [(stage, f"SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='{status}'")
-     for stage, status in [("script", "scripting"), ("storyboard", "storyboard"), ("tts", "tts"), ("subtitles", "subtitles"),
+     for stage, status in [("ingest", "ingest"), ("transcribe", "transcribe"), ("detect", "detect"), ("script", "scripting"), ("tts", "tts"), ("subtitles", "subtitles"),
                            ("assets", "assets"), ("animate", "animating"), ("render", "rendering"), ("video_qa", "video_qa"), ("metadata", "metadata"), ("playback_check", "staging")]]
 
 STAGES += [
     ("bot_review", "SELECT jsonb_build_object('production_id', p.id) FROM productions p JOIN settings s ON s.key='review_bot' "
-                   "WHERE p.status='awaiting_review' AND p.updated_at <= now() - interval '5 minutes' AND (s.value->>'enabled')::boolean "
+                   "WHERE p.status='awaiting_review' AND p.source='auto' AND p.updated_at <= now() - interval '5 minutes' AND (s.value->>'enabled')::boolean "
                    "AND NOT EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.render_sha256=("
                    "SELECT a.sha256 FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY a.version DESC LIMIT 1))")
 ]
@@ -253,9 +263,9 @@ STAGES += [
 ]
 
 # Deterministic checks give the same answer on retry; don't burn CPU repeating them.
-MAX_ATTEMPTS = {"video_qa": 1, "render": 2, "bot_review": 3}
+MAX_ATTEMPTS = {"video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2}
 
-PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 # Self-healing: a dead production stage is reworked from the earliest stage that can change its outcome
@@ -278,7 +288,7 @@ def heal(c):
         "SELECT DISTINCT ON (p.id) j.id, j.kind, p.id, left(j.error, 300), (SELECT count(*) FROM events e WHERE e.entity='production' "
         "  AND e.entity_id=p.id AND e.action='auto_rework') "
         "FROM jobs j JOIN productions p ON p.id = j.payload->>'production_id' "
-        "WHERE j.status='dead' AND j.kind = ANY(%s) AND p.status = (%s::jsonb)->>j.kind "
+        "WHERE j.status='dead' AND p.source='auto' AND j.kind = ANY(%s) AND p.status = (%s::jsonb)->>j.kind "
         "AND coalesce(j.finished_at, j.heartbeat_at, j.created_at) < now() - make_interval(mins => %s) "  # reaper sets no finished_at
         "ORDER BY p.id, j.id DESC",
         (list(STAGE_STATUS), Jsonb(STAGE_STATUS), HEAL_AFTER_MIN)).fetchall()
@@ -308,7 +318,7 @@ def should_reset(fails, reviewed, recent_reset):
 def reset_channel(c, ch, reason):
     """Fail every in-flight production of a channel (except ones mid-job) and clear their waiting jobs."""
     pids = [r[0] for r in c.execute(
-        "SELECT p.id FROM productions p WHERE p.channel_id=%s AND p.status <> ALL(%s) AND NOT EXISTS ("
+        "SELECT p.id FROM productions p WHERE p.channel_id=%s AND p.source='auto' AND p.status <> ALL(%s) AND NOT EXISTS ("
         "SELECT 1 FROM jobs j WHERE j.payload->>'production_id'=p.id AND j.status='running')", (ch, list(IN_FLIGHT_DONE))).fetchall()]
     if pids:
         c.execute("UPDATE jobs SET status='failed', error=coalesce(error, 'pipeline reset') "
@@ -328,7 +338,7 @@ def reset_stalled(c):
         " (SELECT count(*) FROM events e JOIN productions p ON p.id=e.entity_id WHERE e.entity='production' AND e.action='auto_failed' "
         "   AND p.channel_id=ch.id AND e.at > now() - make_interval(hours => %s)), "
         " (SELECT count(*) FROM events e JOIN productions p ON p.id=e.entity_id WHERE e.entity='production' AND e.action='awaiting_review' "
-        "   AND p.channel_id=ch.id AND e.at > now() - make_interval(hours => %s)), "
+        "   AND p.source='auto' AND p.channel_id=ch.id AND e.at > now() - make_interval(hours => %s)), "
         " EXISTS (SELECT 1 FROM events e WHERE e.entity='channel' AND e.entity_id=ch.id AND e.action='pipeline_reset' "
         "   AND e.at > now() - make_interval(hours => %s)) "
         "FROM channels ch WHERE ch.status='active'", (RESET_WINDOW_H,) * 3).fetchall()
@@ -343,7 +353,7 @@ def feed_once():
         heal(c)
         reset_stalled(c)
         for kind, sql in STAGES:
-            if kind not in ENABLED | REMOTE:
+            if kind not in ENABLED | REMOTE | ALWAYS_REMOTE:
                 continue  # stage not enabled on this worker
             for (payload,) in c.execute(sql).fetchall():
                 # A dead production stage is not re-queued as is; heal() reworks or fails it.
@@ -358,6 +368,7 @@ def feed_once():
 
 
 def feeder(stop):
+    scan = None
     while not stop.is_set():
         interval = 300
         try:
@@ -368,6 +379,9 @@ def feeder(stop):
                 log.info("feeder queued %s %s", kind, payload)
         except Exception:
             log.exception("feeder error")
+        if not (scan and scan.is_alive()):  # the curated NAS inbox, off-thread so a slow share can't stall the feeder
+            scan = threading.Thread(target=curated.tick, daemon=True)
+            scan.start()
         stop.wait(interval)
 
 
@@ -431,6 +445,7 @@ def health():
 
 
 app.include_router(remote.router(pool, auth, claim, finish, set_worker, REMOTE))
+app.include_router(curated_api.router(pool, auth))
 
 
 class ReviewIn(BaseModel):
@@ -616,6 +631,9 @@ def accounts_list():
 @app.post("/accounts", dependencies=[Depends(auth)], status_code=201)
 def accounts_add(b: AccountIn, actor: str = "admin"):
     def go(c):
+        if b.label and c.execute("SELECT 1 FROM platform_accounts WHERE platform=%s AND lower(label)=lower(%s) AND channel_id<>%s",
+                                 (b.platform, b.label.strip(), b.channel_id)).fetchone():
+            raise ValueError("That account already belongs to another niche.")
         aid = acc.add(c, b.channel_id, b.platform, b.label)
         event(c, actor, "platform_account", aid, "account_added", {"channel": b.channel_id, "platform": b.platform})
         return {"id": aid}
@@ -625,6 +643,9 @@ def accounts_add(b: AccountIn, actor: str = "admin"):
 @app.patch("/accounts/{aid}", dependencies=[Depends(auth)])
 def accounts_update(aid: int, b: AccountPatch, actor: str = "admin"):
     def go(c):
+        if b.enabled and c.execute("SELECT 1 FROM platform_accounts a JOIN platform_accounts o ON o.platform=a.platform AND o.external_id=a.external_id "
+                                   "AND o.channel_id<>a.channel_id WHERE a.id=%s AND o.enabled", (aid,)).fetchone():
+            raise ValueError("The same account is publishing for another niche. Turn it off there first.")
         acc.update(c, aid, b.enabled, b.privacy, b.label)
         event(c, actor, "platform_account", aid, "account_updated", b.model_dump(exclude_none=True))
         return {"ok": True}
@@ -683,8 +704,10 @@ class RevertIn(BaseModel):
     version: int = Field(ge=1)
 
 
-def _revising(fn):
+def _revising(fn, pid=None):
     import revise
+    if pid and curated_stages.source_of(pid) not in (None, "auto"):
+        raise HTTPException(409, "curated videos are revised from the review page")
     try:
         with pool.connection() as c:
             return fn(revise, c)
@@ -706,12 +729,12 @@ def project_revise(pid: str, b: ReviseIn):
         first = revise.check_plan(b.plan)
         revise._new_board(c, pid, b.plan, first)  # writes nothing
         return {"restarts_at": first}
-    return _revising(run)
+    return _revising(run, pid)
 
 
 @app.post("/projects/{pid}/revert", dependencies=[Depends(auth)])
 def project_revert(pid: str, b: RevertIn):
-    return _revising(lambda revise, c: revise.revert(c, pid, b.version))
+    return _revising(lambda revise, c: revise.revert(c, pid, b.version), pid)
 
 
 @app.get("/review-bot", dependencies=[Depends(auth)])
@@ -766,20 +789,25 @@ def review(pid: str, r: ReviewIn):
         if r.decision != "approve" and positive and len(positive) == len(r.reasons) and not r.notes:
             raise HTTPException(422, "a revise/reject needs at least one 'what's wrong' reason or a comment")
         row = c.execute(
-            "SELECT p.channel_id, p.status, p.template, p.hook_type, p.topic_id, p.persona, p.voice_speed, ch.name, t.title, p.style "
+            "SELECT p.channel_id, p.status, p.template, p.hook_type, p.topic_id, p.persona, p.voice_speed, ch.name, t.title, p.style, p.source "
             "FROM productions p JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s",
             (pid,),
         ).fetchone()
         if not row:
             raise HTTPException(404, "no such production")
-        ch, status, template, hook, topic_id, persona, speed, channel_name, topic, style = row
+        ch, status, template, hook, topic_id, persona, speed, channel_name, topic, style, source = row
+        curated_item = source != "auto"
         c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id, style) "
                   "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id, style))
         topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
-        if r.decision == "reject" or (r.decision == "revise" and topic_problem):
+        if r.decision == "reject" or (r.decision == "revise" and topic_problem and not curated_item):
             new = "rejected"
             if topic_problem:
                 c.execute("UPDATE topics SET status='rejected' WHERE id=%s", (topic_id,))
+        elif r.decision == "revise" and curated_item:
+            if status != "awaiting_review":
+                raise HTTPException(409, "revise a curated video once it is waiting for review")
+            new = "storyboard"
         elif r.decision == "revise":
             stages = [tags[t]["stage"] for t in r.reasons if tags[t]["stage"]] or ["scripting"]
             new = min(stages, key=lambda s: STAGE_ORDER.index(s) if s in STAGE_ORDER else 0)
@@ -800,7 +828,9 @@ def review(pid: str, r: ReviewIn):
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (new, pid))
         event(c, r.reviewer, "production", pid, f"review_{r.decision}", {"reasons": r.reasons, "from": status, "to": new})
         import learning
-        qa_profile = learning.calibrate(c, ch, r.reasons if r.decision != "approve" else ())  # QA learns from this review
+        qa_profile = None if curated_item else learning.calibrate(c, ch, r.reasons if r.decision != "approve" else ())  # QA learns from this review
+        if curated_item:
+            event(c, r.reviewer, "production", pid, f"curated_{r.decision}", {**curated_stages.info(c, pid), "actor": r.reviewer})
         if status == "awaiting_review" and new in ("approved", "rejected"):
             decision = "approve" if new == "approved" else "reject"
             notification = (pid, channel_name, topic, decision, r.reviewer, r.reasons, r.notes)
@@ -815,11 +845,11 @@ def productions(status: str | None = None, limit: int = 50):
         rows = c.execute(
             "SELECT p.id, p.channel_id, t.title, p.status, p.template, p.hook_type, p.updated_at, p.storage_path, "
             "(SELECT meta->>'text' FROM artifacts a WHERE a.production_id=p.id AND a.kind='script' ORDER BY version DESC LIMIT 1), "
-            "(SELECT path FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY version DESC LIMIT 1) "
+            "(SELECT path FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY version DESC LIMIT 1), p.source "
             "FROM productions p JOIN topics t ON t.id=p.topic_id WHERE (%s::text IS NULL OR p.status=%s) "
             "ORDER BY CASE WHEN p.status='rejected' THEN p.updated_at ELSE p.created_at END DESC, p.id DESC LIMIT %s",
             (status, status, min(limit, 200))).fetchall()
-    fields = ["id", "channel_id", "topic", "status", "template", "hook_type", "updated_at", "storage_path", "script", "render_path"]
+    fields = ["id", "channel_id", "topic", "status", "template", "hook_type", "updated_at", "storage_path", "script", "render_path", "source"]
     productions = []
     for row in rows:
         item = dict(zip(fields, row))
@@ -861,12 +891,13 @@ def production_detail(pid: str):
     with pool.connection() as c:
         row = c.execute(
             "SELECT p.id, p.channel_id, ch.name, p.status, p.template, p.hook_type, p.persona, p.voice_speed, p.storage_path, p.created_at, "
-            "t.title, t.score, t.score_breakdown->>'class' FROM productions p JOIN channels ch ON ch.id=p.channel_id "
+            "t.title, t.score, t.score_breakdown->>'class', p.source, "
+            "(SELECT name FROM uploads u WHERE u.production_id=p.id) FROM productions p JOIN channels ch ON ch.id=p.channel_id "
             "JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()
         if not row:
             raise HTTPException(404, "no such production")
         d = dict(zip(["id", "channel_id", "channel", "status", "template", "hook_type", "persona", "voice_speed", "storage_path",
-                      "created_at", "topic", "topic_score", "topic_class"], row))
+                      "created_at", "topic", "topic_score", "topic_class", "source", "upload_name"], row))
         arts = c.execute("SELECT DISTINCT ON (kind) kind, path, meta, version FROM artifacts WHERE production_id=%s ORDER BY kind, version DESC", (pid,)).fetchall()
         rel = lambda p: p[len(d["storage_path"]) + 1:] if p.startswith(d["storage_path"]) else None
         a = {k: {"path": rel(p), "meta": m, "version": v} for k, p, m, v in arts}
@@ -968,13 +999,15 @@ def research_run_all():
     """Called daily by n8n (FPH WF-001). One research job per non-retired channel, at most one per channel per day."""
     today = time.strftime("%Y-%m-%d")
     with pool.connection() as c:
-        chans = [r[0] for r in c.execute("SELECT id FROM channels WHERE status <> 'retired' ORDER BY id")]
+        chans = [r[0] for r in c.execute("SELECT id FROM channels WHERE status <> 'retired' "
+                                        "AND (strategy ? 'wikipedia_categories' OR strategy ? 'rss') ORDER BY id")]
     return [create_job(JobIn(kind="research", payload={"channel_id": ch}, timeout_s=1800, idempotency_key=f"research-{ch}-{today}")) for ch in chans]
 
 
 @app.post("/pipeline/feed", dependencies=[Depends(auth)])
 def pipeline_feed():
     """Run the feeder now instead of waiting for its next tick."""
+    curated.tick()
     return [{"kind": k, "payload": p} for k, p in feed_once()]
 
 

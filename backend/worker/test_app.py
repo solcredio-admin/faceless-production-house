@@ -18,9 +18,9 @@ class RetryTiming(unittest.TestCase):
         connection = mock.Mock()
         connection.execute.return_value.fetchall.return_value = [
             ("P-2026-0001", "CH01", "Topic", "rejected", "story", "question", None,
-             "/work/projects/P-2026-0001", None, "/work/projects/P-2026-0001/render/video.mp4"),
+             "/work/projects/P-2026-0001", None, "/work/projects/P-2026-0001/render/video.mp4", "auto"),
             ("P-2026-0002", "CH02", "Other topic", "awaiting_review", "explainer", "imagine", None,
-             "/work/projects/P-2026-0002", None, "/outside/video.mp4"),
+             "/work/projects/P-2026-0002", None, "/outside/video.mp4", "video"),
         ]
         with mock.patch.object(app.pool, "connection", return_value=nullcontext(connection)):
             productions = app.productions(status="rejected")

@@ -1,4 +1,5 @@
 """Mac render worker: claims render jobs from the VM worker API over the tailnet and renders them here.
+It also runs the curated storyboard step with Claude, through this Mac's own Claude Code login (no API key).
 
 CLI: python render_worker.py [--once]
 Settings come from worker/mac/.env (see .env.example) or the environment. Normally run by launchd (install_agent.py).
@@ -10,9 +11,11 @@ import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE / "motion"), str(HERE.parents[1] / "backend" / "worker")]
+sys.path[:0] = [str(HERE / "motion"), str(HERE.parents[1] / "backend" / "worker"), str(HERE.parents[1] / "scripts")]
 from render_motion import font_files, render as render_motion
 from compose import ENCODERS, composite
+import claude_cli
+import curated_stages
 
 log = logging.getLogger("render-worker")
 HEARTBEAT_S, UNREACHABLE_S, POLL_S = 20, 120, 10
@@ -119,6 +122,11 @@ def fetch(api, job_id, work):
     src = work / "inputs"
     src.mkdir()
     (src / "inputs.json").write_text(json.dumps(inputs, indent=2))
+    if inputs.get("curated"):
+        files = {"source": download(api, job_id, inputs["source"], src / "source.mp4")}
+        for i, b in enumerate(inputs["broll"]):
+            files[f"broll{i}"] = download(api, job_id, b["file"], src / f"broll{i:02d}.mp4")
+        return inputs, files
     files = {"narration": download(api, job_id, inputs["narration"], src / "narration.wav")}
     if inputs["music"]:
         files["music"] = download(api, job_id, inputs["music"], src / "music")
@@ -166,7 +174,40 @@ def report(api, job_id, mp4, sha, nas_path, beat, attempts=6):
     raise RuntimeError(f"the VM did not accept the upload: {error}")
 
 
+def storyboard_job(api, job_id):
+    """Send the transcript (text only) to Claude and hand the reply to the VM, which validates it."""
+    cfg = api.cfg
+    beat = Heartbeat(api, job_id)
+    beat.start()
+    try:
+        ask = api.json("GET", f"/remote/jobs/{job_id}/inputs?" + urllib.parse.urlencode({"worker": cfg["name"]}))
+        reply, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": ask["system"]},
+                                                            {"role": "user", "content": ask["prompt"]}], schema=ask["schema"])
+        beat.check()
+        api.json("POST", f"/remote/jobs/{job_id}/storyboard",
+                 {"worker": cfg["name"], "reply": reply, "model": "claude-opus-5-5",
+                  **{k: usage.get(k, 0) for k in ("input_tokens", "output_tokens", "seconds")}})
+        log.info("job %s storyboard accepted", job_id)
+        return True
+    except Exception as e:
+        log.exception("storyboard job %s failed", job_id)
+        report_failure(api, job_id, e)
+        return False
+    finally:
+        beat.done.set()
+
+
+def report_failure(api, job_id, e):
+    detail = e.read().decode(errors="replace")[:500] if isinstance(e, urllib.error.HTTPError) else ""
+    try:
+        api.json("POST", f"/remote/jobs/{job_id}/fail", {"worker": api.cfg["name"], "error": f"{type(e).__name__}: {e} {detail}"[:4000]})
+    except (OSError, ValueError):
+        log.warning("could not report the failure; the VM requeues the job when heartbeats stop")
+
+
 def run_job(api, job):
+    if job.get("kind") == "curated_storyboard":
+        return storyboard_job(api, int(job["id"]))
     cfg, job_id = api.cfg, int(job["id"])
     cfg["work"].mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=f"job-{job_id}-", dir=cfg["work"]))
@@ -175,12 +216,15 @@ def run_job(api, job):
     try:
         inputs, files = fetch(api, job_id, work)
         beat.check()
-        overlay = None
-        if needs_motion(inputs["motion_plan"]):
-            render_motion(inputs["motion_plan"], work / "motion")
-            overlay = work / "motion" / "frames"
-        beat.check()
-        mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"])
+        if inputs.get("curated"):  # captions and text cues are ASS; no motion layer
+            mp4 = curated_stages.compose(work, inputs, files, ENCODERS[cfg["encoder"]], FONTS)
+        else:
+            overlay = None
+            if needs_motion(inputs["motion_plan"]):
+                render_motion(inputs["motion_plan"], work / "motion")
+                overlay = work / "motion" / "frames"
+            beat.check()
+            mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"])
         beat.check()
         dest = cfg["nas"] / Path(inputs["production_id"]).name / f"job-{job_id}" / "final.mp4"
         sha = upload_to_nas(mp4, dest)
@@ -190,11 +234,7 @@ def run_job(api, job):
         return True
     except Exception as e:
         log.exception("job %s failed; local work kept in %s", job_id, work)
-        detail = e.read().decode(errors="replace")[:500] if isinstance(e, urllib.error.HTTPError) else ""
-        try:
-            api.json("POST", f"/remote/jobs/{job_id}/fail", {"worker": cfg["name"], "error": f"{type(e).__name__}: {e} {detail}"[:4000]})
-        except (OSError, ValueError):
-            log.warning("could not report the failure; the VM requeues the job when heartbeats stop")
+        report_failure(api, job_id, e)
         return False
     finally:
         beat.done.set()
@@ -214,7 +254,8 @@ def step(api):
         log.warning("NAS staging folder %s is not mounted, not claiming", cfg["nas"])
         return None
     try:
-        job = api.json("POST", "/remote/claim", {"worker": cfg["name"], "host": cfg["host"]})["job"]
+        job = api.json("POST", "/remote/claim", {"worker": cfg["name"], "host": cfg["host"],
+                                              "kinds": ["render", "curated_storyboard"]})["job"]
     except urllib.error.HTTPError as e:
         log.warning("claim refused: HTTP %s %s", e.code, e.read().decode(errors="replace")[:200])
         return None
