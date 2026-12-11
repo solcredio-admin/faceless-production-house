@@ -3,7 +3,7 @@
 Each stage moves productions.status forward; the feeder queues the next stage from that status.
 Files live under /work/projects/YYYY/MM/<production_id>/, rows in `artifacts` hold path + sha256.
 """
-import hashlib, json, os, re
+import hashlib, json, os, re, socket
 from datetime import date
 from pathlib import Path
 
@@ -49,11 +49,26 @@ def style_for(c, pid):
                      "JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
 
 
+MAC_BLENDER_BACKLOG = 2  # Blender videos allowed in flight at once; the rest are drawn on this server with stock footage
+
+
 def draws_with_blender(c, pid):
-    """True when Blender draws the whole frame: render.visuals is 'blender' and the production has a style."""
-    return c.execute("SELECT s.value->>'visuals' = 'blender' AND coalesce(p.style, ch.strategy->>'style') IS NOT NULL "
-                     "FROM settings s, productions p JOIN channels ch ON ch.id=p.channel_id WHERE s.key='render' AND p.id=%s",
-                     (pid,)).fetchone()[0] is True
+    """Blender or stock for this production. Decided once, when first asked (the assets stage), then kept.
+    Blender only while render.visuals is 'blender', the production has a style, the Mac renderer is on and was heard
+    from in the last 5 minutes, and fewer than MAC_BLENDER_BACKLOG Blender videos are waiting for it."""
+    kept = c.execute("SELECT visuals FROM productions WHERE id=%s", (pid,)).fetchone()[0]
+    if kept:
+        return kept == "blender"
+    host = os.environ.get("WORKER_HOST", socket.gethostname())
+    blender = c.execute(
+        "SELECT s.value->>'visuals' = 'blender' AND coalesce(p.style, ch.strategy->>'style') IS NOT NULL "
+        "AND coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_render'), 'true') = 'true' "
+        "AND EXISTS (SELECT 1 FROM workers w WHERE w.host<>%s AND 'render' = ANY(string_to_array(w.kind, '+')) AND w.heartbeat_at > now() - interval '5 minutes') "
+        "AND (SELECT count(*) FROM productions q WHERE q.visuals='blender' AND q.status IN ('assets','animating','rendering')) < %s "
+        "FROM settings s, productions p JOIN channels ch ON ch.id=p.channel_id WHERE s.key='render' AND p.id=%s",
+        (host, MAC_BLENDER_BACKLOG, pid)).fetchone()[0] is True
+    c.execute("UPDATE productions SET visuals=%s WHERE id=%s", ("blender" if blender else "stock", pid))
+    return blender
 
 
 def set_status(c, pid, status, detail=None):
