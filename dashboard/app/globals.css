@@ -259,10 +259,8 @@ aside section { margin-top: 0; }
 .hero .floor2 { position: relative; width: 100%; height: 100%; min-height: 0; margin: 0; display: grid; place-items: center; overflow: hidden; border-radius: 12px;
   background: var(--slate); }
 .hero .floor2 svg { width: 100%; height: 100%; max-width: none; display: block; }
-.village-backdrop { fill: var(--slate); }
-.village-island polygon { stroke: #583f2a; stroke-width: 1.2; }
-.village-path polygon { stroke: #9c6639; stroke-width: 0.6; }
-.room-sign text { font-family: var(--font-sans), sans-serif; paint-order: stroke; stroke: #3f2a1c; stroke-width: 1px; }
+.floor2 polygon { stroke: #2b2430; stroke-width: 0.8; stroke-linejoin: round; }
+.room-sign text { font-family: var(--font-sans), sans-serif; }
 .worker-guide { margin-top: 1.5rem; }
 .worker-live { margin-top: 0; }
 .worker-section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
@@ -295,37 +293,21 @@ aside section { margin-top: 0; }
 .floor2 svg { width: 100%; height: auto; display: block; }
 .zlabel { fill: #f6e7ff; font-size: 13px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #3b2554; stroke-width: 3px; }
 .dlabel { fill: #000; font-size: 10.5px; font-weight: 500; text-anchor: middle; font-family: var(--font-sans), sans-serif; }
-.bot2 { transition: transform 1.8s ease-in-out; }
-.bot2.in-transit { transition: transform 0.75s ease-in-out; }
 .bot2 .sprite { transform-box: fill-box; transform-origin: 50% 100%; }
-.bot2 .foot { transform-box: fill-box; transform-origin: 50% 50%; }
-.m-idle .sprite { animation: idle-sway 3s ease-in-out infinite; }
-.m-idle .led-screen { animation: led 1.6s ease-in-out infinite; }
-.m-focused .sprite, .m-intense .sprite { animation: work-sway 1.4s ease-in-out infinite; }
-.m-focused .led-screen, .m-intense .led-screen, .m-stressed .led-screen { animation: glow 1.2s ease-in-out infinite; }
-.m-stressed .sprite { animation: shake 0.35s linear infinite; }
-.m-happy .sprite { animation: hop 0.9s ease-out infinite; }
-.m-upset .sprite { animation: upset-shake 0.6s ease-in-out infinite; }
-.m-sleepy .sprite { transform-origin: 50% 70%; transform: rotate(-5deg) scale(.92); }
-.m-broken .sprite { transform: rotate(3deg); animation: twitch 2.2s infinite; }
-.moving .sprite { animation: move-hop 0.42s ease-in-out infinite; }
-.moving .foot.l { animation: step-foot 0.42s ease-in-out infinite; }
-.moving .foot.r { animation: step-foot 0.42s ease-in-out infinite reverse; }
-.moving .bubble { opacity: 0; }
-.moving.interacting .bubble { opacity: 1; }
-.bot2.interacting .sprite { animation: cube-greet 0.3s ease-in-out infinite alternate; }
-.led { animation: led 1.6s infinite; }
+.bot2 .hopping { animation: bot-hop 0.38s linear both; }
+.m-focused .sprite, .m-intense .sprite { animation: work-bob 0.9s ease-in-out infinite; }
+.m-stressed .sprite, .m-upset .sprite { animation: shake 0.35s linear infinite; }
+.m-happy .sprite { animation: work-bob 0.5s ease-out infinite; }
+.m-broken .sprite { transform: rotate(5deg); filter: grayscale(1) brightness(.8); }
+@keyframes bot-hop {
+  from { transform: translate(var(--dx), var(--dy)); }
+  50% { transform: translate(calc(var(--dx) / 2), calc(var(--dy) / 2 - 16px)); }
+  to { transform: translate(0, 0); }
+}
 .steam, .spark, .stars, .zzz2 { animation: puff 1.4s ease-out infinite; }
 .screen.on { animation: glow 2s ease-in-out infinite; }
-@keyframes idle-sway { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1deg); } }
-@keyframes work-sway { 0%, 100% { transform: rotate(-0.7deg); } 50% { transform: rotate(0.7deg); } }
+@keyframes work-bob { 50% { transform: translateY(-3px); } }
 @keyframes shake { 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
-@keyframes upset-shake { 25% { transform: rotate(-2deg); } 75% { transform: rotate(2deg); } }
-@keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-12px); } }
-@keyframes move-hop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
-@keyframes step-foot { 0%, 100% { transform: translateX(-1px); } 50% { transform: translateX(1px); } }
-@keyframes cube-greet { to { transform: rotate(2deg); } }
-@keyframes twitch { 0%, 90%, 100% { transform: rotate(3deg); } 93% { transform: rotate(0); } 96% { transform: rotate(6deg); } }
 @keyframes led { 50% { opacity: 0.25; } }
 @keyframes puff { from { opacity: 0.2; transform: translateY(4px); } to { opacity: 1; transform: translateY(-8px); } }
 @keyframes glow { 50% { opacity: 0.6; } }
@@ -434,7 +416,7 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
   .workflow-canvas svg { min-width: 940px; }
 }
 
-/* isometric bot movement and greetings */
+/* isometric bots */
 .bot2 { cursor: help; outline: none; }
 .tip1 { font-size: 11px; font-weight: 600; fill: #000; font-family: var(--font-sans), sans-serif; }
 .tip2 { font-size: 10px; fill: #444; font-family: var(--font-sans), sans-serif; }
