@@ -40,6 +40,9 @@ ENABLED = {k for group in KINDS for k in group.split("+")}
 if "ingest" not in ENABLED:
     KINDS["ingest+transcribe+detect+curated_storyboard"] = 1
     ENABLED |= {"ingest", "transcribe", "detect", "curated_storyboard"}
+if "curated_storyboard" not in ENABLED:  # WORKER_KINDS may name ingest yet predate the server-side storyboard
+    KINDS["curated_storyboard"] = 1
+    ENABLED.add("curated_storyboard")
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2

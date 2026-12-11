@@ -67,7 +67,7 @@ No em or en dashes in any file under `styles/`; the checks enforce it. `render_e
 
 Set up, in this order:
 
-1. Deploy a worker image that has the `/remote` endpoints (leave `REMOTE_KINDS` empty, so emeruth keeps rendering).
+1. Deploy a worker image that has the `/remote` endpoints.
 2. Mount a NAS staging folder on the Mac. Nothing cleans it up yet.
 3. Copy `worker/mac/.env.example` to `worker/mac/.env`, fill it in and `chmod 600` it. The Mac needs ffmpeg, the pinned Blender and `.venv` with the worker's `psycopg`.
 4. Try one poll by hand, then install the launchd agent (it runs under `caffeinate`; log in `~/Library/Logs/fphouse-render.log`):
@@ -80,7 +80,7 @@ Set up, in this order:
 .venv/bin/python worker/mac/install_agent.py install
 ```
 
-5. Set `REMOTE_KINDS=render` on emeruth and restart the worker. Empty it to go back to rendering on emeruth.
+5. Use the "Mac" switch in the site header (on by default). Off disconnects the Mac and emeruth does everything itself.
 
 Behaviour: heartbeat every 20 s; no claiming after 2 minutes without an answer from the VM, or while the staging folder is not mounted; a failed job keeps its local folder in `WORK_DIR`. Encoder: `libx264 -crf 18 -preset slow`, or `RENDER_ENCODER=videotoolbox`, both capped at 8 Mbit/s. A channel picks its look with `strategy.style` (default `vox-explainer`). Music and sound effects are mixed only when a production has `music` or `sfx_cues` artifacts; no pipeline stage creates them yet.
 
@@ -154,6 +154,6 @@ Style trends: `styles/<id>/trends.md`. A monthly Claude scheduled task writes pr
 
 `settings.content.style_arms` (off) lets every registered style compete per channel; Portfolio shows a score per style.
 Only turn it on with the Mac renderer: the VM renderer draws no styles and credits none.
-With `REMOTE_KINDS=render`, a render waiting `REMOTE_FALLBACK_MIN` (15) minutes with no Mac heard from is rendered
+With the "Mac" switch on, a render waiting `REMOTE_FALLBACK_MIN` (15) minutes with no Mac heard from is rendered
 on the VM. Scheduling, the queue, publishing, analytics, watchdog, backups, NAS housekeeping and the bandit stay on
 the VM and use no Claude. Acceptance tests: `docs/ACCEPTANCE.md`.
