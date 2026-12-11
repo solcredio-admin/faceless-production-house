@@ -4,7 +4,7 @@
 
 | Service | Exposure |
 |---|---|
-| FPHouse dashboard / approval center | Traefik `*.ts.solcredio.net`, `tailnet-only` middleware. Never on averion's public Caddy. |
+| FPHouse dashboard / approval center | Public through averion's Caddy, password sign-in required: `fphouse.solcredio.net` (full dashboard, admins included) and `review.solcredio.net` (review pages only). Also `fphouse.ts.solcredio.net` over Tailscale. |
 | Worker API, Postgres, llama.cpp, TTS, ASR | Bound to `127.0.0.1` or a private Docker network on emeruth. No Traefik route. |
 | n8n | Unchanged (already public at n8n.solcredio.net). FPHouse webhooks into n8n use a shared-secret header and are only called from the tailnet. |
 | Telegram notifications | Outbound only. Approval links point at the tailnet-only dashboard, so a leaked link is useless off-tailnet. |
@@ -42,7 +42,7 @@
 
 ## As built (refined 2026-11-28)
 
-- **Browser-facing:** only the dashboard (`127.0.0.1:3022`) and the media server (`127.0.0.1:3024`), both behind Traefik with `tailnet-only`. Nothing FPHouse is on the public Caddy.
+- **Browser-facing:** only the dashboard (public through Caddy, and `127.0.0.1:3022` behind Traefik with `tailnet-only`) and the media server (`127.0.0.1:3024`, tailnet only; public visitors get video through the dashboard's signed-in proxy). The worker API is never public. No two-factor sign-in yet: use long passwords; 5 failed tries lock a username for 15 minutes.
 - **Worker API:** bound to emeruth's tailnet address only, bearer token compared in constant time. The dashboard calls it server-side, so the token never reaches the browser.
 - **Media server:** nginx-unprivileged, read-only root and NAS mount, regex allowlist (`P-YYYY-MM-NNNN/(renders|subtitles|assets)/*.mp4|vtt|png`); everything else returns 404, and traversal was tested.
 - **Containers:** read-only root filesystems, `cap_drop: ALL`, `no-new-privileges`, memory caps; the worker's `/tmp` allows exec only because Kokoro's espeak loader needs it.

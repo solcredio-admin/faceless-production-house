@@ -54,5 +54,39 @@ class Competition(unittest.TestCase):
         self.assertEqual(research.competition_score([]), 90.0)
         self.assertEqual(research.competition_score([100]), 99.9)
         self.assertGreater(research.competition_score([5_000]), research.competition_score([2_000_000]))
-        with mock.patch.dict("os.environ", {}, clear=True):
+        with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(research, "youtube_auth", return_value=None):
             self.assertEqual(research.competition(None, "x")["score"], 50.0)
+
+    def test_a_trending_video_becomes_its_wikipedia_subject(self):
+        from unittest import mock
+        import research
+        saved = []
+
+        class Db:
+            def execute(self, sql, args=None):
+                if sql.startswith("INSERT INTO topics"):
+                    saved.append((args[1], args[5].obj))
+                if sql.startswith("INSERT INTO sources"):
+                    saved.append(args[0])
+                return mock.Mock(fetchone=lambda: (0,))
+
+            def commit(self):
+                pass
+        cfg = {"duplicate_similarity": 0.6, "weights": {"demand": 1}, "thresholds": {"priority": 80, "approved": 65, "research": 40}}
+        stats = {"inserted": 0, "no_data": 0, "excluded": 0, "duplicates": 0, "by_class": {}}
+        cand = ("The Roman Empire EXPLAINED!!", "youtube", None, "https://youtu.be/abc", None)
+        with mock.patch.object(research, "search_article", return_value="Roman Empire"), \
+             mock.patch.object(research, "competition", return_value={"score": 50.0}):
+            research._score_one(Db(), cand, "CH01", {}, cfg, [], {"Roman Empire": 90000}, stats, {"Roman Empire": [900] * 60})
+        title, breakdown = saved[0]
+        self.assertEqual((title, breakdown["trending_video"]), ("Roman Empire", "https://youtu.be/abc"))
+        self.assertEqual(saved[1:], ["https://en.wikipedia.org/wiki/Roman_Empire"])   # the video is not a fact source
+
+    def test_trending_titles_are_unescaped_and_linked(self):
+        from datetime import date
+        from unittest import mock
+        import research
+        hit = {"id": {"videoId": "abc"}, "snippet": {"title": "Rome&#39;s fall", "publishedAt": "2026-12-01T00:00:00Z"}}
+        with mock.patch.object(research, "youtube_get", return_value={"items": [hit]}):
+            self.assertEqual(research.youtube_trending("history", {}),
+                             [("Rome's fall", "https://www.youtube.com/watch?v=abc", date(2026, 12, 1))])
