@@ -6,7 +6,7 @@ import MacToggle from "./MacToggle";
 import NavLink from "./NavLink";
 import SignOut from "./SignOut";
 import Logo from "./Logo";
-import ThemeToggle from "./ThemeToggle";
+import ThemeToggle, { ThemeHotkey } from "./ThemeToggle";
 import UserMenu from "./UserMenu";
 import UploadDock from "./UploadDock";
 import { worker } from "../lib/worker";
@@ -30,6 +30,7 @@ export default async function RootLayout({ children }) {
   return (
     <html lang="en" className={sans.variable} data-theme={theme === "dark" || theme === "light" ? theme : undefined} suppressHydrationWarning>
       <body>
+        <ThemeHotkey />
         <a className="skip" href="#content">Skip to content</a>
         <header className="top">
           <nav className="corner left" aria-label="Sections">

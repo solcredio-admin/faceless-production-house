@@ -215,12 +215,6 @@ aside section { margin-top: 0; }
 .hero .house-screen { height: 100%; margin: 0; display: flex; flex-direction: column; }
 .hero .house-screen > .error { margin: 0.25rem 0; }
 .hero .house-screen > .floor2 { flex: 1; }
-/* the view toggle sits on the footer's line */
-.office-view-footer { position: fixed; z-index: 1; left: 50%; bottom: 0.32rem; transform: translateX(-50%); display: flex; }
-.office-view-toggle { display: inline-flex; gap: 0.1rem; padding: 0.12rem; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); }
-.office-view-toggle button { padding: 0.25rem 0.65rem; border: 0; border-radius: 999px; color: var(--mute); background: transparent; font: inherit; font-size: 0.8125rem; cursor: pointer; }
-.office-view-toggle button[aria-pressed="true"] { color: var(--chalk); background: var(--slate); box-shadow: inset 0 0 0 1px var(--line); }
-.office-view-toggle button:focus-visible { outline-offset: 1px; }
 .workflow-canvas { flex: 1; min-height: 0; margin: 0; display: flex; flex-direction: column; overflow: auto; background: transparent; }
 .workflow-canvas svg { width: 100%; height: 100%; min-height: 0; flex: 1; display: block; }
 .workflow-link { stroke: var(--mute); stroke-width: 2; }
@@ -412,7 +406,7 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 }
 
 /* isometric bots */
-.bot2 { cursor: help; outline: none; }
+.bot2 { outline: none; }
 .tip1 { font-size: 12px; font-weight: 600; fill: var(--chalk); font-family: var(--font-sans), sans-serif; }
 .tip2 { font-size: 11px; fill: var(--mute); font-family: var(--font-sans), sans-serif; }
 
@@ -490,8 +484,6 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 .town .led-pulse { animation: led 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .town .led-pulse, .town .zzz2 { animation: none; } }
 .hero { padding-bottom: 2.6rem; }
-/* too narrow for one line: the toggle goes just above the footer */
-@media (max-width: 640px) { .office-view-footer { bottom: 2.4rem; } .hero { padding-bottom: 4.4rem; } }
 /* LED face animations */
 .led-face .blink { animation: blink 3.4s infinite; }
 .led-face .beat { animation: led 0.9s ease-in-out infinite; }
@@ -557,3 +549,6 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
   .acc-actions .link { padding: 0.5rem 0.2rem; }
 }
 .scroll:focus-visible { outline-offset: -2px; }
+
+/* view switches on double tap; no text selection or double-tap zoom on the canvas */
+.house-screen { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
