@@ -58,6 +58,28 @@ def check_png(path, want):
         raise RuntimeError(f"{path.name} is not a {want[0]}x{want[1]} RGBA PNG")
 
 
+def render_backdrop(plan, out_dir, only=None, scale=None):
+    """Full-frame 3D frames (JPEG) behind the motion layer. Returns the frames folder.
+    Rendered at CONFIG backdrop scale and enlarged by ffmpeg: soft shapes lose little and frames cost far less."""
+    validate(plan)
+    frames_dir = Path(out_dir).resolve()
+    frames_dir.mkdir(parents=True)
+    exe = blender_path()
+    with tempfile.TemporaryDirectory() as tmp:
+        job = Path(tmp) / "job.json"
+        job.write_text(json.dumps({"plan": plan, "frames_dir": str(frames_dir), "only": only,
+                                   "samples": CONFIG["backdrop"]["samples"], "scale": scale or CONFIG["backdrop"]["scale"]}))
+        log = Path(tmp) / "blender.log"
+        with log.open("w") as fh:
+            p = subprocess.run([exe, "--background", "--factory-startup", "--python-exit-code", "1",
+                                "--python", str(HERE / "blender_scenes.py"), "--", str(job)], stdout=fh, stderr=subprocess.STDOUT, timeout=5400)
+        want = len(only) if only else round(plan["duration_s"] * plan["fps"])
+        made = len(list(frames_dir.glob("*.jpg")))
+        if p.returncode != 0 or made != want:
+            raise RuntimeError(f"Blender backdrop failed (exit {p.returncode}, {made}/{want} frames)\n{log.read_text()[-1500:]}")
+    return frames_dir
+
+
 def render(plan, out_dir, mov=False):
     validate(plan)
     out = Path(out_dir).resolve()

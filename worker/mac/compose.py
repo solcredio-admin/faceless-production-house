@@ -41,9 +41,9 @@ def audio_graph(first, narration, music, sfx, total):
     return ";".join(graph)
 
 
-def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264"):
+def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264", backdrop=None):
     """work: job folder (cwd for ffmpeg). files: {"narration", "music", "scene<N>", "sfx<i>"} -> local path.
-    overlay: folder of transparent PNG frames, or None."""
+    overlay: folder of transparent PNG frames, or None. backdrop: folder of full-frame JPEGs that replaces footage."""
     if encoder not in ENCODERS:
         raise ValueError(f"unknown encoder {encoder!r}; choose from {sorted(ENCODERS)}")
     cfg, words = inputs["render"], inputs["words"]
@@ -52,7 +52,7 @@ def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264"):
     total = times[-1][1]
 
     segments = []
-    for scene, (start, end) in zip(inputs["storyboard"]["scenes"], times):
+    for scene, (start, end) in [] if backdrop else zip(inputs["storyboard"]["scenes"], times):
         clip, name = files[f"scene{scene['scene']}"], f"seg{int(scene['scene']):02d}.mp4"
         run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", str(clip),
              "-frames:v", str(max(1, round((end - start) * fps))), "-an", "-vf", render.footage_filter(clip, scene["scene"], W, H, fps),
@@ -64,11 +64,16 @@ def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264"):
     (work / "subs.ass").write_text(render.ass_subtitles(render.caption_groups(timed), inputs["brand"], cfg))
     shutil.copytree(fonts_dir, work / "fonts", dirs_exist_ok=True)  # libass reads these, not the system's
 
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "list.txt"]
-    video, first = "[0:v]setsar=1", 1
+    if backdrop:
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(backdrop / "%05d.jpg")]
+        base = f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=1"
+    else:
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "list.txt"]
+        base = "[0:v]setsar=1"
+    video, first = base, 1
     if overlay:
         cmd += ["-framerate", str(fps), "-i", str(overlay / "%05d.png")]
-        video, first = "[0:v]setsar=1[bg];[bg][1:v]overlay=eof_action=pass:format=auto", 2
+        video, first = f"{base}[bg];[bg][1:v]overlay=eof_action=pass:format=auto", 2
     cmd += ["-i", str(files["narration"])]
     if files.get("music"):
         cmd += ["-stream_loop", "-1", "-i", str(files["music"])]

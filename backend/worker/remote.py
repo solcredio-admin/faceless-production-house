@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import curated_stages
+import subjects
 from motion_plan import build_plan
 from production import latest, save_artifact, set_status, style_for
 
@@ -43,8 +44,9 @@ def render_inputs(c, pid):
     board = json.loads(latest(c, pid, "storyboard")[0].read_text())
     words = json.loads(latest(c, pid, "words")[0].read_text())
     audio_s = float(latest(c, pid, "narration")[1]["duration_s"])
+    blender = cfg.get("visuals") == "blender"
     footage = []
-    for scene in board["scenes"]:
+    for scene in [] if blender else board["scenes"]:
         ref = file_ref(c, pid, f"scene{scene['scene']:02d}_video")
         if not ref:
             raise RuntimeError(f"scene {scene['scene']} has no selected stock footage")
@@ -57,9 +59,13 @@ def render_inputs(c, pid):
                 raise RuntimeError(f"SFX cue names {cue['kind']!r}, which has no file")
             cues.append({"at_s": cue["at_s"], "gain_db": cue.get("gain_db", 0), "file": ref})
     style_id = style_for(c, pid)
-    return {"production_id": pid, "style_id": style_id, "render": cfg, "brand": strategy["brand"], "storyboard": board,
+    plan = build_plan(style_id, board, words, audio_s)
+    if blender:
+        for scene, subject in zip(plan["scenes"], subjects.for_scenes(board["scenes"])):
+            scene["subject"] = subject
+    return {"production_id": pid, "style_id": style_id, "visuals": "blender" if blender else "stock", "render": cfg, "brand": strategy["brand"], "storyboard": board,
             "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
-            "music": file_ref(c, pid, "music"), "sfx": cues, "motion_plan": build_plan(style_id, board, words, audio_s)}
+            "music": file_ref(c, pid, "music"), "sfx": cues, "motion_plan": plan}
 
 
 def router(pool, auth, claim, finish, set_worker, mac_renders):

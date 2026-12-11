@@ -202,6 +202,7 @@ def assets(payload):
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
         strat = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
         content = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
+        blender = c.execute("SELECT value->>'visuals' FROM settings WHERE key='render'").fetchone()[0] == "blender"
         available, files = {}, {}
         if content.get("edit_decisions") or any(sc.get("visual") == "asset" for sc in board["scenes"]):
             available, files = held_assets(c, pid, strat)
@@ -213,7 +214,7 @@ def assets(payload):
                     role=content.get("edit_llm", "claude"), production_id=pid, commit=c.commit, note=board.get("revision_note", ""))}
                 save_artifact(c, pid, "storyboard", "storyboard/storyboard-v{v}.json", board)
         used, stock, branded = set(), 0, 0
-        for sc in board["scenes"]:
+        for sc in [] if blender else board["scenes"]:  # Blender draws every scene: no footage is searched or stored
             seconds = sc.get("est_duration_s", 5)
             if sc.get("visual") == "asset" and sc["asset_id"] in files:
                 save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4",

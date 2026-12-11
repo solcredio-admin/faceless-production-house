@@ -338,6 +338,26 @@ class C_Batch(Harness):
         print(f"\n  test 5: 10 videos in review after {made / 60:.1f} min; 10 published to the dry-run adapter only")
 
 
+class E_BlenderOnly(Harness):
+    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0.02"}
+
+    def test_6_no_stock_footage_and_only_the_mac_renders(self):
+        import psycopg
+        with psycopg.connect(self.db_url) as c:
+            c.execute("UPDATE settings SET value = value || '{\"visuals\": \"blender\"}' WHERE key='render'")
+        self.run_until(self.queued_render, 5, "up to the render")
+        for _ in range(8):  # the server's own runners and fallback must leave it for the Mac
+            time.sleep(1)
+        self.assertEqual(self.rows("SELECT status FROM jobs WHERE kind='render'"), [("queued",)])
+        self.mac_render()
+        self.run_until(lambda: self.statuses() == ["awaiting_review"], 5, "after the render")
+        self.assertEqual(self.rows("SELECT count(*) FROM artifacts WHERE kind LIKE 'scene%%_video'")[0][0], 0)
+        self.assertEqual(self.rows("SELECT count(*) FROM pixabay_cache")[0][0], 0)
+        self.assertEqual(self.rows("SELECT count(*) FROM assets")[0][0], 0)
+        self.assertTrue(self.rows("SELECT passed FROM qa_reports ORDER BY id DESC LIMIT 1")[0][0])
+        print("\n  test 6: full Blender video passed media QA; no footage searched or stored")
+
+
 class D_StyleDryRun(unittest.TestCase):
     def test_4_style_from_reference_on_a_local_clip(self):
         from test_style_from_reference import make_clip

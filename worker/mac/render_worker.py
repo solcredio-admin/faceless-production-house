@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "motion"), str(HERE.parents[1] / "backend" / "worker"), str(HERE.parents[1] / "scripts")]
-from render_motion import font_files, render as render_motion
+from render_motion import font_files, render as render_motion, render_backdrop
 from compose import ENCODERS, composite
 import claude_cli
 import curated_stages
@@ -229,7 +229,11 @@ def run_job(api, job):
                 render_motion(inputs["motion_plan"], work / "motion")
                 overlay = work / "motion" / "frames"
             beat.check()
-            mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"])
+            backdrop = None
+            if inputs.get("visuals") == "blender":  # full 3D scenes instead of stock footage
+                backdrop = render_backdrop(inputs["motion_plan"], work / "backdrop")
+                beat.check()
+            mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"], backdrop)
         beat.check()
         dest = cfg["nas"] / Path(inputs["production_id"]).name / f"job-{job_id}" / "final.mp4"
         sha = upload_to_nas(mp4, dest)
