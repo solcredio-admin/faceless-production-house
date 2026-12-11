@@ -10,8 +10,8 @@
     },
     {
       "title": "Reconnect YouTube",
-      "detail": "The CH01 to CH03 sign-ins have expired or been revoked, so publishing and analytics are stopped. Set the Google OAuth consent screen to In production, then reconnect CH01 to CH04 on the Accounts page.",
-      "status": "todo"
+      "detail": "CH01 to CH04 reconnected on 11 December. Keep the Google consent screen on In production, or the sign-ins expire again within a week.",
+      "status": "done"
     },
     {
       "title": "Allow a contact in research requests?",
@@ -20,8 +20,8 @@
     },
     {
       "title": "Add a YouTube Data API key",
-      "detail": "Unlocks competition scoring and competitor monitoring (WF-003). Add YOUTUBE_API_KEY to emeruth's .env.",
-      "status": "todo"
+      "detail": "Not needed: research reads YouTube with the connected channels' sign-in.",
+      "status": "done"
     }
   ],
   "phases": [
@@ -171,8 +171,8 @@
         },
         {
           "title": "YouTube search and competitor data",
-          "status": "blocked",
-          "note": "Built: competition is measured from YouTube's top recent videos, 80 topics a day. Switches on when YOUTUBE_API_KEY is added to emeruth's .env; until then it stays neutral."
+          "status": "done",
+          "note": "Verified live: trending videos in each channel's categories and competition scoring, 80 topics a day."
         },
         {
           "title": "Deterministic topic scoring with configurable weights",
@@ -342,8 +342,8 @@
         },
         {
           "title": "YouTube adapter",
-          "status": "blocked",
-          "note": "Uploaded 16 videos, but the CH01 to CH03 sign-ins have expired or been revoked. Set the Google consent screen to In production, then reconnect on the Accounts page."
+          "status": "done",
+          "note": "17 videos published and verified; channels reconnected. API uploads stay private until Google's audit."
         },
         {
           "title": "TikTok, Instagram and Facebook adapters",
@@ -399,8 +399,8 @@
         },
         {
           "title": "First real analytics",
-          "status": "blocked",
-          "note": "Waiting for the YouTube channels to be reconnected. Collection resumes by itself."
+          "status": "done",
+          "note": "24 hour, 48 hour and 7 day statistics stored for published videos, with channel scores."
         }
       ]
     },
@@ -625,19 +625,7 @@
     "New channels need no redesign",
     "New platforms plug in as independent adapters"
   ],
-  "criteriaMet": [
-    1,
-    2,
-    3,
-    4,
-    5,
-    7,
-    8,
-    9,
-    13,
-    14,
-    15
-  ],
+  "criteriaMet": [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15],
   "targets": [
     {
       "label": "30–45 days",
