@@ -249,6 +249,20 @@ def inbox(c):
     return [dict(zip(cols, r)) for r in rows.fetchall()]
 
 
+def discard(c, uid, actor):
+    """Throw away an unsuitable inbox file. The row stays (status refused) so the NAS scan never re-registers it."""
+    row = c.execute("SELECT status, path FROM uploads WHERE id=%s FOR UPDATE", (uid,)).fetchone()
+    if not row:
+        raise Refused("no such upload", 404)
+    if row[0] != "inbox":
+        raise Refused(f"this item is {row[0]}, not waiting in the Inbox", 409)
+    if row[1]:
+        (root() / row[1]).unlink(missing_ok=True)
+    c.execute("UPDATE uploads SET status='refused', note='discarded: not suitable' WHERE id=%s", (uid,))
+    event(c, actor, "upload", uid, "upload_discarded", {})
+    return {"ok": True}
+
+
 def assign(c, uid, channel_id, actor):
     row = c.execute("SELECT name, kind, size, sha256, status, path FROM uploads WHERE id=%s FOR UPDATE", (uid,)).fetchone()
     if not row:

@@ -22,6 +22,10 @@ class AssignIn(BaseModel):
     actor: str = Field(min_length=1, max_length=100)
 
 
+class DiscardIn(BaseModel):
+    actor: str = Field(min_length=1, max_length=100)
+
+
 class NicheIn(BaseModel):
     name: str = Field(min_length=2, max_length=60)
     description: str = Field("", max_length=500)
@@ -79,6 +83,10 @@ def router(pool, auth):
     @api.post("/uploads/{uid}/assign")
     def assign(uid: str, b: AssignIn):
         return call(lambda c: curated.assign(c, uid, b.channel_id, b.actor))
+
+    @api.post("/uploads/{uid}/discard")
+    def discard(uid: str, b: DiscardIn):
+        return call(lambda c: curated.discard(c, uid, b.actor))
 
     @api.get("/niches")
     def niches():

@@ -10,7 +10,7 @@ async function relay(req, method, { params }) {
   const path = (await params).path || [];
   const [id, action] = path;
   const ok = (method === "POST" && path.length === 0) || (method === "PUT" && path.length === 1 && UPLOAD.test(id)) ||
-    (method === "POST" && path.length === 2 && UPLOAD.test(id) && action === "assign");
+    (method === "POST" && path.length === 2 && UPLOAD.test(id) && (action === "assign" || action === "discard"));
   if (!admin(req) || !sameOrigin(req) || !ok) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
   const actor = userFromRequest(req).username;
   let target = `/uploads${path.length ? `/${path.join("/")}` : ""}`, body, type = "application/json";

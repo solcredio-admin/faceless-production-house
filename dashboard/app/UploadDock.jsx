@@ -75,7 +75,12 @@ function Entry({ item, niches, done }) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel_id: niche }),
     }));
     if (out.ok) return done();
-    setState({ busy: false, error: out.error || "Couldn't start it." });
+    const error = out.error || "Couldn't start it.";
+    if (out.status === 422) {   // the file itself is unsuitable: delete it so it can't sit here forever
+      await fetch(`/api/uploads/${item.id}/discard`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      return setState({ busy: false, error, discarded: true });
+    }
+    setState({ busy: false, error });
   }
   return (
     <div className="dock-item">
@@ -86,7 +91,7 @@ function Entry({ item, niches, done }) {
           <p className="note">{item.text} {item.pct}%</p>
         </>
       )}
-      {item.stage === "pick" && (
+      {item.stage === "pick" && !state.discarded && (
         <form className="inline-form" onSubmit={start}>
           <label className="sr-label">Niche
             <select value={niche} onChange={(e) => setNiche(e.target.value)} required>
@@ -104,6 +109,7 @@ function Entry({ item, niches, done }) {
         </>
       )}
       {state.error && <p className="error" role="alert">{state.error}</p>}
+      {state.discarded && <><p className="note">The file was deleted.</p><button className="link" onClick={done}>Dismiss</button></>}
     </div>
   );
 }
