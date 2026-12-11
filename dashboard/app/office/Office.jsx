@@ -43,6 +43,7 @@ const JOB = {
 };
 
 export function mood(w) {
+  if (w.state === "off") return { mood: "sleepy", face: "😴", say: "switched off, sleeping" };
   if (w.state === "down") return { mood: "broken", face: "🔧", say: "not checking in" };
   if (w.state === "working") {
     if ((w.queued || 0) > 10) return { mood: "stressed", face: "😅", say: `${JOB[w.job_kind] || w.job_kind}, ${w.queued} jobs waiting` };

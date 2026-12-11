@@ -61,10 +61,10 @@ function elapsed(seconds) {
 }
 
 function WorkerCard({ worker }) {
-  const state = worker.state === "working" ? "Working" : worker.state === "down" ? "Offline" : "Idle";
+  const state = worker.state === "working" ? "Working" : worker.state === "down" ? "Offline" : worker.state === "off" ? "Off" : "Idle";
   const current = worker.state === "working"
     ? taskLabel(worker.job_kind) || "Task not reported"
-    : worker.state === "down" ? "Worker is offline" : "No active task";
+    : worker.state === "down" ? "Worker is offline" : worker.state === "off" ? "Switched off" : "No active task";
   const done = worker.done_kind
     ? `${taskLabel(worker.done_kind)}${worker.done_target ? ` - ${worker.done_target}` : ""}`
     : "No completed task recorded";

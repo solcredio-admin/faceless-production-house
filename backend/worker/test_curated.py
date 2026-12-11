@@ -368,7 +368,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(app.set_mac_render(app.MacRender(enabled=False, actor="owner")), {"enabled": False, "online": False, "busy": False})
         self.assertEqual(self.one("SELECT status FROM jobs WHERE id=%s", held["id"]), "queued")
         self.assertIsNone(worker.step(api))
-        self.assertEqual(self.one("SELECT count(*) FROM workers WHERE host='mac'"), 0)
+        # kept, so the office keeps its room, but shown as switched off
+        self.assertEqual({w["state"] for w in app.workers()["workers"] if w["host"] == "mac"}, {"off"})
         with self.assertRaises(urllib.error.HTTPError) as refused:
             api.json("POST", f"/remote/jobs/{held['id']}/heartbeat", {"worker": "mac"})
         self.assertEqual(refused.exception.code, 409)

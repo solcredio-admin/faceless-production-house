@@ -54,7 +54,7 @@ def checks(c, cfg):
                      "WHERE e.entity='production' AND e.action='awaiting_review' AND p.source='auto'").fetchone()[0]
     stalled = active and last is not None and last > cfg["stall_hours"]
     out["pipeline_stall"] = f"no new video reached review in {last:.1f} h" if stalled else None
-    down = [r[0] for r in c.execute("SELECT name FROM workers WHERE heartbeat_at < now() - interval '3 minutes' AND name NOT LIKE '%%-noop-%%' "
+    down = [r[0] for r in c.execute("SELECT name FROM workers WHERE heartbeat_at < now() - interval '3 minutes' AND heartbeat_at <> 'epoch' AND name NOT LIKE '%%-noop-%%' "
                                     "AND name NOT LIKE '%%-sleep-%%' AND name NOT LIKE '%%-fail-%%'")]
     out["workers_down"] = f"workers not checking in: {', '.join(down)}" if down else None
     stuck = c.execute("SELECT count(*) FROM publications pu WHERE pu.status='uploading' AND NOT EXISTS (SELECT 1 FROM jobs j "
