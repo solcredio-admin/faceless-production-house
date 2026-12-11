@@ -552,3 +552,56 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 
 /* view switches on double tap; no text selection or double-tap zoom on the canvas */
 .house-screen { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+
+/* ---------- worker town: living scenery (all motion off for reduced-motion) ---------- */
+.town { --amp: 2.5deg; }
+.town[data-wx="rain"] { --amp: 5deg; }
+.hero .floor2.town svg { overflow: visible; }
+.town .sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway var(--sd, 4s) ease-in-out var(--dl, 0s) infinite; }
+@keyframes sway { 0%, 100% { transform: skewX(calc(var(--amp) * -1)); } 50% { transform: skewX(var(--amp)); } }
+.town .glow { animation: glow 3.2s ease-in-out infinite; }
+/* water: streaks slide down the x axis of the grid, banks foam, lilies bob, rings spread */
+.town .tx-wave.flow { animation: flow 3.4s linear infinite; }
+@keyframes flow { 0% { transform: translate(-12px, -6px); opacity: 0; } 35%, 65% { opacity: 1; } 100% { transform: translate(12px, 6px); opacity: 0; } }
+.town .tx-foam { fill: light-dark(rgb(255 255 255 / .55), rgb(190 220 255 / .3)); stroke: none; animation: glow 3s ease-in-out infinite; }
+.town .lily { fill: light-dark(#4fae5e, #2f7a55); stroke: none; }
+.town .bob { animation: bob 3.6s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-1.5px); } }
+.town .ripple { fill: none; stroke: light-dark(#fff, #a9c8ff); stroke-width: 1.2; transform-box: fill-box; transform-origin: center; animation: ripple 4.5s ease-out infinite; }
+@keyframes ripple { from { transform: scale(.15); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
+/* sky */
+.town .drift { animation: drift 150s linear infinite; opacity: .5; transition: opacity 4s; }
+.town[data-wx="cloudy"] .drift { opacity: .85; }
+.town[data-wx="rain"] .drift { opacity: .9; }
+@keyframes drift { to { transform: translateX(var(--span)); } }
+.town .cloud { fill: light-dark(#e3e8f0, #8d96bd); transition: fill 4s; }
+.town[data-wx="rain"] .cloud { fill: light-dark(#8e98ad, #4a5272); }
+.town .cloud-shadow { fill: rgb(10 10 40 / .1); }
+.town .rain { animation: wx-in 3s; transition: opacity 3s; }
+.town .rain line { stroke: light-dark(#6d8fb8, #a9c8ff); stroke-width: 2.2; stroke-linecap: round; opacity: .75; animation: fall .8s linear infinite; }
+.town:not([data-wx="rain"]) .rain { opacity: 0; }
+@keyframes fall { from { transform: translate(6px, -50px); } to { transform: translate(-14px, 60px); } }
+@keyframes wx-in { from { opacity: 0; } }
+.town .mote { fill: light-dark(rgb(255 255 255 / .75), #ffe27a); animation: float 10s ease-in-out infinite, led 3.1s ease-in-out infinite; }
+@keyframes float { 25% { transform: translate(14px, -10px); } 50% { transform: translate(-6px, -22px); } 75% { transform: translate(-16px, -8px); } }
+@media (prefers-reduced-motion: reduce) {
+  .town .sway, .town .glow, .town .flow, .town .tx-foam, .town .bob, .town .ripple, .town .drift, .town .mote { animation: none; }
+  .town .rain { display: none; }
+}
+
+/* Home page: the sky fills the whole screen; header, panel and footer are see-through over it */
+body:has(.hero) { background:
+  radial-gradient(ellipse 40% 30% at 80% 12%, light-dark(rgb(255 236 170 / .75), rgb(190 200 255 / .22)), transparent),
+  radial-gradient(1.2px 1.2px at 12% 18%, light-dark(transparent, #fff), transparent), radial-gradient(1.2px 1.2px at 33% 9%, light-dark(transparent, #fff), transparent),
+  radial-gradient(1.2px 1.2px at 58% 22%, light-dark(transparent, #fff), transparent), radial-gradient(1.2px 1.2px at 91% 36%, light-dark(transparent, #fff), transparent),
+  linear-gradient(180deg, light-dark(#a9dcf5, #0b1029) 0%, light-dark(#dff1ee, #1b2150) 55%, light-dark(#f7efd3, #2c2549) 100%) fixed; }
+body:has(.hero) .top, body:has(.hero) .foot, .hero, .hero .floor2.town { background: transparent; }
+
+/* theme switch: circular reveal plus a rising sun (light) or moon (dark) */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-group(orb), ::view-transition-new(orb) { animation: none; }
+.orb { position: fixed; left: 80%; top: 12%; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; pointer-events: none; z-index: 9999;
+  view-transition-name: orb; animation: orb-rise 1.6s ease-out both; }
+.orb.sun { background: radial-gradient(circle, #fffbd6 0 30%, #ffd75e 55%, rgb(255 180 60 / 0) 72%); box-shadow: 0 0 90px 40px rgb(255 200 80 / .55); }
+.orb.moon { background: transparent; box-shadow: inset -26px 6px 0 0 #f1f3ff, 0 0 70px 20px rgb(170 185 255 / .45); width: 90px; height: 90px; margin: -45px 0 0 -45px; }
+@keyframes orb-rise { from { transform: translateY(260px) scale(.5); opacity: 0; } 35% { opacity: 1; } 70% { transform: none; opacity: 1; } to { transform: scale(1.25); opacity: 0; } }

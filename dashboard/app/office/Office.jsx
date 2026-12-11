@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldReturnToQuarters } from "../../lib/worker-room.mjs";
 import { buildTown, hash, key, neighbors, stepBots } from "../../lib/town.mjs";
 import { DizzyStars, Face } from "./faces";
-import { Asset, at, Block, poly, Texture } from "./scenery";
+import { Asset, at, Block, poly, Shore, Texture } from "./scenery";
+import { useWeather, Weather } from "./weather";
 import { Prop, roomTheme } from "./rooms";
 import WorkflowCanvas from "./WorkflowCanvas";
 import sw from "./bot/sw.png";
@@ -131,6 +132,7 @@ function ground(town, x, y) {
     <g>
       <Block x={x} y={y} w={1} d={1} h={h - BASE} z={BASE} cls={water ? "water" : n % 4 ? "grass" : "meadow"} />
       <Texture kind={water ? "water" : "grass"} x={x} y={y} h={h} n={n} />
+      {water && <Shore x={x} y={y} h={h} n={n} dry={[[-1, 0], [1, 0], [0, -1], [0, 1]].map(([a, b]) => !town.scenery.get(key(x + a, y + b))?.water)} />}
       {shaded(x - 1, y) && strip([[0, 0], [0.35, 0], [0.35, 1], [0, 1]])}
       {shaded(x, y - 1) && strip([[0, 0], [1, 0], [1, 0.35], [0, 0.35]])}
       {asset && <Asset kind={asset} x={x} y={y} h={h} />}
@@ -253,6 +255,7 @@ export default function Office() {
   const [viewMode, setViewMode] = useState("town");
   const [positions, setPositions] = useState({});
   const [hover, setHover] = useState(null);
+  const wx = useWeather();
   const workersRef = useRef([]);
   const roster = data?.workers || [];
   const town = useMemo(() => buildTown(roster.length), [roster.length]);
@@ -335,10 +338,11 @@ export default function Office() {
       {viewMode === "workflow" ? (
         <WorkflowCanvas workers={roster} jobs={data?.jobs || {}} queuedByKind={data?.queued_by_kind || {}} />
       ) : (
-        <div className="floor2 town">
+        <div className="floor2 town" data-wx={wx}>
           {roster.length ? (
             <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="group" aria-label={`Isometric worker town: ${town.rooms.length} worker rooms, ${bots.filter((b) => b.busy).length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
               {scene.map((item) => item.el)}
+              <Weather wx={wx} box={[minX, minY, maxX - minX, maxY - minY]} />
               {bots.map((b, i) => <RoomSign key={b.name} room={town.rooms[i]} label={`${b.icon} ${b.role}`} color={b.color} task={b.state === "working" ? JOB[b.job_kind] || b.job_kind : null} />)}
               <RoomSign room={q} label="Sleeping quarters" color="#8b7bd8" />
               {tip}
