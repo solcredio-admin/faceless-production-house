@@ -500,3 +500,17 @@ code { font-size: 0.8rem; background: var(--panel); padding: 0.1rem 0.35rem; bor
 .hero { padding-bottom: 2.6rem; }
 /* too narrow for one line: the toggle goes just above the footer */
 @media (max-width: 640px) { .office-view-footer { bottom: 2.4rem; } .hero { padding-bottom: 4.4rem; } }
+/* LED face animations */
+.led-face .blink { animation: blink 3.4s infinite; }
+.led-face .beat { animation: led 0.9s ease-in-out infinite; }
+.led-face .spin, .bot2 .orbit { animation: spin 1.1s linear infinite; }
+.led-face .spin { transform-box: fill-box; transform-origin: center; }
+.bot2 .orbit { animation-duration: 2s; }
+.led-face .drip { animation: drip 1.2s ease-in infinite; }
+.led-face .snore { animation: led 1.8s ease-in-out infinite; }
+.m-dizzy .sprite { animation: sway 1.2s ease-in-out infinite; }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes drip { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
+@keyframes sway { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .led-face *, .bot2 .orbit { animation: none !important; } }
