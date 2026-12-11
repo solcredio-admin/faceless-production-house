@@ -8,7 +8,7 @@ Rules: nothing publishes without an approval row whose render + metadata hashes 
 invalidated if either file changed); one publication per (production, account) at the DB level; adapters are
 independent so a TikTok outage can't block YouTube. 'dryrun' exercises the whole path without a platform.
 """
-import json, os, urllib.parse, urllib.request
+import json, os, urllib.parse, urllib.request, subprocess
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -110,7 +110,12 @@ class YouTube:
         rt = json.load(open(path))["refresh_token"]
         body = urllib.parse.urlencode({"client_id": keys["client_id"], "client_secret": keys["client_secret"],
                                        "refresh_token": rt, "grant_type": "refresh_token"}).encode()
-        return _json(urllib.request.Request("https://oauth2.googleapis.com/token", body))[0]["access_token"]
+        try:
+            return _json(urllib.request.Request("https://oauth2.googleapis.com/token", body))[0]["access_token"]
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 401):
+                raise
+            raise NotConfigured(f"YouTube sign-in for {account['credential_ref']} expired or was revoked: reconnect it on the Accounts page")
 
     def upload(self, video, meta, account, settings):
         tok = self.token(account)
@@ -124,10 +129,25 @@ class YouTube:
             json.dumps(body).encode(), {"Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8",
                                         "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(video.stat().st_size)})
         _, headers = _json(init)
-        put = urllib.request.Request(headers["Location"], video.read_bytes(), {"Content-Type": "video/mp4"}, method="PUT")
-        resp, _ = _json(put, timeout=1800)
-        return {"external_id": resp["id"], "url": f"https://youtube.com/shorts/{resp['id']}", "status": "processing",
-                "sent": {"privacy": body["status"]["privacyStatus"]}}
+        with video.open("rb") as body_file:  # streamed: a long-form render does not fit comfortably in memory
+            put = urllib.request.Request(headers["Location"], body_file, {"Content-Type": "video/mp4", "Content-Length": str(video.stat().st_size)}, method="PUT")
+            resp, _ = _json(put, timeout=1800)
+        link = "watch?v=" if meta.get("format") == "long-16x9" else "shorts/"
+        return {"external_id": resp["id"], "url": f"https://youtube.com/{link}{resp['id']}", "status": "processing",
+                "sent": {"privacy": body["status"]["privacyStatus"], "thumbnail": self.set_thumbnail(tok, resp["id"], settings.get("thumbnail"))}}
+
+    def set_thumbnail(self, tok, video_id, png):
+        """After the upload: whatever happens here, the video is already up and must not be uploaded again."""
+        if not png:
+            return "none"
+        try:
+            jpg = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(png), "-q:v", "3", "-f", "mjpeg", "-"],
+                                 capture_output=True, check=True, timeout=60).stdout  # YouTube caps thumbnails at 2 MB
+            _json(urllib.request.Request(f"https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={video_id}", jpg,
+                                         {"Authorization": f"Bearer {tok}", "Content-Type": "image/jpeg"}))
+            return "set"
+        except Exception as e:  # e.g. 403 until the channel is phone-verified
+            return f"skipped: {type(e).__name__} {getattr(e, 'code', '')}".strip()
 
     def verify(self, external_id, account):
         tok = self.token(account)
@@ -139,7 +159,7 @@ class YouTube:
         if st.get("uploadStatus") in ("rejected", "failed"):
             return {"status": "failed", "reason": st.get("rejectionReason") or st.get("failureReason")}
         if st.get("uploadStatus") == "processed":
-            return {"status": "published", "url": f"https://youtube.com/shorts/{external_id}", "privacy": st.get("privacyStatus")}
+            return {"status": "published", "url": None, "privacy": st.get("privacyStatus")}  # keep the link the upload recorded
         return {"status": "processing"}
 
 
@@ -192,6 +212,10 @@ def publish(payload):
         settings = {**cfg.get(platform, {}), **account_settings}
         if platform == "youtube" and approver == "quality-bot" and not account_settings.get("privacy"):
             settings["privacy"] = "public"
+        thumb = c.execute("SELECT path FROM artifacts WHERE production_id=%s AND kind='thumbnail' AND meta->>'render_sha256'=%s "
+                          "ORDER BY version DESC LIMIT 1", (pid, r_sha)).fetchone()  # only a frame of the approved render
+        if thumb:
+            settings["thumbnail"] = thumb[0]
         c.execute("UPDATE publications SET status='uploading', attempts=attempts+1 WHERE id=%s", (pub_id,))
         c.commit()
         try:

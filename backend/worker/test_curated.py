@@ -270,7 +270,7 @@ class EndToEnd(unittest.TestCase):
         detail = app.production_detail(pid)
         self.assertEqual((detail["source"], detail["metadata"]["generated"]), ("video", True))
         m = detail["qa"]["checks"]["measurements"]
-        self.assertEqual((m["width"], m["height"], m["has_audio"]), (1080, 1920, True))
+        self.assertEqual((m["width"], m["height"], m["has_audio"]), (1920, 1080, True))  # a video upload is long-form
         self.assertNotIn("Today we sold. Today", detail["script"])
         if keep := os.environ.get("E2E_KEEP"):
             shutil.copy(next((self.tmp / "work/projects").glob(f"*/*/{pid}/renders/*.mp4")), Path(keep) / "curated.mp4")
@@ -327,3 +327,50 @@ class EndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LongForm(unittest.TestCase):
+    def test_frame_and_caption_layout_follow_the_format(self):
+        import curated_stages, render
+        cfg = {"width": 1080, "height": 1920, "subtitle_margin_v": 420, "fps": 30}
+        self.assertIs(render.frame(cfg, "short-9x16"), cfg)
+        wide = render.frame(cfg, render.LONG)
+        self.assertEqual((wide["width"], wide["height"]), (1920, 1080))
+        inputs = {"render": wide, "palette": {"accent": "#38BDF8"}, "brand": None, "fonts": {"display": "Anton"}, "words": [{"w": "Hello.", "s": 0.0, "e": 0.5}],
+                  "board": {"caption_style": "karaoke", "emphasis": [], "callouts": [], "duration_s": 5.0, "hook": {"text": "Hello.", "start": 0.0}}}
+        ass = curated_stages.captions(inputs)
+        self.assertIn("PlayResX: 1920", ass)
+        self.assertIn(",60,60,60,1", ass)   # the headline sits near the top of a 1080 px tall frame
+
+    def test_upright_upload_gets_bars_not_a_crop(self):
+        import json, subprocess, tempfile
+        from pathlib import Path
+        import sandbox
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=white:s=360x640:d=1", "-f", "lavfi", "-i", "sine=d=1",
+                            "-shortest", "-pix_fmt", "yuv420p", "-f", "mov", str(folder / "input")], check=True)
+            sandbox.ingest(folder, 60, landscape=True)
+            probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(folder / "clean.mp4")], capture_output=True, text=True).stdout)
+            self.assertEqual((probe["streams"][0]["width"], probe["streams"][0]["height"]), (1920, 1080))
+            corner = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(folder / "clean.mp4"), "-vf", "crop=4:4:0:540,format=gray", "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True).stdout
+            self.assertLess(max(corner), 40)
+
+
+class ManyCuts(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_many_cuts_stay_in_sync(self):
+        import curated_stages
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=20", "-f", "lavfi", "-i", "sine=d=20",
+                            "-shortest", "-pix_fmt", "yuv420p", str(work / "source.mp4")], check=True)
+            segments = [[round(i * 0.45, 3), round(i * 0.45 + 0.37, 3)] for i in range(40)]  # 0.37 s is not a whole number of frames
+            total = round(sum(e - s for s, e in segments), 3)
+            inputs = {"render": {"width": 320, "height": 180, "fps": 30, "subtitle_margin_v": 20}, "palette": {"accent": "#38BDF8"}, "brand": None,
+                      "fonts": {"display": "Anton"}, "words": [{"w": "Hi.", "s": 0.0, "e": 0.5}], "broll": [],
+                      "board": {"segments": segments, "duration_s": total, "caption_style": "plain", "emphasis": [], "callouts": [], "hook": {"text": "Hi.", "start": 0.0}}}
+            out = curated_stages.compose(work, inputs, {"source": work / "source.mp4"}, ["-c:v", "libx264", "-preset", "ultrafast"])
+            probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(out)], capture_output=True, text=True).stdout)
+            for stream in probe["streams"]:
+                self.assertAlmostEqual(float(stream["duration"]), total, delta=0.1, msg=stream["codec_type"])

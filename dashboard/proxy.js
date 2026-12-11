@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 
 // Route guard for every request (Next.js 16 "proxy", formerly middleware).
+// - Privacy and terms are readable by anyone (Google's consent screen links to them).
 // - Everyone must sign in, on Tailscale too, so a reviewer-only account really only sees Review.
 // - The public address (review.solcredio.net, marked by Caddy with X-FPH-Public) serves ONLY review pages,
 //   whatever the role. Admin tabs exist only on the tailnet address.
 // - The signed-in user is passed to pages as a request header we set ourselves; any client copy is stripped.
 
 const PUBLIC_HOST = process.env.PUBLIC_HOST || "review.solcredio.net";
-const OPEN = [/^\/login$/, /^\/api\/auth\/login$/];
+const OPEN = [/^\/login$/, /^\/api\/auth\/login$/, /^\/(privacy|terms)$/];
 const REVIEWER = [/^\/review(\/.*)?$/, /^\/api\/review\/[^/]+$/, /^\/media\/.+$/, /^\/account$/, /^\/api\/auth\/(logout|password)$/];
 
 async function sessionUser(token) {

@@ -95,7 +95,8 @@ def finish(job, ok, result=None, error=None, worker=None):
         event(c, worker, "job", job["id"], "dead" if dead else "retry", {"error": error, "attempt": job["attempts"]})
     if dead:
         log.error("job %s dead: %s", job["id"], error)
-        notify({"job_id": job["id"], "kind": job["kind"], "error": error})
+        if not (job["kind"] in ("publish", "verify") and str(error).startswith("NotConfigured") and "youtube" in str(error).lower()):
+            notify({"job_id": job["id"], "kind": job["kind"], "error": error})  # sign-in trouble is the watchdog's alert
 
 
 def _post(url, body):
@@ -207,7 +208,7 @@ STAGES = [
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='pipeline' "
      "AND ch.status NOT IN ('retired','paused') AND (ch.strategy ? 'wikipedia_categories' OR ch.strategy ? 'rss') "
      # count the same pool production draws from: QA-passed, unused, at or above the production threshold
-     "AND (SELECT count(*) FROM topics t, settings ct WHERE ct.key='content' AND t.channel_id=ch.id AND t.status IN ('candidate','research') "
+     "AND (SELECT count(*) FROM topics t, settings ct WHERE ct.key='content' AND t.channel_id=ch.id AND t.status IN ('candidate','research','approved') "
      "     AND (t.qa->>'passed')::boolean AND t.score >= (ct.value->>'min_topic_score')::numeric "
      "     AND t.id NOT IN (SELECT topic_id FROM productions)) < (s.value->>'topic_pool_target')::int "
      "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='research' AND j.payload->>'channel_id'=ch.id "
@@ -222,8 +223,9 @@ STAGES = [
      "AND coalesce((SELECT (u.value->>'review_gb')::numeric < (g.value->>'review_cap_gb')::numeric "
      "     AND (u.value->>'free_pct')::numeric > (g.value->>'min_free_pct')::numeric "
      "     FROM settings u, settings g WHERE u.key='nas_usage' AND g.key='storage'), true) "
-     "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status IN ('candidate','research') AND (t.qa->>'passed')::boolean "
-     "    AND t.score >= (s.value->>'min_topic_score')::numeric AND t.id NOT IN (SELECT topic_id FROM productions))"),
+     "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status IN ('candidate','research','approved') AND (t.qa->>'passed')::boolean "
+     "    AND (t.status='approved' OR (NOT coalesce((s.value->>'require_topic_approval')::boolean, false) AND t.score >= (s.value->>'min_topic_score')::numeric)) "
+     "    AND t.id NOT IN (SELECT topic_id FROM productions))"),
 ] + [("storyboard", "SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='storyboard' AND source<>'video'"),
      ("curated_storyboard", "SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='storyboard' AND source='video'")
 ] + [(stage, f"SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='{status}'")
@@ -248,7 +250,9 @@ STAGES += [
                   "JOIN platform_accounts pa ON pa.id=pu.platform_account_id, settings s, jsonb_each_text(s.value->'buckets') b "
                   "WHERE s.key='analytics' AND pu.status='published' AND pa.platform <> 'dryrun' "
                   "AND pu.published_at + make_interval(days => b.value::int) <= now() "
-                  "AND NOT EXISTS (SELECT 1 FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket=b.key)"),
+                  "AND NOT EXISTS (SELECT 1 FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket=b.key) "
+                  "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='analytics' AND j.payload->>'publication_id'=pu.id::text "
+                  "    AND j.payload->>'bucket'=b.key AND j.created_at > now() - interval '6 hours')"),
     ("portfolio", "SELECT '{}'::jsonb WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind='portfolio' AND created_at > now() - interval '24 hours')"),
     # Phase 8: watchdog every N minutes; daily and weekly reports at local time, once per period
     ("watchdog", "SELECT '{}'::jsonb FROM settings o WHERE o.key='ops' AND NOT EXISTS (SELECT 1 FROM jobs WHERE kind='watchdog' "
@@ -268,6 +272,9 @@ MAX_ATTEMPTS = {"video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2}
 PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
+JOB_TIMEOUT_S = {"ingest": 2400, "render": 3600, "publish": 3600}   # a 10 minute upload takes longer than the 30 minute default allows
+
+
 # Self-healing: a dead production stage is reworked from the earliest stage that can change its outcome
 # (a QA failure needs new input, not the same check again). After MAX_REWORKS the production is failed,
 # which frees its in-flight slot so a stuck video can never stall a channel.
@@ -278,9 +285,13 @@ REWORK = {"script": "scripting", "storyboard": "storyboard", "tts": "tts", "subt
 MAX_REWORKS, HEAL_AFTER_MIN = 3, 10
 
 
-def rework_target(kind, reworks):
+def rework_target(kind, reworks, error=""):
     """Where a production goes after its `kind` stage dead-lettered, given how many reworks it already had."""
-    return "failed" if reworks >= MAX_REWORKS else REWORK[kind]
+    if reworks >= MAX_REWORKS:
+        return "failed"
+    if kind == "video_qa" and ("no_black_frames" in error or "no_frozen_frames" in error):
+        return "storyboard"  # bad frames come from the footage, so new narration would not change them
+    return REWORK[kind]
 
 
 def heal(c):
@@ -293,7 +304,7 @@ def heal(c):
         "ORDER BY p.id, j.id DESC",
         (list(STAGE_STATUS), Jsonb(STAGE_STATUS), HEAL_AFTER_MIN)).fetchall()
     for jid, kind, pid, error, n in rows:
-        target = rework_target(kind, n)
+        target = rework_target(kind, n, error or "")
         c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND kind=%s AND payload->>'production_id'=%s", (kind, pid))  # unblocks the feeder
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (target, pid))
         detail = {"job_id": jid, "stage": kind, "to": target, "rework": n + 1, "error": error}
@@ -347,9 +358,21 @@ def reset_stalled(c):
             reset_channel(c, ch, f"{fails} productions failed after self-heal in {RESET_WINDOW_H} h, none reached review")
 
 
+# Dead jobs outside the production stages that are safe to repeat are released after a cool-off, so an outage
+# (LLM down, sign-in expired) fixes itself once the cause is gone. A publish is repeated only when it never started.
+REVIVE_AFTER_H = 6
+
+
+def revive(c):
+    c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND coalesce(finished_at, heartbeat_at, created_at) < now() - make_interval(hours => %s) "
+              "AND (kind IN ('analytics','bot_review','verify') OR (kind='publish' AND error LIKE 'NotConfigured%%' AND payload->>'publication_id' IN ("
+              "SELECT pu.id::text FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.platform='youtube')))", (REVIVE_AFTER_H,))
+
+
 def feed_once():
     queued = []
     with pool.connection() as c:
+        revive(c)
         heal(c)
         reset_stalled(c)
         for kind, sql in STAGES:
@@ -360,8 +383,8 @@ def feed_once():
                 busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND (status IN ('queued','running') "
                                  "OR (status='dead' AND (payload ? 'production_id' OR payload ? 'publication_id')))", (kind, Jsonb(payload))).fetchone()
                 if not busy:
-                    jid = c.execute("INSERT INTO jobs (kind, payload, priority, max_attempts) VALUES (%s,%s,%s,%s) RETURNING id",
-                                    (kind, Jsonb(payload), PRIORITY.get(kind, 200), MAX_ATTEMPTS.get(kind, 3))).fetchone()[0]
+                    jid = c.execute("INSERT INTO jobs (kind, payload, priority, max_attempts, timeout_s) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                                    (kind, Jsonb(payload), PRIORITY.get(kind, 200), MAX_ATTEMPTS.get(kind, 3), JOB_TIMEOUT_S.get(kind, 1800))).fetchone()[0]
                     event(c, "feeder", "job", jid, "create", {"kind": kind, "payload": payload})
                     queued.append((kind, payload))
     return queued
@@ -915,7 +938,7 @@ def production_detail(pid: str):
                             "WHERE pa.production_id=%s ORDER BY a.id", (pid,)).fetchall()
     sheet = json.loads(read("factsheet") or "{}")
     d.update({
-        "video": a.get("render", {}).get("path"), "vtt": a.get("vtt", {}).get("path"),
+        "video": a.get("render", {}).get("path"), "vtt": a.get("vtt", {}).get("path"), "thumbnail": a.get("thumbnail", {}).get("path"),
         "script": a.get("script", {}).get("meta", {}).get("text"), "script_meta": {k: v for k, v in a.get("script", {}).get("meta", {}).items() if k != "text"},
         "metadata": json.loads(read("metadata") or "{}"), "facts": sheet.get("facts", []), "source_url": sheet.get("source_url"),
         "subtitles_qa": a.get("srt", {}).get("meta"), "narration": a.get("narration", {}).get("meta"),
@@ -1034,6 +1057,48 @@ def topics(channel: str | None = None, status: str | None = None, limit: int = 5
     return [dict(zip(["id", "channel_id", "title", "status", "score", "class", "created_at", "sources"], r)) for r in rows]
 
 
+class TopicDecision(BaseModel):
+    status: str = Field(pattern="^(approved|rejected|candidate)$")
+    actor: str = Field(min_length=1, max_length=100)
+
+
+class TopicGate(BaseModel):
+    required: bool
+    actor: str = Field(min_length=1, max_length=100)
+
+
+@app.get("/topic-queue", dependencies=[Depends(auth)])
+def topic_queue():
+    """Topics that could be produced next, plus the ones the owner already decided on."""
+    with pool.connection() as c:
+        required = c.execute("SELECT coalesce((value->>'require_topic_approval')::boolean, false) FROM settings WHERE key='content'").fetchone()[0]
+        rows = c.execute(
+            "SELECT * FROM (SELECT t.id, t.channel_id, ch.name, t.title, t.status, t.score, "
+            "row_number() OVER (PARTITION BY t.channel_id ORDER BY (t.status='approved') DESC, t.score DESC) AS n "
+            "FROM topics t JOIN channels ch ON ch.id=t.channel_id WHERE (t.qa->>'passed')::boolean AND t.status IN ('candidate','research','approved') "
+            "AND t.id NOT IN (SELECT topic_id FROM productions)) x WHERE n <= 15 ORDER BY channel_id, n").fetchall()
+    return {"required": required, "topics": [dict(zip(["id", "channel_id", "channel", "title", "status", "score"], r[:6])) for r in rows]}
+
+
+@app.post("/topics/{tid}", dependencies=[Depends(auth)])
+def decide_topic(tid: int, d: TopicDecision):
+    with pool.connection() as c:
+        row = c.execute("UPDATE topics SET status=%s WHERE id=%s AND status IN ('candidate','research','approved','rejected') "
+                        "AND id NOT IN (SELECT topic_id FROM productions) RETURNING id", (d.status, tid)).fetchone()
+        if not row:
+            raise HTTPException(409, "that topic is already in production")
+        event(c, d.actor, "topic", tid, f"topic_{d.status}")
+    return {"id": tid, "status": d.status}
+
+
+@app.put("/topic-gate", dependencies=[Depends(auth)])
+def topic_gate(g: TopicGate):
+    with pool.connection() as c:
+        c.execute("UPDATE settings SET value = value || %s WHERE key='content'", (Jsonb({"require_topic_approval": g.required}),))
+        event(c, g.actor, "setting", "content", "topic_approval_required", {"required": g.required})
+    return {"required": g.required}
+
+
 @app.post("/notify/test", dependencies=[Depends(auth)])
 def notify_test():
     if not telegram("FPHouse: test alert from the worker on emeruth. Alerts are working."):
@@ -1103,7 +1168,7 @@ def portfolio_view():
             "SELECT pa.channel_id, count(*), percentile_cont(0.5) WITHIN GROUP (ORDER BY (ms.metrics->>'views')::numeric), "
             "sum((ms.metrics->>'estimatedRevenue')::numeric) FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
             "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE ms.age_bucket='7d' AND pa.platform<>'dryrun' GROUP BY 1")}
-        topics = dict(c.execute("SELECT channel_id, count(*) FROM topics WHERE (qa->>'passed')::boolean AND status IN ('candidate','research') GROUP BY 1").fetchall())
+        topics = dict(c.execute("SELECT channel_id, count(*) FROM topics WHERE (qa->>'passed')::boolean AND status IN ('candidate','research','approved') GROUP BY 1").fetchall())
         totals = {
             "videos_rendered": c.execute("SELECT count(DISTINCT production_id) FROM artifacts WHERE kind='render'").fetchone()[0],
             "awaiting_review": c.execute("SELECT count(*) FROM productions WHERE status='awaiting_review'").fetchone()[0],

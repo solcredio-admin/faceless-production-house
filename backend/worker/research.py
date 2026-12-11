@@ -2,7 +2,7 @@
 
 Sources (no API keys needed): Wikipedia category members (evergreen subjects) and curated RSS feeds
 (timely subjects, linked to a Wikipedia article so demand can be measured). Demand and momentum come
-from Wikimedia pageviews. Competition stays "not measured" (neutral 50) until a YouTube API key exists.
+from Wikimedia pageviews. Competition comes from YouTube when YOUTUBE_API_KEY is set, else it stays "not measured" (neutral 50).
 No LLM anywhere in this file.
 """
 import json, math, os, random, re, time, urllib.parse, urllib.request
@@ -190,6 +190,49 @@ def classify(score, th):
     return "reject"
 
 
+COMPETITION_PER_DAY = 80   # a search costs 100 of the 10,000 free daily quota units
+
+
+def competition_score(top_views):
+    """Fewer views on the strongest recent videos means an easier field. 100 views or less = 100, 10M = 0. Pure."""
+    if not top_views:
+        return 90.0
+    median = sorted(top_views)[len(top_views) // 2]
+    return round(clamp(100 - 20 * (math.log10(median + 1) - 2)), 1)
+
+
+def youtube_top_views(title, key):
+    def get(path, params):
+        req = urllib.request.Request(f"https://www.googleapis.com/youtube/v3/{path}?" + urllib.parse.urlencode(params),
+                                     headers={"x-goog-api-key": key})  # header, so the key never appears in an error URL
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read())
+    since = (date.today() - timedelta(days=90)).isoformat() + "T00:00:00Z"
+    found = get("search", {"part": "id", "q": title, "type": "video", "order": "viewCount", "publishedAfter": since, "maxResults": 10})
+    ids = [i["id"]["videoId"] for i in found.get("items", [])]
+    if not ids:
+        return []
+    return [int(i["statistics"].get("viewCount", 0)) for i in get("videos", {"part": "statistics", "id": ",".join(ids)})["items"]]
+
+
+def competition(c, title):
+    """The competition component. Never fails research: no key, no quota or an outage all stay neutral."""
+    neutral = lambda why: {"score": 50.0, "evidence": f"not measured: {why}", "measured": False}
+    key = os.environ.get("YOUTUBE_API_KEY")
+    if not key:
+        return neutral("needs YouTube Data API key")
+    used = c.execute("SELECT count(*) FROM topics WHERE created_at > now() - interval '24 hours' "
+                     "AND (score_breakdown->'components'->'competition'->>'measured')::boolean").fetchone()[0]
+    if used >= COMPETITION_PER_DAY:
+        return neutral("today's YouTube quota budget is used")
+    try:
+        views = youtube_top_views(title, key)
+    except Exception as e:
+        return neutral(f"YouTube request failed ({type(e).__name__})")
+    return {"score": competition_score(views), "measured": True,
+            "evidence": f"{len(views)} recent videos on YouTube, median {sorted(views)[len(views) // 2]:,} views" if views else "no recent videos on YouTube"}
+
+
 def total(components, weights):
     return round(sum(weights[k] * components[k]["score"] for k in weights) / sum(weights.values()), 2)
 
@@ -268,7 +311,7 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_ti
             comps = {
                 "demand": {"score": demand_score(sum(views)), "evidence": f"{sum(views):,} Wikipedia views in 60 days ({article})", "measured": True},
                 "trend": {"score": trend_score(views), "evidence": f"last 14 days avg {sum(views[-14:]) / 14:.0f}/day vs prior {sum(views[:-14]) / max(len(views) - 14, 1):.0f}/day", "measured": True},
-                "competition": {"score": 50.0, "evidence": "not measured: needs YouTube Data API key", "measured": False},
+                "competition": competition(c, title),
                 "monetization": {"score": float(strat.get("monetization", 50)), "evidence": "channel-level estimate from Phase 1 desk research", "measured": False},
                 "evergreen": {"score": 80.0 if kind == "wikipedia" else 40.0, "evidence": "encyclopedic subject" if kind == "wikipedia" else "news item", "measured": False},
                 "originality": {"score": round(100 * (1 - sim), 1), "evidence": f"max similarity to existing topics {sim:.2f}", "measured": True},

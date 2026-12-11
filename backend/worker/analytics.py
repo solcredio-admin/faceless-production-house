@@ -117,7 +117,11 @@ def collect(payload):
             "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pu.id=%s", (pub_id,)).fetchone()
         if platform != "youtube":
             return {"skipped": f"no analytics adapter for {platform}"}
-        m = youtube_metrics(ext, published, cfg["buckets"][bucket], {"credential_ref": cred})
+        from publishing import NotConfigured
+        try:
+            m = youtube_metrics(ext, published, cfg["buckets"][bucket], {"credential_ref": cred})
+        except NotConfigured as e:
+            return {"skipped": str(e)}  # the feeder asks again later; the watchdog alerts
         c.execute("INSERT INTO metrics_snapshots (publication_id, age_bucket, metrics) VALUES (%s,%s,%s) "
                   "ON CONFLICT (publication_id, age_bucket) DO UPDATE SET metrics=EXCLUDED.metrics, collected_at=now()",
                   (pub_id, bucket, Jsonb(m)))

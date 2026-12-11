@@ -12,7 +12,7 @@ import curated_stages
 from motion_plan import build_plan
 from production import latest, save_artifact, set_status, style_for
 
-MAX_UPLOAD = 300 * 1024 * 1024
+MAX_UPLOAD = 800 * 1024 * 1024   # 10 min of 1080p at the 8 Mbit/s cap
 
 
 class Worker(BaseModel):

@@ -9,7 +9,7 @@ import json, os, shutil, urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from production import db
+from production import WORK, db
 
 DASH = os.environ.get("ADMIN_URL", "https://fphouse.ts.solcredio.net")
 REVIEW = os.environ.get("DASHBOARD_URL", "https://review.solcredio.net")
@@ -57,7 +57,25 @@ def checks(c, cfg):
     down = [r[0] for r in c.execute("SELECT name FROM workers WHERE heartbeat_at < now() - interval '3 minutes' AND name NOT LIKE '%%-noop-%%' "
                                     "AND name NOT LIKE '%%-sleep-%%' AND name NOT LIKE '%%-fail-%%'")]
     out["workers_down"] = f"workers not checking in: {', '.join(down)}" if down else None
+    stuck = c.execute("SELECT count(*) FROM publications pu WHERE pu.status='uploading' AND NOT EXISTS (SELECT 1 FROM jobs j "
+                      "WHERE j.kind='publish' AND j.status IN ('queued','running') AND j.payload->>'publication_id'=pu.id::text)").fetchone()[0]
+    out["stuck_upload"] = f"{stuck} upload(s) stopped half way: check YouTube before publishing again" if stuck else None
+    broken = _signed_out(c)
+    out["youtube_auth"] = "; ".join(broken) if broken else None
     return out
+
+
+def _signed_out(c):
+    from publishing import NotConfigured, YouTube
+    broken = []
+    for (ref,) in c.execute("SELECT credential_ref FROM platform_accounts WHERE platform='youtube' AND enabled ORDER BY 1").fetchall():
+        try:
+            YouTube().token({"credential_ref": ref})
+        except NotConfigured as e:
+            broken.append(str(e))
+        except Exception:
+            pass  # a network blip is not a sign-in problem
+    return broken
 
 
 def transitions(current, opened):
@@ -87,6 +105,12 @@ def watchdog(payload):
 
 
 # ---------- reports ----------
+
+def clear_curated_work(c, keep_days):
+    """Drop the large local copies of finished curated videos. The upload itself stays on the NAS."""
+    for (pid,) in c.execute("SELECT id FROM productions WHERE source='video' AND status IN ('published','rejected','failed') "
+                            "AND updated_at < now() - make_interval(days => %s)", (keep_days,)).fetchall():
+        shutil.rmtree(WORK / "curated" / pid, ignore_errors=True)
 
 def _stats(c, since):
     q = lambda sql, *a: c.execute(sql, a).fetchone()[0]
@@ -147,6 +171,8 @@ def report(payload):
         if kind == "daily":  # job retention: finished jobs leave after N days; dead jobs and the audit log stay
             c.execute("DELETE FROM jobs WHERE status IN ('done','failed') AND finished_at < now() - make_interval(days => %s)",
                       (int(cfg.get("job_retention_days", 30)),))
+        if kind == "daily":
+            clear_curated_work(c, int(cfg.get("local_keep_days_after_archive", 3)))
         c.execute("INSERT INTO reports (kind, period, body, data) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                   (kind, period, body, json.dumps(s, default=str)))
         c.commit()

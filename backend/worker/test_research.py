@@ -45,3 +45,14 @@ class Mapping(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Competition(unittest.TestCase):
+    def test_score_falls_as_the_field_gets_bigger_and_stays_neutral_without_a_key(self):
+        from unittest import mock
+        import research
+        self.assertEqual(research.competition_score([]), 90.0)
+        self.assertEqual(research.competition_score([100]), 99.9)
+        self.assertGreater(research.competition_score([5_000]), research.competition_score([2_000_000]))
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(research.competition(None, "x")["score"], 50.0)

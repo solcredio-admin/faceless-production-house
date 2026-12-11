@@ -46,13 +46,14 @@ export default async function ReviewPage({ params, searchParams }) {
         </section>
       )}
 
-      <div className="review-grid">
+      <div className={md.format === "long-16x9" ? "review-grid long" : "review-grid"}>
         <section className="player">
           {p.video ? (
             <Player src={`/media/${p.id}/${p.video}`} autoplay={autoplay} />
           ) : (
             <p className="note">No render yet.</p>
           )}
+          {p.thumbnail && <p><a href={`/media/${p.id}/${p.thumbnail}`}><img className="thumb" src={`/media/${p.id}/${p.thumbnail}`} alt="Thumbnail that will be sent with the upload" /></a></p>}
           {p.status === "awaiting_review" && <p className="note">Playback from TrueNAS was verified before this video entered the queue.</p>}
         </section>
 
