@@ -62,8 +62,8 @@ def build_plan(style_id, board, words, audio_s):
 
 def validate(plan):
     """A plan may be written by hand, so the renderer checks it again."""
-    if (plan.get("version"), plan.get("width"), plan.get("height"), plan.get("fps")) != (1, WIDTH, HEIGHT, FPS):
-        raise ValueError("plan must be version 1, 1080x1920, 30 fps")
+    if (plan.get("version"), plan.get("fps")) != (1, FPS) or (plan.get("width"), plan.get("height")) not in ((WIDTH, HEIGHT), (HEIGHT, WIDTH)):
+        raise ValueError("plan must be version 1, 1080x1920 or 1920x1080, 30 fps")
     if not 0 < plan["duration_s"] <= 600:
         raise ValueError(f"duration_s out of range: {plan['duration_s']}")
     if plan["engine"] not in ("eevee", "cycles"):

@@ -51,11 +51,11 @@ def font_files(families):
     return out
 
 
-def check_png(path):
+def check_png(path, want):
     head = path.read_bytes()[:26]
     size = (int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big"))
-    if head[:8] != b"\x89PNG\r\n\x1a\n" or size != (1080, 1920) or head[25] != 6:
-        raise RuntimeError(f"{path.name} is not a 1080x1920 RGBA PNG")
+    if head[:8] != b"\x89PNG\r\n\x1a\n" or size != want or head[25] != 6:
+        raise RuntimeError(f"{path.name} is not a {want[0]}x{want[1]} RGBA PNG")
 
 
 def render(plan, out_dir, mov=False):
@@ -83,7 +83,7 @@ def render(plan, out_dir, mov=False):
     frames = []
     for n in range(1, count + 1):
         png = frames_dir / f"{n:05d}.png"
-        check_png(png)
+        check_png(png, (plan["width"], plan["height"]))
         frames.append({"frame": n, "time_s": round((n - 1) / plan["fps"], 4), "file": f"frames/{png.name}", "sha256": sha256(png)})
     video = None
     if mov:

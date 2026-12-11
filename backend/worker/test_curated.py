@@ -69,8 +69,10 @@ class Pure(unittest.TestCase):
         said = words("We sold 40 units to Acme today. It was great.")
         board = {"duration_s": 6.0, "segments": [[0, 3.0], [4.0, 7.0]], "hook": {"text": "We sold 40 units to Acme today.", "start": said[0]["s"]},
                  "callouts": [{"text": "40", "start": 1.4}, {"text": "Acme", "start": 3.7}]}
-        for style in style_registry.find():
-            plan = stages.motion_plan({"style_id": style, "board": board, "words": said})
+        for style, (w, h) in [(s, size) for s in style_registry.find() for size in ((1080, 1920), (1920, 1080))]:
+            plan = stages.motion_plan({"style_id": style, "board": board, "words": said, "render": {"width": w, "height": h}})
+            self.assertEqual((plan["width"], plan["height"]), (w, h))
+            self.assertLess(plan["layout"]["counter_y"], h)
             motion_plan.validate(plan)
             self.assertEqual((plan["counters"][0]["value"], plan["callouts"][0]["text"], len(plan["scenes"])), (40, "ACME", 2), style)
             self.assertEqual(len(plan["text"][0]["words"]), 7)

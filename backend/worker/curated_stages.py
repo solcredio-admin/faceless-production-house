@@ -328,11 +328,13 @@ def motion_plan(inputs):
                              "prefix": "$" if dollar else "", "suffix": suffix})
         else:
             callouts.append({"start": at, "end": round(min(at + 1.6, total), 3), "text": clean(x["text"].upper())})
-    return {"version": 1, "style": inputs["style_id"], "width": 1080, "height": 1920, "fps": 30, "duration_s": total,
+    width, height = inputs["render"]["width"], inputs["render"]["height"]
+    layout = ({"hook_y": 170, "hook_px": 110, "hook_max_px": 250, "counter_y": 800, "counter_px": 220, "callout_y": 780} if width > height
+              else {"hook_y": 360, "hook_px": 150, "hook_max_px": 420, "counter_y": 1220, "counter_px": 280, "callout_y": 1180})
+    return {"version": 1, "style": inputs["style_id"], "width": width, "height": height, "fps": 30, "duration_s": total,
             "engine": style["render_engine"], "palette": palette, "fonts": style["fonts"],
             "block_highlight": "block-highlight" in style["text_animations"], "scenes": scenes, "text": text,
-            "counters": counters, "callouts": callouts,
-            "layout": {"hook_y": 360, "hook_px": 150, "hook_max_px": 420, "counter_y": 1220, "counter_px": 280, "callout_y": 1180}}
+            "counters": counters, "callouts": callouts, "layout": layout}
 
 
 def captions(inputs, headline=True):
