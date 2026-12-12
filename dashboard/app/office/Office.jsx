@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldReturnToQuarters } from "../../lib/worker-room.mjs";
 import { buildTown, hash, key, neighbors, stepBots } from "../../lib/town.mjs";
 import { DizzyStars, Face } from "./faces";
-import { Asset, at, Block, poly, Texture } from "./scenery";
+import { Asset, at, Block, poly, Shore, Texture } from "./scenery";
+import { useWeather, Weather } from "./weather";
 import { Prop, roomTheme } from "./rooms";
 import WorkflowCanvas from "./WorkflowCanvas";
 import sw from "./bot/sw.png";
@@ -85,9 +86,9 @@ function Bot({ b, onHover }) {
   const calm = !["sleepy", "broken", "dizzy", "upset"].includes(b.mood);
   const expression = calm && b.blocked ? "annoyed" : calm && b.greeting ? "wink" : b.mood === "idle" && b.moving ? "looking" : b.mood;
   return (
-    <g className={`bot2 m-${b.mood}`} transform={`translate(${x},${y})`} tabIndex={0} role="img"
+    <g className={`bot2 m-${b.mood}`} transform={`translate(${x},${y})`} role="img"
        aria-label={`${b.role}: ${b.say}${b.dream ? ` (${b.dream})` : ""}${b.job_target ? ` (${b.job_target})` : ""}`}
-       onMouseEnter={() => onHover(b.name)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(b.name)} onBlur={() => onHover(null)}>
+       onMouseEnter={() => onHover(b.name)} onMouseLeave={() => onHover(null)}>
       {/* keyed by step so the hop replays: starts at the previous block and arcs onto this one */}
       <g key={b.pos.join()} className={b.moving ? "hopping" : undefined} style={{ "--dx": `${fx - x}px`, "--dy": `${fy - y}px` }}>
         <ellipse cx="0" cy="0" rx="18" ry="8" fill="#000" opacity=".18" />
@@ -131,6 +132,7 @@ function ground(town, x, y) {
     <g>
       <Block x={x} y={y} w={1} d={1} h={h - BASE} z={BASE} cls={water ? "water" : n % 4 ? "grass" : "meadow"} />
       <Texture kind={water ? "water" : "grass"} x={x} y={y} h={h} n={n} />
+      {water && <Shore x={x} y={y} h={h} n={n} dry={[[-1, 0], [1, 0], [0, -1], [0, 1]].map(([a, b]) => !town.scenery.get(key(x + a, y + b))?.water)} />}
       {shaded(x - 1, y) && strip([[0, 0], [0.35, 0], [0.35, 1], [0, 1]])}
       {shaded(x, y - 1) && strip([[0, 0], [1, 0], [1, 0.35], [0, 0.35]])}
       {asset && <Asset kind={asset} x={x} y={y} h={h} />}
@@ -253,6 +255,7 @@ export default function Office() {
   const [viewMode, setViewMode] = useState("town");
   const [positions, setPositions] = useState({});
   const [hover, setHover] = useState(null);
+  const wx = useWeather();
   const workersRef = useRef([]);
   const roster = data?.workers || [];
   const town = useMemo(() => buildTown(roster.length), [roster.length]);
@@ -320,26 +323,26 @@ export default function Office() {
   const tip = hb && (() => {
     const [a, b] = center(hb.pos[0], hb.pos[1], hb.z);
     const l2 = [hb.say, hb.job_target?.replace(/^P-\d{4}-\d{2}-/, "P-"), hb.dream].filter(Boolean).join(" · ");
-    const w = Math.max(hb.role.length * 6.6, l2.length * 5.7) + 20;
+    const w = l2.length * 5.7 + 20;
     return (
       <g pointerEvents="none" transform={`translate(${a},${b - 58})`}>
-        <rect x={-w / 2} y="-30" width={w} height="38" rx="8" className="tip-box" />
-        <text x="0" y="-15" textAnchor="middle" className="tip1">{hb.role}</text>
-        <text x="0" y="1" textAnchor="middle" className="tip2">{l2}</text>
+        <rect x={-w / 2} y="-18" width={w} height="26" rx="8" className="tip-box" />
+        <text x="0" y="0" textAnchor="middle" className="tip1">{l2}</text>
       </g>
     );
   })();
 
   return (
-    <section className="house-screen">
+    <section className="house-screen" onDoubleClick={() => setViewMode((m) => (m === "town" ? "workflow" : "town"))}>
       {error && <p className="error">Can't reach the workers right now: {error}</p>}
       {viewMode === "workflow" ? (
         <WorkflowCanvas workers={roster} jobs={data?.jobs || {}} queuedByKind={data?.queued_by_kind || {}} />
       ) : (
-        <div className="floor2 town">
+        <div className="floor2 town" data-wx={wx}>
           {roster.length ? (
             <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="group" aria-label={`Isometric worker town: ${town.rooms.length} worker rooms, ${bots.filter((b) => b.busy).length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
               {scene.map((item) => item.el)}
+              <Weather wx={wx} box={[minX, minY, maxX - minX, maxY - minY]} />
               {bots.map((b, i) => <RoomSign key={b.name} room={town.rooms[i]} label={`${b.icon} ${b.role}`} color={b.color} task={b.state === "working" ? JOB[b.job_kind] || b.job_kind : null} />)}
               <RoomSign room={q} label="Sleeping quarters" color="#8b7bd8" />
               {tip}
@@ -347,12 +350,6 @@ export default function Office() {
           ) : data ? <p className="note">No workers have checked in yet.</p> : !error && <TownSkeleton />}
         </div>
       )}
-      <div className="office-view-footer">
-        <div className="office-view-toggle" role="group" aria-label="Dashboard view">
-          <button type="button" aria-pressed={viewMode === "workflow"} onClick={() => setViewMode("workflow")}>Automation</button>
-          <button type="button" aria-pressed={viewMode === "town"} onClick={() => setViewMode("town")}>Worker town</button>
-        </div>
-      </div>
     </section>
   );
 }

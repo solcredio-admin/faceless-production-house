@@ -450,6 +450,33 @@
           "note": "YouTube uploads are live for CH01 to CH03 (16 videos so far). CH04 has no YouTube account enabled yet. Approvals come from you or the review bot."
         }
       ]
+    },
+    {
+      "id": 9,
+      "name": "Brand sponsorships",
+      "goal": "Once channels earn good views, find brands to sponsor them. Planned only, not built yet.",
+      "tasks": [
+        {
+          "title": "Sponsor-readiness score per channel (views, retention, niche fit)",
+          "status": "todo",
+          "note": "Uses the analytics snapshots from Phase 7."
+        },
+        {
+          "title": "Find and rank brands that fit each niche",
+          "status": "todo",
+          "note": "Research stage, same pull-based pattern as topic research."
+        },
+        {
+          "title": "Draft outreach and sponsor-read scripts for your approval",
+          "status": "todo",
+          "note": "Nothing is sent without your approval, like publishing."
+        },
+        {
+          "title": "Track deals and sponsorship revenue on the dashboard",
+          "status": "todo",
+          "note": "Adds a sponsorship column next to estimated YouTube revenue."
+        }
+      ]
     }
   ],
   "channels": [
@@ -625,7 +652,22 @@
     "New channels need no redesign",
     "New platforms plug in as independent adapters"
   ],
-  "criteriaMet": [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  "criteriaMet": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
   "targets": [
     {
       "label": "30–45 days",

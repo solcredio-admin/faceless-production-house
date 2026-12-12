@@ -160,8 +160,12 @@ the VM and use no Claude. Acceptance tests: `docs/ACCEPTANCE.md`.
 
 ## Blender-only visuals
 
-`settings.render.visuals = "blender"` replaces stock footage with scenes the Mac draws in Blender for every
-production that has a style. Each style's `look` (style.json) decides how:
+`settings.render.visuals` is `"blender"` by default (migration 0031); set it to `"stock"` to go back to Pixabay footage.
+Blender and stock run side by side: the choice is made once per production at the assets stage (`productions.visuals`,
+migration 0032). It is Blender if the Mac switch is on, a Mac renderer was heard from in the last 5 minutes and fewer than
+2 Blender videos are waiting for it; otherwise stock. The server renders the stock ones itself, beside the Mac (curated
+uploads still wait for the Mac); Blender ones stay queued for the Mac, which never renders on emeruth (no Blender there).
+A Blender video replaces stock footage with scenes the Mac draws for every production that has a style. Each style's `look` (style.json) decides how:
 
 | style | look |
 |---|---|
@@ -178,3 +182,9 @@ The server never renders Blender scenes: with the Mac off or its dashboard switc
 checkout the worker runs from **before** switching it on.
 
     UPDATE settings SET value = value || '{"visuals": "blender"}' WHERE key='render';
+
+## Overview and roadmap
+
+The read-only Overview page (`/portfolio`) shows totals, uploaded videos with their views and revenue, and every channel. Channels, accounts and platform keys are set up on the Accounts page. Files are uploaded by dropping them anywhere on the site: a progress bar appears at the lower right and stays until you pick a niche.
+
+**Phase 9, brand sponsorships (planned, not built):** once channels get good views, find brands that fit each niche, draft outreach and sponsor-read scripts for approval, and track sponsorship revenue next to YouTube's estimate. Tasks are listed on the Build page.

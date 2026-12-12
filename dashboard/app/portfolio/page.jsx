@@ -1,36 +1,80 @@
 import { worker, TAG_LABELS } from "../../lib/worker";
-import NicheAccounts from "./NicheAccounts";
+import Link from "next/link";
+import ReportsSection from "./ReportsSection";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Channel portfolio" };
+export const metadata = { title: "Overview" };
 
 const CLASS_NOTE = {
   GROW: "Strong evidence: scale production.", OPTIMIZE: "Some interest: keep testing hooks, formats and topics.",
   PAUSE: "Underperforming: production paused or recommended to pause.", INSUFFICIENT_DATA: "Not enough published videos to judge yet.",
 };
+const PLATFORM = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", dryrun: "Test (dry run)" };
+const ACC_STATUS = { active: ["s-active", "Publishing"], connected: ["s-hold", "Connected, off"], pending: ["s-todo", "Pending token"] };
 const FUNNEL = ["scripting", "storyboard", "tts", "subtitles", "assets", "animating", "rendering", "video_qa", "metadata", "staging",
   "awaiting_review", "approved", "scheduled", "published", "rejected", "failed"];
 
 export default async function Portfolio() {
-  let d, niches = [], error = null;
-  try { [d, { niches }] = await Promise.all([worker("/portfolio"), worker("/niches")]); } catch (e) { error = e.message; }
-  if (error) return <main><h1>Channel portfolio</h1><p className="error">Couldn't reach the worker: {error}</p></main>;
+  let d, niches = [], styleList = [], pub = [], error = null;
+  try {
+    let n;
+    [d, n, pub] = await Promise.all([worker("/portfolio"), worker("/niches"), worker("/published?limit=60")]);
+    niches = n.niches; styleList = n.styles;
+  } catch (e) { error = e.message; }
+  if (error) return <main><h1>Overview</h1><p className="error">Couldn't reach the worker: {error}</p></main>;
   const t = d.totals;
   const inPipe = (p) => FUNNEL.slice(0, 10).reduce((n, s) => n + (p[s] || 0), 0);
+  const num = (x) => Number(x || 0).toLocaleString("en-US");
+  const live = pub.filter((p) => p.publication_status === "published");
+  const views = live.reduce((n, p) => n + Number(p.metrics?.views || 0), 0);
+  const revenue = live.reduce((n, p) => n + Number(p.metrics?.estimatedRevenue || 0), 0);
+  const age = (iso) => { const h = (Date.now() - new Date(iso)) / 36e5; return h < 24 ? `${Math.max(1, Math.round(h))} h ago` : `${Math.round(h / 24)} d ago`; };
   return (
     <main>
       <header className="masthead small">
-        <h1>Channel portfolio</h1>
-        <p className="lede">Each channel learns on its own: from your reviews now, and from views, retention and revenue once videos are published.</p>
+        <h1>Overview</h1>
+        <p className="lede">The whole production house at a glance: what is live and earning, and how each channel is learning.</p>
       </header>
       <dl className="totals">
-        <div><dt>Videos rendered</dt><dd>{t.videos_rendered}</dd></div>
+        <div><dt>Channels active</dt><dd>{d.channels.filter((c) => c.status === "active").length} / {d.channels.length}</dd></div>
+        <div><dt>In production</dt><dd>{d.channels.reduce((n, c) => n + inPipe(c.productions), 0)}</dd></div>
         <div><dt>Waiting for review</dt><dd>{t.awaiting_review}</dd></div>
         <div><dt>Ready in last 24 h</dt><dd>{t.ready_last_24h}</dd></div>
         <div><dt>Published</dt><dd>{t.published}</dd></div>
+        <div><dt>Views (published)</dt><dd>{num(views)}</dd></div>
+        <div><dt>Est. revenue</dt><dd>${revenue.toFixed(2)}</dd></div>
         <div><dt>Paid AI spend</dt><dd>${t.paid_ai_usd.toFixed(2)}</dd></div>
         <div><dt>Review storage</dt><dd>{t.nas ? `${Number(t.nas.review_gb).toFixed(1)} / 100 GB` : "–"}</dd></div>
       </dl>
+      <section className="panel">
+        <h2>Uploaded videos</h2>
+        {pub.length ? (
+          <div className="scroll" tabIndex={0} role="region" aria-label="Uploaded videos table">
+            <table className="users num">
+              <thead><tr><th>Video</th><th>Channel</th><th>Where</th><th>Status</th><th>When</th><th>Views</th><th>Likes</th><th>Avg viewed</th><th>Est. revenue</th><th>Score</th></tr></thead>
+              <tbody>
+                {pub.map((p) => {
+                  const m = p.metrics || {};
+                  return (
+                    <tr key={`${p.production_id}-${p.publication_id}`}>
+                      <td>{p.url ? <a href={p.url} target="_blank" rel="noreferrer">{p.video_title || p.topic}</a> : <Link href={`/review/${p.production_id}`}>{p.video_title || p.topic}</Link>}</td>
+                      <td>{p.channel}</td>
+                      <td>{p.platform ? `${p.platform}${p.account ? ` ${p.account}` : ""}` : "not scheduled"}</td>
+                      <td>{p.publication_status || p.production_status}{p.error ? <span className="error"> {p.error}</span> : ""}</td>
+                      <td>{p.published_at ? age(p.published_at) : p.scheduled_for ? `due ${new Date(p.scheduled_for).toLocaleString("en-US", { dateStyle: "short", timeStyle: "short" })}` : "–"}</td>
+                      <td>{p.metrics ? num(m.views) : "–"}</td>
+                      <td>{p.metrics ? num(m.likes) : "–"}</td>
+                      <td>{m.avg_view_pct != null ? `${Number(m.avg_view_pct).toFixed(0)}%` : "–"}</td>
+                      <td>{m.estimatedRevenue != null ? `$${Number(m.estimatedRevenue).toFixed(2)}` : "–"}</td>
+                      <td>{p.performance_score != null ? Math.round(p.performance_score) : "–"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="note">Nothing approved or uploaded yet.</p>}
+      </section>
       {d.styles?.length > 0 && (
         <section className="panel">
           <h2>Visual styles</h2>
@@ -48,6 +92,7 @@ export default async function Portfolio() {
           </table>
         </section>
       )}
+      <h2 className="sec">Channels</h2>
       <div className="chan-grid">
         {d.channels.map((c) => {
           const dec = c.decisions || {};
@@ -62,6 +107,7 @@ export default async function Portfolio() {
               {c.pause_reason && <p className="error">Paused: {c.pause_reason}</p>}
               {niche && (
                 <>
+                  <p className="note">{niche.id} · style {niche.default_style}{niche.description ? ` · ${niche.description}` : ""}</p>
                   <h3>Top videos ({niche.uploaded} uploaded)</h3>
                   {niche.top.length ? (
                     <ol className="plain small">
@@ -73,7 +119,12 @@ export default async function Portfolio() {
                       ))}
                     </ol>
                   ) : <p className="note">Nothing uploaded yet.</p>}
-                  <NicheAccounts niche={niche} />
+                  <h3>Accounts</h3>
+                  {niche.accounts.length ? (
+                    <ul className="plain small">
+                      {niche.accounts.map((a) => <li key={a.id}>{PLATFORM[a.platform]}{a.handle ? `, ${a.handle}` : ""} <span className={`status ${ACC_STATUS[a.status][0]}`}>{ACC_STATUS[a.status][1]}</span></li>)}
+                    </ul>
+                  ) : <p className="note">No accounts yet. Set them up on the <Link href="/accounts">Accounts</Link> page.</p>}
                 </>
               )}
               <h3>Verdict</h3>
@@ -118,6 +169,7 @@ export default async function Portfolio() {
           );
         })}
       </div>
+      <ReportsSection />
     </main>
   );
 }

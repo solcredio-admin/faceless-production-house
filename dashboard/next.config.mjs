@@ -11,6 +11,10 @@ const security = [
 export default {
   output: "standalone",
   poweredByHeader: false,
+  async redirects() {
+    return [...["/inbox", "/niches", "/reports"].map((source) => ({ source, destination: "/portfolio", permanent: false })),
+      { source: "/topics", destination: "/review?status=topics", permanent: false }];
+  },
   async headers() {
     return [{ source: "/:path*", headers: security }];
   },

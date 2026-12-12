@@ -118,17 +118,19 @@ def set_worker(c, name, kind, state, job_id=None, host=None):
               (name, kind, host or HOST, state, job_id))
 
 
-def claim(name, kind, host=None):
+def claim(name, kind, host=None, auto_only=False):
     with pool.connection() as c:
         row = c.execute(
             "UPDATE jobs SET status='running', attempts=attempts+1, worker=%s, heartbeat_at=now(), started_at=now() "
             "WHERE id=(SELECT id FROM jobs WHERE status='queued' AND kind = ANY(%s) AND run_after<=now() "
-            # only the Mac has Blender: while visuals are 'blender' the server leaves auto renders queued for it
-            "AND (%s::text IS NOT NULL OR kind<>'render' OR NOT EXISTS (SELECT 1 FROM settings s, productions p WHERE s.key='render' "
-            "AND s.value->>'visuals'='blender' AND p.id=jobs.payload->>'production_id' AND p.source='auto' "
-            "AND coalesce(p.style, (SELECT strategy->>'style' FROM channels WHERE id=p.channel_id)) IS NOT NULL)) "
-            "ORDER BY priority, id FOR UPDATE SKIP LOCKED LIMIT 1) "
-            "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"), host)).fetchone()
+            # only the Mac has Blender: this server leaves Blender productions queued for it (it takes the stock ones)
+            "AND (%s::text IS NOT NULL OR kind<>'render' OR NOT EXISTS (SELECT 1 FROM productions p "
+            "WHERE p.id=jobs.payload->>'production_id' AND p.visuals='blender')) "
+            # auto_only: curated uploads keep the Mac's Blender text layer, so the server leaves them to it
+            "AND (NOT %s OR kind<>'render' OR (SELECT source FROM productions p WHERE p.id=jobs.payload->>'production_id')='auto') "
+            "ORDER BY (%s::text IS NOT NULL AND EXISTS (SELECT 1 FROM productions p WHERE p.id=jobs.payload->>'production_id' AND p.visuals='blender')) DESC, priority, id "
+            "FOR UPDATE SKIP LOCKED LIMIT 1) "
+            "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"), host, auto_only, host)).fetchone()
         if row:
             job = dict(zip(["id", "kind", "payload", "attempts", "max_attempts", "timeout_s"], row))
             set_worker(c, name, kind, "working", job["id"], host)
@@ -160,6 +162,8 @@ def run_job(name, job):
 
 # Minutes a render may wait for the Mac before this machine renders it itself (0 = wait for the Mac forever).
 FALLBACK_MIN = float(os.environ.get("REMOTE_FALLBACK_MIN", "15"))
+# 1: this server also renders auto productions while the Mac is on (the stock ones); 0: it leaves every render to the Mac.
+BESIDE_MAC = os.environ.get("SERVER_RENDERS_BESIDE_MAC", "1") == "1"
 
 
 def claim_if_remote_away(name, kind):
@@ -179,13 +183,15 @@ def mac_renders(c):
 
 
 def claim_local(name, group):
-    """The server's own runners. Switched on: leave MAC_KINDS to the Mac unless it has been away FALLBACK_MIN.
-    Switched off: do everything here."""
+    """The server's own runners. Switched on: auto renders run here beside the Mac (Blender ones stay queued for it, see claim);
+    the rest of MAC_KINDS is left to the Mac unless it has been away FALLBACK_MIN. Switched off: do everything here."""
     kinds = group.split("+")
     if shared := [k for k in kinds if k in MAC_KINDS]:
         with pool.connection() as c:
             on = mac_renders(c)
         if on:
+            if BESIDE_MAC and "render" in shared and (job := claim(name, "render", auto_only=True)):
+                return job
             for kind in shared:
                 if FALLBACK_MIN > 0 and (job := claim_if_remote_away(name, kind)):
                     return job

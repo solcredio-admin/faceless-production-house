@@ -244,7 +244,7 @@ class Harness(unittest.TestCase):
 
 
 class A_MacPathThenRevision(Harness):
-    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0"}
+    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0", "SERVER_RENDERS_BESIDE_MAC": "0"}
 
     def test_1_script_to_review_on_the_mac(self):
         self.run_until(self.queued_render, 5, "up to the render")
@@ -295,9 +295,12 @@ class A_MacPathThenRevision(Harness):
 
 
 class B_MacGoesOffline(Harness):
-    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0.25"}
+    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0.25", "SERVER_RENDERS_BESIDE_MAC": "0"}
 
     def test_2_vm_takes_over_the_render(self):
+        import psycopg
+        with psycopg.connect(self.db_url) as c:  # stock footage: a Blender video cannot be drawn by the server
+            c.execute("UPDATE settings SET value = value || '{\"visuals\": \"stock\"}' WHERE key='render'")
         mac = subprocess.Popen([sys.executable, str(HERE / "render_worker.py")], env=self.mac_env(), stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(lambda: mac.poll() is None and os.killpg(mac.pid, signal.SIGKILL))
@@ -345,6 +348,8 @@ class E_BlenderOnly(Harness):
         import psycopg
         with psycopg.connect(self.db_url) as c:
             c.execute("UPDATE settings SET value = value || '{\"visuals\": \"blender\"}' WHERE key='render'")
+            # a Mac heard from just now: that is what makes a production Blender rather than stock
+            c.execute("INSERT INTO workers (name, kind, host, state, heartbeat_at) VALUES ('mac-render','render','a-mac','idle',now())")
         self.run_until(self.queued_render, 5, "up to the render")
         for _ in range(8):  # the server's own runners and fallback must leave it for the Mac
             time.sleep(1)

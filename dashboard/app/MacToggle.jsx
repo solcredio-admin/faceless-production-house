@@ -22,12 +22,11 @@ export default function MacToggle() {
     return () => clearInterval(timer);
   }, []);
 
-  if (!state) return null;
-  const note = failed ? "not saved" : !state.enabled ? ("off") : state.online ? (state.busy ? "working" : "on") : "away";
+  const note = !state ? "checking" : failed ? "not saved" : !state.enabled ? ("off") : state.online ? (state.busy ? "working" : "on") : "away";
   return (
-    <button type="button" role="switch" aria-checked={state.enabled} aria-label={`Mac renderer: ${note}`} className="mac-toggle"
-      title={state.enabled ? "Mac renderer is on. Turn off when you need your Mac." : "Mac renderer is off. Turn on to let your Mac render with Blender."}
-      onClick={() => call({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !state.enabled }) })}>
+    <button type="button" role="switch" aria-checked={!!state?.enabled} disabled={!state} aria-label={`Mac renderer: ${note}`} className="mac-toggle"
+      title={state?.enabled ? "Mac renderer is on. Turn off when you need your Mac." : "Mac renderer is off. Turn on to let your Mac render with Blender."}
+      onClick={() => state && call({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !state?.enabled }) })}>
       <span className="dot" aria-hidden="true" />Mac: {note}
     </button>
   );
