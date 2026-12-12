@@ -642,8 +642,7 @@ body:has(.hero .world) .world-hud { top: 58px; }
 body:has(.hero .world) .mark { color: #fff; filter: drop-shadow(0 1px 3px rgb(10 20 60 / .6)); }
 body:has(.hero .world) .world-panel { top: 58px; }
 /* no status pill or place chips on the landing view; the chips stay for screen readers, and the pill only shows when workers are down */
-body:has(.hero .world) .world-hud:not(:has(.alert)) { display: none; }
-body:has(.hero .world) .world-hud > :not(.alert) { display: none; }
+body:has(.hero .world) .world-hud { display: none; }
 body:has(.hero .world) .world-list { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; }
 /* activity feed: faint until hovered */
 body:has(.hero .world) .world-feed { background: transparent; padding: 4px 6px; font-size: 10.5px; color: rgb(255 255 255 / .6); text-shadow: 0 1px 3px rgb(10 20 60 / .6); opacity: .55; transition: opacity .25s; }
