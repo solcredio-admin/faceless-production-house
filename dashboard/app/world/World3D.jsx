@@ -202,7 +202,7 @@ export default function World3D({ onFail }) {
   const move = (e) => { if (tip.current) tip.current.style.transform = `translate(${e.clientX + 14}px,${e.clientY + 14}px)`; };
   const h = Info({ item: hover, workers }), s = Info({ item: selected, workers });
   const items = [{ type: "building", id: "quarters", label: "Sleeping quarters" }, ...workers.map((w, i) => ({ type: "building", id: `r${i}`, label: roomLabel(w.kind) })), ...workers.map((w) => ({ type: "worker", id: w.name, label: persona(w.name, workers) }))];
-  const town = useMemo(() => buildTown(workers.length, true, { t1: false, t3: "t3" }[new URLSearchParams(location.search).get("layout")] ?? true), [workers.length]);
+  const town = useMemo(() => buildTown(workers.length, true), [workers.length]);
   const frame = useMemo(() => makeFrame(town), [town]);
   // where the camera flies for each room, bot (its own room) and the sleeping hall
   const focus = useMemo(() => {
