@@ -7,6 +7,11 @@ import { Asset, at, Block, poly, Shore, Texture } from "./scenery";
 import { useWeather, Weather } from "./weather";
 import { Prop, roomTheme } from "./rooms";
 import WorkflowCanvas from "./WorkflowCanvas";
+import dynamic from "next/dynamic";
+import { useWorld } from "../world/store";
+const World3D = dynamic(() => import("../world/World3D"), { ssr: false });
+// WebGL town unless the browser has no WebGL or the URL asks for ?classic.
+const canGL = () => { try { return !new URLSearchParams(location.search).has("classic") && !!document.createElement("canvas").getContext("webgl2"); } catch { return false; } };
 import sw from "./bot/sw.png";
 import swAccent from "./bot/sw-accent.png";
 import se from "./bot/se.png";
@@ -253,6 +258,8 @@ export default function Office() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [viewMode, setViewMode] = useState("town");
+  const [gl, setGl] = useState(false);
+  useEffect(() => setGl(canGL()), []);
   const [positions, setPositions] = useState({});
   const [hover, setHover] = useState(null);
   const wx = useWeather();
@@ -266,6 +273,7 @@ export default function Office() {
         if (!alive) return;
         if (d.error) { setError(d.error); return; }
         workersRef.current = d.workers || [];
+        useWorld.getState().setData(d);
         setData(d);
         setError(null);
       })
@@ -337,6 +345,8 @@ export default function Office() {
       {error && <p className="error">Can't reach the workers right now: {error}</p>}
       {viewMode === "workflow" ? (
         <WorkflowCanvas workers={roster} jobs={data?.jobs || {}} queuedByKind={data?.queued_by_kind || {}} />
+      ) : gl ? (
+        <div className="floor2 town"><World3D onFail={() => setGl(false)} /></div>
       ) : (
         <div className="floor2 town" data-wx={wx}>
           {roster.length ? (

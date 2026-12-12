@@ -599,3 +599,74 @@ body:has(.hero) .top, body:has(.hero) .foot, .hero, .hero .floor2.town { backgro
 
 /* theme switch: a gentle cross-fade between the two skies */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .7s; animation-timing-function: ease-in-out; }
+
+/* 3D worker island */
+.world { position: relative; width: 100%; height: 100%; min-height: 420px; border-radius: 12px; overflow: hidden; background: radial-gradient(circle at 50% 40%, #6fb8ff, #3d7bff); }
+.world canvas { display: block; }
+.world-tools { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.world-tools button { width: 34px; height: 34px; border-radius: 8px; border: 1px solid rgb(255 255 255 / .5); background: rgb(20 30 60 / .55); color: #fff; font-size: 16px; cursor: pointer; }
+.world-list { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 4px; max-width: 60%; margin: 0; padding: 0; list-style: none; opacity: .85; }
+.world-list button { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .45); background: rgb(20 30 60 / .55); color: #fff; cursor: pointer; }
+.world-note { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); margin: 0; padding: 4px 10px; border-radius: 8px; background: rgb(20 30 60 / .6); color: #fff; font-size: 12px; }
+.world-tip { position: fixed; left: 0; top: 0; z-index: 5; pointer-events: none; max-width: 260px; padding: 8px 10px; border-radius: 8px; background: rgb(20 24 40 / .92); color: #fff; font-size: 12px; }
+.world-tip p, .world-panel p { margin: 2px 0 4px; }
+.world-tip dl, .world-panel dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; }
+.world-tip dt, .world-panel dt { opacity: .65; }
+.world-tip dd, .world-panel dd { margin: 0; }
+.world-panel { position: absolute; left: 10px; top: 10px; width: min(300px, calc(100% - 70px)); padding: 12px 14px; border-radius: 12px; background: rgb(20 24 40 / .94); color: #fff; font-size: 13px; }
+.world-panel h2 { color: #fff; margin: 0 24px 4px 0; font-size: 16px; }
+.world-panel a { display: inline-block; margin-top: 8px; color: #ffd84a; }
+.world-panel .x { position: absolute; right: 8px; top: 6px; background: none; border: 0; color: #fff; font-size: 18px; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .world * { transition: none; } }
+.world-hud { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; padding: 6px 14px; border-radius: 999px; background: rgb(20 24 40 / .78); color: #fff; font-size: 12px; white-space: nowrap; }
+.world-hud b { margin-left: 3px; }
+.world-hud .alert { color: #ffb4a8; font-weight: 600; }
+.world-note { top: 52px; }
+.world-feed { position: absolute; right: 10px; bottom: 10px; margin: 0; padding: 8px 10px; list-style: none; max-width: 300px; border-radius: 10px; background: rgb(20 24 40 / .72); color: #fff; font-size: 11px; line-height: 1.5; }
+.world-feed i { opacity: .65; font-style: normal; }
+@media (max-width: 700px) { .world-feed { display: none; } .world-hud { gap: 8px; font-size: 11px; } .world-list { max-width: 90%; } }
+
+/* landing page: the 3D town is the whole page, the top and bottom bars float over it, transparent */
+body:has(.hero .world) { background: #3d7bff; overflow: hidden; }
+body:has(.hero .world) .hero { position: fixed; inset: 0; z-index: 0; height: 100svh; padding: 0; }
+body:has(.hero .world) .hero .house-screen, body:has(.hero .world) .hero .floor2 { height: 100%; border-radius: 0; }
+body:has(.hero .world) .world { border-radius: 0; min-height: 100svh; }
+body:has(.hero .world) .top { position: fixed; top: 0; left: 0; right: 0; z-index: 5; background: transparent; pointer-events: none; }
+body:has(.hero .world) .top :is(a, button, .nav-drop, .menu) { pointer-events: auto; }
+body:has(.hero .world) .foot { z-index: 5; background: transparent; }
+body:has(.hero .world) :is(.top, .foot) :is(a, .link, button) { color: #fff; text-shadow: 0 1px 3px rgb(10 20 60 / .7); }
+body:has(.hero .world) .world-tools { top: 64px; }
+body:has(.hero .world) .world-list { bottom: 46px; }
+body:has(.hero .world) .world-feed { bottom: 46px; }
+body:has(.hero .world) .world-hud { top: 58px; }
+body:has(.hero .world) .mark { color: #fff; filter: drop-shadow(0 1px 3px rgb(10 20 60 / .6)); }
+body:has(.hero .world) .world-panel { top: 58px; }
+/* no status pill or place chips on the landing view; the chips stay for screen readers, and the pill only shows when workers are down */
+body:has(.hero .world) .world-hud:not(:has(.alert)) { display: none; }
+body:has(.hero .world) .world-hud > :not(.alert) { display: none; }
+body:has(.hero .world) .world-list { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; }
+/* activity feed: faint until hovered */
+body:has(.hero .world) .world-feed { background: transparent; padding: 4px 6px; font-size: 10.5px; color: rgb(255 255 255 / .6); text-shadow: 0 1px 3px rgb(10 20 60 / .6); opacity: .55; transition: opacity .25s; }
+body:has(.hero .world) .world-feed:hover { opacity: 1; background: rgb(20 24 40 / .6); }
+body:has(.hero .world) .world-feed li:nth-child(n+4) { display: none; }
+
+/* sky: the day gradient, a night gradient and stars cross-fade with --night (set by the 3D scene) */
+.world::before, .world::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.world::before { background: radial-gradient(circle at 50% 35%, #2b3a8f, #0b1233 70%); opacity: var(--night); }
+.world::after { opacity: calc(var(--night) * var(--night)); background:
+  radial-gradient(1.4px 1.4px at 8% 12%, #fff, transparent), radial-gradient(1px 1px at 22% 32%, #fff, transparent), radial-gradient(1.6px 1.6px at 35% 8%, #fff, transparent),
+  radial-gradient(1px 1px at 47% 22%, #dfe8ff, transparent), radial-gradient(1.4px 1.4px at 61% 10%, #fff, transparent), radial-gradient(1px 1px at 72% 28%, #fff, transparent),
+  radial-gradient(1.6px 1.6px at 84% 14%, #fff, transparent), radial-gradient(1px 1px at 93% 36%, #dfe8ff, transparent), radial-gradient(1.2px 1.2px at 15% 55%, #fff, transparent),
+  radial-gradient(1px 1px at 88% 58%, #fff, transparent), radial-gradient(1.2px 1.2px at 5% 78%, #fff, transparent), radial-gradient(1px 1px at 96% 80%, #dfe8ff, transparent),
+  radial-gradient(1.3px 1.3px at 55% 4%, #fff, transparent), radial-gradient(1px 1px at 29% 18%, #fff, transparent), radial-gradient(1.1px 1.1px at 67% 44%, #dfe8ff, transparent); animation: twinkle 4s ease-in-out infinite alternate; }
+.world canvas { position: relative; z-index: 1; }
+body:has(.hero .world) { background: #0b1233; }
+@keyframes twinkle { from { filter: brightness(.75); } to { filter: brightness(1.2); } }
+@media (prefers-reduced-motion: reduce) { .world::after { animation: none; } }
+
+/* footer on the landing view: quiet text, no underline */
+body:has(.hero .world) .foot { opacity: .55; font-weight: 400; }
+body:has(.hero .world) .foot a { text-decoration: none; }
+body:has(.hero .world) .foot a:hover { opacity: 1; text-decoration: underline; }
+/* the canvas sits above the sky layers, so the controls and panels must sit above the canvas to be clickable */
+.world-tools, .world-panel, .world-hud, .world-feed, .world-list, .world-note { z-index: 3; }

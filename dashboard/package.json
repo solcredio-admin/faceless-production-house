@@ -9,8 +9,12 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
     "next": "16.4.6",
     "react": "^19",
-    "react-dom": "^19"
+    "react-dom": "^19",
+    "three": "^0.187.0",
+    "zustand": "^5.1.0"
   }
 }
