@@ -42,7 +42,7 @@ export function Voxels({ items, shadow = true, receive = false, mat = {}, sway =
   if (!items.length) return null;
   return (
     <instancedMesh key={items.length} ref={ref} args={[null, null, items.length]} castShadow={shadow} receiveShadow={receive} frustumCulled={false}>
-      <boxGeometry /><meshStandardMaterial ref={mref} flatShading {...mat} onBeforeCompile={sway ? swayShader : undefined} />
+      <boxGeometry /><meshLambertMaterial ref={mref} flatShading {...mat} onBeforeCompile={sway ? swayShader : undefined} />
     </instancedMesh>
   );
 }

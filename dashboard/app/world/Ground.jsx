@@ -38,7 +38,7 @@ export default function Ground({ town, frame, owners, busyRooms }) {
   const roomId = (r) => (r === "quarters" ? "quarters" : `r${r}`);
   return (
     <>
-      <Voxels items={data.dirt} receive /><Voxels items={data.floors} receive /><Voxels items={data.grass} receive />
+      <Voxels items={data.dirt} shadow={false} receive /><Voxels items={data.floors} receive /><Voxels items={data.grass} receive />
       <Voxels items={data.walls} receive /><Voxels items={data.solid} receive /><Voxels items={data.peaks} receive /><Voxels items={data.vines} shadow={false} receive /><Voxels items={data.sway} sway receive />
       <Voxels items={data.glow} shadow={false} mat={{ emissive: "#ffd84a", emissiveIntensity: 0.9 }} dayGlow={0.45} nightGlow={2.6} /><Voxels items={data.pool} shadow={false} mat={{ emissive: "#ffb257", emissiveIntensity: 1.4, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }} nightOpacity={0.26} /><Voxels items={data.lit} shadow={false} mat={{ emissive: "#ffcf6a" }} nightGlow={1.8} />
       <WaterTiles tiles={data.water} />

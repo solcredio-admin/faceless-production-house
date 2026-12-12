@@ -2,7 +2,7 @@
 import { Component, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { OrbitControls, PerformanceMonitor } from "@react-three/drei";
 import Link from "next/link";
 import Ground from "./Ground";
 import { Fireflies } from "./Island";
@@ -105,12 +105,24 @@ function useDayNight(L) {
 }
 
 // Warm light pools inside every room (and the hall): invisible by day, they come on as night falls.
+// Point lights are the costliest thing in the scene (every lit pixel pays for each one), so a fixed pool of 5 follows the camera: the rooms nearest the view centre
+// get real light, the rest keep their glowing floor pools. A slot fades out before it moves to another room, so nothing pops.
+const POOL = 5;
 function RoomLights({ town, frame, small }) {
-  const refs = useRef([]), [on, setOn] = useState(sky.night > 0.02);
+  const { controls } = useThree(), refs = useRef([]), slots = useRef(Array.from({ length: POOL }, () => ({ room: -1, fade: 0 }))), [on, setOn] = useState(sky.night > 0.02);
   const spots = useMemo(() => [town.quarters, ...town.rooms].map((r) => ({ p: [wx(frame, r.x + r.w / 2), topY(r.z) + 2.4, wz(frame, r.y + r.d / 2)], d: Math.max(r.w, r.d) * 1.1 })), [town, frame]);
-  useFrame(() => { const now = sky.night > 0.02; if (now !== on) setOn(now); refs.current.forEach((l, i) => { if (l) l.intensity = sky.night * spots[i].d * 0.32; }); });
+  useFrame((_, dt) => {
+    const now = sky.night > 0.02; if (now !== on) setOn(now);
+    const at = controls?.target, want = spots.map((s, i) => [i, at ? Math.hypot(s.p[0] - at.x, s.p[2] - at.z) : i]).sort((a, b) => a[1] - b[1]).slice(0, POOL).map((e) => e[0]);
+    slots.current.forEach((sl, k) => {
+      const l = refs.current[k]; if (!l) return;
+      if (sl.room >= 0 && want.includes(sl.room)) sl.fade = Math.min(1, sl.fade + dt * 3);
+      else { sl.fade = Math.max(0, sl.fade - dt * 4); if (sl.fade === 0) { const free = want.find((r) => !slots.current.some((o) => o.room === r)); sl.room = free ?? -1; if (free !== undefined) { const s = spots[free]; l.position.set(...s.p); l.distance = s.d; } } }
+      const s = spots[sl.room]; l.intensity = s ? sky.night * s.d * 0.32 * sl.fade : 0;
+    });
+  });
   if (small || !on) return null; // by day no point lights exist at all: every lit surface is cheaper
-  return spots.map((s, i) => <pointLight key={i} ref={(l) => (refs.current[i] = l)} position={s.p} color="#ffc977" intensity={0} distance={s.d * 1.0} decay={0.5} />);
+  return Array.from({ length: POOL }, (_, k) => <pointLight key={k} ref={(l) => (refs.current[k] = l)} color="#ffc977" intensity={0} decay={0.5} />);
 }
 
 // The classic town's layout (lib/town.mjs): one room per worker round a sleeping hall, trails between, meadow and ponds around.
@@ -199,12 +211,14 @@ export default function World3D({ onFail }) {
     return out;
   }, [town, frame, workers]);
 
+  const [dpr, setDpr] = useState(small ? 1 : Math.min(1.5, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1)); // drops to 1 when the frame rate sags
   const home = useMemo(() => (town.grove ? [wx(frame, town.grove.spot[0]), topY(town.grove.z) + 5, wz(frame, town.grove.spot[1])] : [0, 3, 0]), [town, frame]);
   return (
     <div className="world" ref={wrap} onPointerMove={move}>
       <Boundary onFail={onFail}>
-        <Canvas orthographic shadows={!small} dpr={small ? [1, 1.25] : [1, 1.5]} camera={{ position: [34, 28, 34], zoom: 12, near: -300, far: 600 }} gl={{ antialias: true }}
+        <Canvas orthographic shadows={!small} dpr={dpr} camera={{ position: [34, 28, 34], zoom: 12, near: -300, far: 600 }} gl={{ antialias: true }}
           onPointerMissed={() => select(null)} aria-label="Isometric voxel worker island">
+          <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr(Math.min(1.5, window.devicePixelRatio || 1))} />
           <Rig ext={frame.ext} focus={focus} home={home} />
           <OrbitControls makeDefault enableDamping minPolarAngle={0.5} maxPolarAngle={1.25} minZoom={6} maxZoom={90} />
           {workers.length > 0 && <Scene small={small} town={town} frame={frame} />}
