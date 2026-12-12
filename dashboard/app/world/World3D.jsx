@@ -27,7 +27,7 @@ function Rig({ ext, focus, home }) {
   const fit = () => {
     const k = Math.max(34, ext * 0.95);
     camera.position.set(HOME_TARGET.x + k, HOME_TARGET.y + k * 0.82, HOME_TARGET.z + k);
-    camera.zoom = base.current.zoom = Math.max(4, Math.min(size.width / (ext * 1.0), size.height / (ext * 0.72 + 26))) * (home[0] || home[2] ? 0.8 : 1);
+    camera.zoom = base.current.zoom = Math.max(4, size.width / (ext * 1.3)); // fit to width
     camera.updateProjectionMatrix();
     base.current.pos = camera.position.clone();
     controls?.target.copy(HOME_TARGET); controls?.update(); controls?.saveState();
