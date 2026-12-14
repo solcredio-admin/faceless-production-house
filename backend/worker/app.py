@@ -182,6 +182,26 @@ def mac_renders(c):
     return not row or row[0] == "true"
 
 
+def release_from_mac(c):
+    """The Mac is an add-on: while it is switched off or away, Blender work waiting for it goes back to the assets stage
+    and is redone here with stock footage. A job the Mac is still running is left alone until the reaper frees it."""
+    if mac_renders(c) and (FALLBACK_MIN <= 0 or c.execute(
+            "SELECT EXISTS (SELECT 1 FROM workers WHERE 'render' = ANY(string_to_array(kind, '+')) AND host<>%s "
+            "AND heartbeat_at > now() - make_interval(secs => %s))", (HOST, FALLBACK_MIN * 60)).fetchone()[0]):
+        return []
+    pids = [r[0] for r in c.execute(
+        "UPDATE productions p SET visuals='stock', status='assets', updated_at=now() WHERE p.visuals='blender' "
+        "AND p.status IN ('assets','animating','rendering') AND NOT EXISTS (SELECT 1 FROM jobs j "
+        "WHERE j.status='running' AND j.payload->>'production_id'=p.id) RETURNING p.id").fetchall()]
+    if pids:
+        c.execute("UPDATE jobs SET status='failed', error='Mac away: redone here with stock footage' WHERE status IN ('queued','dead') "
+                  "AND kind IN ('assets','animate','render') AND payload->>'production_id' = ANY(%s)", (pids,))
+        for pid in pids:
+            event(c, "feeder", "production", pid, "mac_fallback")
+        log.info("Mac away, redoing with stock footage: %s", pids)
+    return pids
+
+
 def claim_local(name, group):
     """The server's own runners. Switched on: auto renders run here beside the Mac (Blender ones stay queued for it, see claim);
     the rest of MAC_KINDS is left to the Mac unless it has been away FALLBACK_MIN. Switched off: do everything here."""
@@ -315,7 +335,7 @@ JOB_TIMEOUT_S = {"ingest": 2400, "render": 3600, "publish": 3600}   # a 10 minut
 STAGE_STATUS = {"script": "scripting", "storyboard": "storyboard", "tts": "tts", "subtitles": "subtitles", "assets": "assets",
                 "animate": "animating", "render": "rendering", "video_qa": "video_qa", "metadata": "metadata", "playback_check": "staging"}
 REWORK = {"script": "scripting", "storyboard": "storyboard", "tts": "tts", "subtitles": "tts", "assets": "storyboard",
-          "animate": "animating", "render": "rendering", "video_qa": "tts", "metadata": "metadata", "playback_check": "staging"}
+          "animate": "animating", "render": "assets", "video_qa": "tts", "metadata": "metadata", "playback_check": "staging"}
 MAX_REWORKS, HEAL_AFTER_MIN = 3, 10
 
 
@@ -341,6 +361,8 @@ def heal(c):
         target = rework_target(kind, n, error or "")
         c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND kind=%s AND payload->>'production_id'=%s", (kind, pid))  # unblocks the feeder
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (target, pid))
+        if kind == "render":  # whoever drew it failed: fetch footage and draw it the plain way here
+            c.execute("UPDATE productions SET visuals='stock' WHERE id=%s AND visuals IS DISTINCT FROM 'stock'", (pid,))
         detail = {"job_id": jid, "stage": kind, "to": target, "rework": n + 1, "error": error}
         event(c, "feeder", "production", pid, "auto_rework" if target != "failed" else "auto_failed", detail)
         log.info("healer %s %s", pid, detail)
@@ -407,6 +429,7 @@ def feed_once():
     queued = []
     with pool.connection() as c:
         revive(c)
+        release_from_mac(c)
         heal(c)
         reset_stalled(c)
         for kind, sql in STAGES:

@@ -239,6 +239,20 @@ class EndToEnd(unittest.TestCase):
 
     # ---------- the flow ----------
 
+    def test_server_takes_over_blender_work_when_the_mac_is_away(self):
+        with self.db() as c:
+            tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH01', 'mac fallback', 'mac fallback') RETURNING id").fetchone()[0]
+            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source, visuals) VALUES ('P-MAC', 'CH01', %s, 'short', 'explainer', '/tmp/p-mac', 'rendering', 'auto', 'blender')", (tid,))
+            c.execute("INSERT INTO jobs (kind, payload, status) VALUES ('render', '{\"production_id\": \"P-MAC\"}', 'running')")
+            app.set_worker(c, "mac", "render", "idle", host="mac")
+            self.assertEqual(app.release_from_mac(c), [])                  # Mac on and here: its video
+            c.execute("UPDATE workers SET heartbeat_at='epoch' WHERE host='mac'")
+            self.assertEqual(app.release_from_mac(c), [])                  # still running there: wait for the reaper
+            c.execute("UPDATE jobs SET status='queued'")
+            self.assertEqual(app.release_from_mac(c), ["P-MAC"])
+        self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id='P-MAC'"), "assets stock")
+        self.assertEqual(self.one("SELECT status FROM jobs WHERE kind='render'"), "failed")
+
     def test_curated_flow(self):
         # a new niche with a dry-run account; CH01-CH04 keep their settings
         self.assertEqual(self.one("SELECT string_agg(slug, ',' ORDER BY id) FROM niches"),

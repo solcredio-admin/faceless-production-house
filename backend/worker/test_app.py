@@ -72,6 +72,7 @@ class ReworkTargetTest(unittest.TestCase):
         self.assertEqual(app.rework_target("subtitles", 1), "tts")
         self.assertEqual(app.rework_target("assets", 0), "storyboard")
         self.assertEqual(app.rework_target("script", 2), "scripting")
+        self.assertEqual(app.rework_target("render", 0), "assets")  # never straight back to a render with no footage
 
     def test_bad_frames_get_new_footage_not_new_narration(self):
         self.assertEqual(app.rework_target("video_qa", 0, "media QA failed: ['no_black_frames'] {}"), "storyboard")
