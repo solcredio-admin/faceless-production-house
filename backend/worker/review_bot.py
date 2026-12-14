@@ -26,11 +26,16 @@ INITIAL_GUIDANCE = [
 
 
 def reply_schema(tags):
-    """Constrains the local model so its answer is always readable and always names a reason."""
-    return {"type": "object", "additionalProperties": False, "required": ["decision", "confidence", "reasons", "notes"],
-            "properties": {"decision": {"type": "string", "enum": ["approve", "reject"]}, "confidence": {"type": "number"},
-                           "reasons": {"type": "array", "items": {"type": "string", "enum": sorted(tags)}, "minItems": 1, "maxItems": 4},
-                           "notes": {"type": "string", "minLength": 20, "maxLength": 600}}}
+    """Constrains the local model so its answer is always readable: a verdict can only carry reasons of its own kind.
+    Free choice let it say reject with praise tags, which parse_judgment throws out as unreadable."""
+    def verdict(decision, positive):
+        names = sorted(t for t in tags if bool(tags[t].get("positive")) == positive)
+        return {"type": "object", "additionalProperties": False, "required": ["decision", "confidence", "reasons", "notes"],
+                "properties": {"decision": {"type": "string", "enum": [decision]}, "confidence": {"type": "number"},
+                               "reasons": {"type": "array", "items": {"type": "string", "enum": names}, "minItems": 1, "maxItems": 4},
+                               "notes": {"type": "string", "minLength": 20, "maxLength": 600}}}
+
+    return {"anyOf": [verdict("approve", True), verdict("reject", False)]}
 
 
 def parse_judgment(text, tags, threshold=MIN_CONFIDENCE):

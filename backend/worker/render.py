@@ -292,6 +292,25 @@ def footage_filter(clip, scene_number, W, H, fps):
             f"lutyuv=y=16+(val-16)*{dim},eq=saturation=1.05,setsar=1,format=yuv420p")
 
 
+def narration_filter(wav, target_lufs):
+    """Exact gain, then a peak limit. Single-pass loudnorm landed 2 to 3 LU under the target."""
+    def loudness(chain):
+        log_text = run(["ffmpeg", "-nostats", "-i", str(wav), "-af", f"{chain}ebur128", "-f", "null", "-"]).stderr
+        return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", log_text)[-1])
+
+    def chain(gain):  # limit at 192 kHz so peaks between samples are caught; 0.75 leaves AAC room under -1 dBTP
+        return f"volume={gain:.2f}dB,aresample=192000,alimiter=limit=0.75:level=disabled,aresample=48000"
+
+    gain = target_lufs - loudness("")
+    return chain(gain + target_lufs - loudness(chain(gain) + ","))  # the limiter eats some gain: add it back once
+
+
+def has_black(segment, max_s):
+    """Half the QA limit, so black running across two scenes still passes."""
+    log_text = run(["ffmpeg", "-nostats", "-i", str(segment), "-vf", "blackdetect=d=0.1:pix_th=0.02", "-an", "-f", "null", "-"]).stderr
+    return any(float(x) > max_s / 2 for x in re.findall(r"black_duration:([\d.]+)", log_text))
+
+
 def caption_groups(timed, skip_hook=True):
     """timed: [(word, start, end)]. One line per group, none during the opening sentence (the hook is shown instead)."""
     grouped, cur = [], []
@@ -367,9 +386,13 @@ def render(payload):
             n = max(1, int(round((e - s) * fps)))
             clip = scene_clip(clips, sc["scene"])
             seg = work / f"seg{sc['scene']:02d}.mp4"
-            run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", clip, "-frames:v", str(n), "-an",
-                 "-vf", footage_filter(clip, sc["scene"], W, H, fps),
-                 "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
+            def encode(source):
+                run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", source, "-frames:v", str(n), "-an",
+                     "-vf", footage_filter(source, sc["scene"], W, H, fps),
+                     "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
+            encode(clip)
+            if has_black(seg, cfg["qa"]["max_black_s"]):  # footage with a black stretch: QA would reject the whole video
+                encode(str(branded_clip(c, pid, sc, brand, n / fps)))
             segs.append(seg)
         (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))
         script_words = latest(c, pid, "script")[0].read_text().split()
@@ -383,7 +406,7 @@ def render(payload):
             vf = f"[0:v]setsar=1,ass={ass}[v]"
         out = root / "renders" / "final.mp4"
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-i", str(wav),
-             "-filter_complex", f"{vf};[1:a]loudnorm=I={cfg['loudness_lufs']}:TP={cfg['true_peak_db']}:LRA=11,alimiter=limit=0.84:level=disabled,aresample=48000,apad[a]",
+             "-filter_complex", f"{vf};[1:a]{narration_filter(wav, cfg['loudness_lufs'])},apad[a]",
              "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
              "-maxrate", cfg.get("maxrate", "8M"), "-bufsize", cfg.get("bufsize", "16M"),  # stock footage blew up to 16 Mbit/s uncapped
              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],

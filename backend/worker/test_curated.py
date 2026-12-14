@@ -239,6 +239,31 @@ class EndToEnd(unittest.TestCase):
 
     # ---------- the flow ----------
 
+    def test_a_hung_job_is_taken_back_although_it_still_heartbeats(self):
+        with self.db() as c:
+            c.execute("INSERT INTO jobs (kind, payload, status, attempts, max_attempts, timeout_s, started_at, heartbeat_at) "
+                      "VALUES ('render', '{}', 'running', 1, 2, 3600, now() - interval '30 minutes', now())")
+            app.reap(c)
+            self.assertEqual(c.execute("SELECT status FROM jobs").fetchone()[0], "running")
+            c.execute("UPDATE jobs SET started_at=now() - interval '2 hours'")
+            app.reap(c)
+            self.assertEqual(c.execute("SELECT status FROM jobs").fetchone()[0], "queued")
+
+    def test_loudness_and_black_footage_pass_media_qa(self):
+        import render
+        quiet = self.tmp / "quiet.wav"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=220:r=24000:d=8", "-af", "volume=-12dB", str(quiet)], check=True)
+        out = self.tmp / "mixed.m4a"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(quiet), "-af", render.narration_filter(quiet, -14), "-c:a", "aac", str(out)], check=True)
+        measured = subprocess.run(["ffmpeg", "-nostats", "-i", str(out), "-af", "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True).stderr
+        m = render.parse_qa({"streams": [], "format": {"duration": 8, "size": 1}}, measured, "", "")
+        self.assertAlmostEqual(m["lufs"], -14, delta=1)
+        self.assertLessEqual(m["true_peak_db"], -1.0)
+        for colour, black in (("black", True), ("0x203060", False)):
+            clip = self.tmp / f"{black}.mp4"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c={colour}:s=320x240:d=1", "-pix_fmt", "yuv420p", str(clip)], check=True)
+            self.assertEqual(render.has_black(clip, 0.5), black)
+
     def test_server_takes_over_blender_work_when_the_mac_is_away(self):
         with self.db() as c:
             tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH01', 'mac fallback', 'mac fallback') RETURNING id").fetchone()[0]

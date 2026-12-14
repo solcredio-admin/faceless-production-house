@@ -59,8 +59,13 @@ class Judgment(unittest.TestCase):
 
     def test_the_model_must_answer_with_a_decision_and_a_reason(self):
         schema = review_bot.reply_schema(TAGS)
-        self.assertEqual(schema["properties"]["decision"]["enum"], ["approve", "reject"])
-        self.assertEqual(schema["properties"]["reasons"]["minItems"], 1)
+        approve, reject = schema["anyOf"]
+        for variant, decision, positive in ((approve, "approve", True), (reject, "reject", False)):
+            self.assertEqual(variant["properties"]["decision"]["enum"], [decision])
+            self.assertEqual(variant["properties"]["reasons"]["minItems"], 1)
+            names = variant["properties"]["reasons"]["items"]["enum"]
+            self.assertTrue(names)
+            self.assertEqual({bool(TAGS[t].get("positive")) for t in names}, {positive})
 
 
 class ApprovalGate(unittest.TestCase):

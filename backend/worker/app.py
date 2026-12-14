@@ -235,19 +235,24 @@ def runner(name, kind, stop, take=None):
         stop.wait(POLL_S)
 
 
+def reap(c):
+    """Requeue jobs whose worker stopped heartbeating, or kept heartbeating past the job's time limit (a hung Mac)."""
+    rows = c.execute(
+        "UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'queued' END, "
+        "error='worker lost (no heartbeat or over its time limit)', run_after=now() "
+        "WHERE status='running' AND (heartbeat_at < now() - make_interval(secs => %s) "
+        "OR started_at < now() - make_interval(secs => timeout_s + %s)) RETURNING id, status",
+        (LOST_AFTER_S, LOST_AFTER_S)).fetchall()
+    for jid, st in rows:
+        event(c, "reaper", "job", jid, "lost", {"now": st})
+    c.execute("UPDATE workers SET state='down', current_job=NULL WHERE heartbeat_at < now() - make_interval(secs => %s)", (LOST_AFTER_S,))
+
+
 def reaper(stop):
-    """Requeue jobs whose worker stopped heartbeating (container restart, crash)."""
     while not stop.is_set():
         try:
             with pool.connection() as c:
-                rows = c.execute(
-                    "UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'queued' END, "
-                    "error='worker lost (no heartbeat)', run_after=now() "
-                    "WHERE status='running' AND heartbeat_at < now() - make_interval(secs => %s) RETURNING id, status",
-                    (LOST_AFTER_S,)).fetchall()
-                for jid, st in rows:
-                    event(c, "reaper", "job", jid, "lost", {"now": st})
-                c.execute("UPDATE workers SET state='down', current_job=NULL WHERE heartbeat_at < now() - make_interval(secs => %s)", (LOST_AFTER_S,))
+                reap(c)
         except Exception:
             log.exception("reaper error")
         stop.wait(30)
@@ -271,8 +276,11 @@ STAGES = [
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
     ("start_production",  # active channels only, capped in-flight so review keeps up with production
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
-     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled')) "
+     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review')) "
      "    < (s.value->>'max_in_flight_per_channel')::int "
+     # videos waiting for the owner don't stop production until they pile up
+     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status='awaiting_review') "
+     "    < coalesce((s.value->>'max_awaiting_review')::int, 10) "
      # storage guard: unreviewed videos on the NAS stay under the cap, and the NAS keeps a free margin
      "AND coalesce((SELECT (u.value->>'review_gb')::numeric < (g.value->>'review_cap_gb')::numeric "
      "     AND (u.value->>'free_pct')::numeric > (g.value->>'min_free_pct')::numeric "
