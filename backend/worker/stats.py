@@ -5,7 +5,11 @@ KEEP_DAYS = 8
 RANGES = {"24h": (24, 900), "7d": (168, 3600)}  # hours shown, gauge bucket seconds
 IN_PIPE = "('queued','scripting','script_qa','storyboard','assets','animating','tts','subtitles','rendering','video_qa','metadata','staging')"
 # the production events are the stage names, so a stage reached is an event with that action
-EVENT_KEYS = {"awaiting_review": "produced", "approved": "approved", "rejected": "rejected", "failed": "failed"}
+# Approvals and rejections are logged as review_<decision> / bot_review_<decision>, so map every action that ends in a state to its metric.
+STAGE = ("CASE WHEN {e}action='awaiting_review' THEN 'produced' "
+         "WHEN {e}action IN ('approved','bot_review_approve') OR ({e}action LIKE 'review\\_%%' AND {e}detail->>'to'='approved') THEN 'approved' "
+         "WHEN {e}action IN ('rejected','bot_review_reject') OR ({e}action LIKE 'review\\_%%' AND {e}detail->>'to'='rejected') THEN 'rejected' "
+         "WHEN {e}action IN ('failed','auto_failed') THEN 'failed' END")
 
 
 def sample(c):
@@ -24,11 +28,12 @@ def sample(c):
 
 def _count(c, hours):
     """Rolling counts over the last `hours`, per metric."""
-    ev = dict.fromkeys(EVENT_KEYS.values(), 0)
-    for action, n in c.execute(
-            "SELECT action, count(DISTINCT entity_id) FROM events WHERE entity='production' AND action = ANY(%s) "
-            "AND at > now() - make_interval(hours => %s) GROUP BY 1", (list(EVENT_KEYS), hours)):
-        ev[EVENT_KEYS[action]] = n
+    ev = dict.fromkeys(["produced", "approved", "rejected", "failed"], 0)
+    for stage, n in c.execute(
+            f"SELECT {STAGE.format(e='')} s, count(DISTINCT entity_id) FROM events WHERE entity='production' "
+            "AND at > now() - make_interval(hours => %s) GROUP BY 1", (hours,)):
+        if stage:
+            ev[stage] = n
     ev["uploaded"] = c.execute(
         "SELECT count(*) FROM publications WHERE status='published' AND published_at > now() - make_interval(hours => %s)", (hours,)).fetchone()[0]
     return ev
@@ -39,10 +44,8 @@ def build(c, rng="24h"):
     grid = "generate_series(date_trunc('hour', now()) - make_interval(hours => %s), date_trunc('hour', now()), interval '1 hour') g"
     series = {}
     for t, *vals in c.execute(
-            f"SELECT g, count(DISTINCT e.entity_id) FILTER (WHERE e.action='awaiting_review'), count(DISTINCT e.entity_id) FILTER (WHERE e.action='approved'),"
-            f" count(DISTINCT e.entity_id) FILTER (WHERE e.action='rejected'), count(DISTINCT e.entity_id) FILTER (WHERE e.action='failed') FROM {grid} "
-            "LEFT JOIN events e ON e.entity='production' AND e.action IN ('awaiting_review','approved','rejected','failed') AND e.at >= g AND e.at < g + interval '1 hour' "
-            "GROUP BY g", (hours - 1,)):
+            f"SELECT g, " + ", ".join(f"count(DISTINCT e.entity_id) FILTER (WHERE {STAGE.format(e='e.')}='{k}')" for k in ("produced", "approved", "rejected", "failed")) +
+            f" FROM {grid} LEFT JOIN events e ON e.entity='production' AND e.at >= g AND e.at < g + interval '1 hour' GROUP BY g", (hours - 1,)):
         series[t] = dict(zip(["produced", "approved", "rejected", "failed"], vals))
     up = dict(c.execute(
         f"SELECT g, count(p.id) FROM {grid} LEFT JOIN publications p ON p.status='published' AND p.published_at >= g AND p.published_at < g + interval '1 hour' GROUP BY g", (hours - 1,)).fetchall())
