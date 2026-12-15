@@ -1,11 +1,15 @@
 # emeruth: ~/compose/fphouse/compose.yaml (with .env next to it, chmod 600; see deploy/.env.example).
 # Traefik (host network) proxies fphouse.ts.solcredio.net to 127.0.0.1:3022.
 # The worker API listens on the tailnet IP only, so n8n (and nothing public) can reach it.
+x-logging: &log
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
 services:
   dashboard:
     image: ghcr.io/solcredio-admin/fphouse-dashboard:latest
     pull_policy: always
     restart: unless-stopped
+    logging: *log
     environment:
       WORKER_URL: http://worker:8000                # private network; the token never reaches browsers
       WORKER_TOKEN: ${WORKER_TOKEN}
@@ -29,6 +33,7 @@ services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *log
     environment:
       POSTGRES_DB: fphouse
       POSTGRES_USER: fphouse
@@ -46,6 +51,7 @@ services:
     image: ghcr.io/solcredio-admin/fphouse-worker:latest
     pull_policy: always
     restart: unless-stopped
+    logging: *log
     depends_on:
       db:
         condition: service_healthy
@@ -98,6 +104,7 @@ services:
     # ffprobe/ffmpeg on uploaded files only: no network, no database, sees one scratch folder.
     image: ghcr.io/solcredio-admin/fphouse-worker:latest
     restart: unless-stopped
+    logging: *log
     command: ["python", "sandbox.py"]
     environment:
       SANDBOX_DIR: /sandbox
@@ -120,6 +127,7 @@ services:
     # Review videos from the TrueNAS share, read-only. Traefik: fphouse.ts.solcredio.net/media/* -> 127.0.0.1:3024.
     image: nginxinc/nginx-unprivileged:alpine
     restart: unless-stopped
+    logging: *log
     volumes:
       - nas:/nas:ro
       - ./media.conf:/etc/nginx/conf.d/default.conf:ro
@@ -141,6 +149,7 @@ services:
     # Local LLM (llama.cpp, OpenAI-compatible). Private network only; the worker calls http://llm:8080/v1.
     image: ghcr.io/ggml-org/llama.cpp:server
     restart: unless-stopped
+    logging: *log
     command: ["-m", "/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "--alias", "qwen3-4b-instruct-2507-q4_k_m",
               "-t", "5", "-c", "8192", "--host", "0.0.0.0", "--port", "8080"]
     volumes:
@@ -156,6 +165,7 @@ services:
   backup:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *log
     depends_on:
       db:
         condition: service_healthy
@@ -176,6 +186,7 @@ services:
   archiver:
     image: postgres:17-alpine          # reused for psql (heartbeats) + sh; no extra image
     restart: unless-stopped
+    logging: *log
     user: "1000:1000"
     depends_on:
       db:

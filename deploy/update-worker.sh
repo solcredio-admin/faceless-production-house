@@ -12,3 +12,4 @@ for _ in $(seq 180); do
 done
 echo "$(date -Is) installing new worker image"
 docker compose up -d --no-deps worker sandbox
+./prune.sh
