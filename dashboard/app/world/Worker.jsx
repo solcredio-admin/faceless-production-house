@@ -121,8 +121,8 @@ export default function Worker({ id, w, look, home, hue, town, frame, roomCells,
     body.current.rotation.set(o.rx || 0, 0, o.rz || 0);
     body.current.scale.y = squash;
     ant.current.rotation.z = o.ant || 0;
-    // status lamp over the bot: pulses while working
-    lamp.current.scale.setScalar(working && !reduced ? 1 + 0.35 * Math.sin(t * 6) : 1);
+    // status light on the antenna tip: blinks while working (green), steady otherwise (amber idle, grey asleep, red down)
+    lamp.current.emissiveIntensity = working && !reduced ? (Math.sin(t * 7) > 0 ? 2 : 0.15) : 0.5;
     // idle blink
     face.current.scale.y = look.anim === "idle" && !reduced && Math.sin(t * 0.9) > 0.985 ? 0.1 : 1;
   });
@@ -133,7 +133,6 @@ export default function Worker({ id, w, look, home, hue, town, frame, roomCells,
     <group ref={root} onPointerOver={over} onPointerOut={() => set().setHover(null)} onClick={click}>
       {(hovered || selected) && <mesh position={[0, 0.02, 0]} rotation-x={-Math.PI / 2}><ringGeometry args={[0.55, 0.7, 24]} /><meshBasicMaterial color={selected ? "#ffd84a" : "#ffffff"} /></mesh>}
       <mesh position={[0, 0.01, 0]} rotation-x={-Math.PI / 2}><circleGeometry args={[0.5, 16]} /><meshBasicMaterial color="#000" transparent opacity={0.2} /></mesh>
-      <mesh ref={lamp} position={[0, 1.95, 0]}><sphereGeometry args={[0.13, 12, 12]} /><meshBasicMaterial color={lampColor} toneMapped={false} /></mesh>
       <group ref={body} position={[0, 0.1, 0]}>
         <mesh position={[0, 0.5, 0]} castShadow><boxGeometry args={[0.9, 0.8, 0.8]} /><meshStandardMaterial color={WHITE} flatShading /></mesh>
         {/* shell detail: corner posts, top lid with seams, base plate, accent trim */}
@@ -161,7 +160,7 @@ export default function Worker({ id, w, look, home, hue, town, frame, roomCells,
         <group ref={ant} position={[0, 0.96, 0]}>
           <mesh position={[0, 0.03, 0]}><boxGeometry args={[0.2, 0.06, 0.2]} /><meshStandardMaterial color="#2a2e38" flatShading /></mesh>
           <mesh position={[0, 0.2, 0]}><boxGeometry args={[0.07, 0.3, 0.07]} /><meshStandardMaterial color="#3a3f4f" flatShading /></mesh>
-          <mesh position={[0, 0.42, 0]}><boxGeometry args={[0.2, 0.2, 0.2]} /><meshStandardMaterial color={accent} emissive={accent} emissiveIntensity={0.35} flatShading /></mesh>
+          <mesh position={[0, 0.42, 0]}><boxGeometry args={[0.2, 0.2, 0.2]} /><meshStandardMaterial ref={lamp} color={lampColor} emissive={lampColor} emissiveIntensity={0.5} flatShading /></mesh>
           <mesh position={[-0.04, 0.48, 0.06]}><boxGeometry args={[0.07, 0.06, 0.07]} /><meshBasicMaterial color="#fff6e0" /></mesh>
         </group>
       </group>
