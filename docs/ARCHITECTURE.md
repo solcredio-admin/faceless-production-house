@@ -118,3 +118,7 @@ $0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Ma
 - **What happened:** from 8 December nothing new started. All 97 in-flight productions sat behind dead jobs that waited for a human, and they still held slots under the stress-test cap (40 per channel), so CH01 and CH02 were full. CH03 and CH04 had no topic at the 62 threshold.
 - **Main cause:** render darkened every scene with a flat brightness offset, which crushed dark stock footage to pure black and failed media QA (`no_black_frames`) on about 40 videos. Render now scales luma above black (`lutyuv`); `colorlevels` was tried and segfaults in this FFmpeg build.
 - **Fixes:** the self-heal and reset protocol above; `min_topic_score` lowered to 60 (owner, 2026-12-11).
+
+## Overview statistics
+
+The Overview page has tabs (Videos, Statistics, Channels, Reports). Statistics reads `GET /stats` (`backend/worker/stats.py`): throughput per hour comes from the permanent `events` and `publications` rows; queue, worker and AI-spend gauges come from `stats_samples`, one row per 5 minutes written by the feeder and deleted after 8 days.

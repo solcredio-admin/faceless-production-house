@@ -17,6 +17,7 @@ import curated_api
 import curated_stages
 import handlers
 import remote
+import stats
 from notifications import notify_review_decision, telegram
 
 log = logging.getLogger("fphouse")
@@ -467,6 +468,11 @@ def feeder(stop):
                 log.info("feeder queued %s %s", kind, payload)
         except Exception:
             log.exception("feeder error")
+        try:
+            with pool.connection() as c:
+                stats.sample(c)
+        except Exception:
+            log.exception("stats sample error")
         if not (scan and scan.is_alive()):  # the curated NAS inbox, off-thread so a slow share can't stall the feeder
             scan = threading.Thread(target=curated.tick, daemon=True)
             scan.start()
@@ -1243,6 +1249,13 @@ def report_now(kind: str):
     if kind not in ("daily", "weekly"):
         raise HTTPException(422, "kind must be daily or weekly")
     return create_job(JobIn(kind="report", payload={"kind": kind}))
+
+
+@app.get("/stats", dependencies=[Depends(auth)])
+def stats_view(range: str = "24h"):
+    """Throughput and gauge series for the Overview statistics tab."""
+    with pool.connection() as c:
+        return stats.build(c, range)
 
 
 @app.get("/portfolio", dependencies=[Depends(auth)])

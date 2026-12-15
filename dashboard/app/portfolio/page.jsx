@@ -1,6 +1,9 @@
 import { worker, TAG_LABELS } from "../../lib/worker";
 import Link from "next/link";
 import ReportsSection from "./ReportsSection";
+import Stats from "./Stats";
+
+const TABS = [["videos", "Videos"], ["stats", "Statistics"], ["channels", "Channels"], ["reports", "Reports and alerts"]];
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Overview" };
@@ -14,7 +17,10 @@ const ACC_STATUS = { active: ["s-active", "Publishing"], connected: ["s-hold", "
 const FUNNEL = ["scripting", "storyboard", "tts", "subtitles", "assets", "animating", "rendering", "video_qa", "metadata", "staging",
   "awaiting_review", "approved", "scheduled", "published", "rejected", "failed"];
 
-export default async function Portfolio() {
+export default async function Portfolio({ searchParams }) {
+  const q = await searchParams;
+  const tab = TABS.some(([k]) => k === q.tab) ? q.tab : "videos";
+  const range = q.range === "7d" ? "7d" : "24h";
   let d, niches = [], styleList = [], pub = [], error = null;
   try {
     let n;
@@ -46,6 +52,11 @@ export default async function Portfolio() {
         <div><dt>Paid AI spend</dt><dd>${t.paid_ai_usd.toFixed(2)}</dd></div>
         <div><dt>Review storage</dt><dd>{t.nas ? `${Number(t.nas.review_gb).toFixed(1)} / 100 GB` : "–"}</dd></div>
       </dl>
+      <nav className="tabs main" aria-label="Overview sections">
+        {TABS.map(([k, l]) => <Link key={k} href={`/portfolio?tab=${k}`} className={k === tab ? "tab on" : "tab"} aria-current={k === tab ? "page" : undefined}>{l}</Link>)}
+      </nav>
+      {tab === "stats" && <Stats range={range} />}
+      {tab === "videos" && <>
       <section className="panel">
         <h2>Uploaded videos</h2>
         {pub.length ? (
@@ -92,7 +103,8 @@ export default async function Portfolio() {
           </table>
         </section>
       )}
-      <h2 className="sec">Channels</h2>
+      </>}
+      {tab === "channels" && <>
       <div className="chan-grid">
         {d.channels.map((c) => {
           const dec = c.decisions || {};
@@ -169,7 +181,8 @@ export default async function Portfolio() {
           );
         })}
       </div>
-      <ReportsSection />
+      </>}
+      {tab === "reports" && <ReportsSection />}
     </main>
   );
 }
