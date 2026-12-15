@@ -16,3 +16,4 @@ logs/
 # licensed audio lives on the NAS; only its manifest is committed
 sfx/**
 !sfx/manifest.json
+samples-new/

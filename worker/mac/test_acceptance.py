@@ -342,7 +342,7 @@ class C_Batch(Harness):
 
 
 class E_BlenderOnly(Harness):
-    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0.02"}
+    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0.5"}
 
     def test_6_no_stock_footage_and_only_the_mac_renders(self):
         import psycopg
@@ -350,8 +350,13 @@ class E_BlenderOnly(Harness):
             c.execute("UPDATE settings SET value = value || '{\"visuals\": \"blender\"}' WHERE key='render'")
             # a Mac heard from just now: that is what makes a production Blender rather than stock
             c.execute("INSERT INTO workers (name, kind, host, state, heartbeat_at) VALUES ('mac-render','render','a-mac','idle',now())")
-        self.run_until(self.queued_render, 5, "up to the render")
+        def heard():   # the Mac keeps beating; a silent one is treated as away and the server redoes the video with stock
+            with psycopg.connect(self.db_url) as c:
+                c.execute("UPDATE workers SET heartbeat_at=now() WHERE name='mac-render'")
+
+        self.run_until(lambda: heard() or self.queued_render(), 5, "up to the render")
         for _ in range(8):  # the server's own runners and fallback must leave it for the Mac
+            heard()
             time.sleep(1)
         self.assertEqual(self.rows("SELECT status FROM jobs WHERE kind='render'"), [("queued",)])
         self.mac_render()

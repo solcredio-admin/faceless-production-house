@@ -39,13 +39,13 @@ class Portfolio(unittest.TestCase):
 
 
 class AudienceLearning(unittest.TestCase):
-    P = {"min_words": 110, "max_words": 180, "max_hook_words": 18, "min_specificity": 6.0}
+    P = {"min_words": 110, "max_words": 180, "max_hook_words": 11, "min_specificity": 6.0}
 
     def test_moves_toward_top_third(self):
         top = [{"specificity": 10, "words": 120, "hook_words": 8}] * 3
         bottom = [{"specificity": 5, "words": 150, "hook_words": 14}] * 3
         p = from_audience(self.P, top, bottom)
-        self.assertEqual((p["min_specificity"], p["max_words"], p["max_hook_words"]), (7.0, 175, 17))
+        self.assertEqual((p["min_specificity"], p["max_words"], p["max_hook_words"]), (7.0, 175, 10))
 
     def test_too_little_data_changes_nothing(self):
         self.assertEqual(from_audience(self.P, [{"specificity": 9, "words": 1, "hook_words": 1}], []), self.P)

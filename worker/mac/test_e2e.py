@@ -54,6 +54,7 @@ class EndToEnd(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         pg_port, api_port = free_port(), free_port()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM", "WORKER_", "NAS_"))}
+        env["SERVER_RENDERS_BESIDE_MAC"] = "0"   # this test is about the Mac taking the render
         env.update(LC_ALL="en_US.UTF-8")
         data = self.tmp / "pg"
         subprocess.run([PG_BIN / "initdb", "-D", data, "-U", "fph", "--auth=trust", "-E", "UTF8"], env=env, check=True, capture_output=True)
@@ -114,8 +115,9 @@ class EndToEnd(unittest.TestCase):
         pid = "P-2026-12-0001"
         with psycopg.connect(self.db_url) as c:
             topic = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH03','Sample','sample') RETURNING id").fetchone()[0]
-            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, status, storage_path) "
-                      "VALUES (%s,'CH03',%s,'short-9x16','sample','rendering',%s)", (pid, topic, str(self.tmp / "vm-work" / pid)))
+            # style pinned: the overlay check looks for vox-explainer's yellow accent
+            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, status, storage_path, style) "
+                      "VALUES (%s,'CH03',%s,'short-9x16','sample','rendering',%s,'vox-explainer')", (pid, topic, str(self.tmp / "vm-work" / pid)))
 
             def save(kind, name, data, meta=None):
                 save_artifact(c, pid, kind, name, data, meta)

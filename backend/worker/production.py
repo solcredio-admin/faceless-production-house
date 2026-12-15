@@ -3,8 +3,9 @@
 Each stage moves productions.status forward; the feeder queues the next stage from that status.
 Files live under /work/projects/YYYY/MM/<production_id>/, rows in `artifacts` hold path + sha256.
 """
-import hashlib, json, os, re, socket
+import hashlib, json, os, random, re, socket, urllib.parse, urllib.request
 from datetime import date
+from html.parser import HTMLParser
 from pathlib import Path
 
 import psycopg
@@ -17,6 +18,9 @@ from research import fetch, wiki, norm
 
 WORK = Path(os.environ.get("WORK_DIR", "/work"))
 NUM = re.compile(r"\d+(?:[.,]\d+)*")
+# the story must be told, not announced (owner feedback: weak hook, slow opening)
+META = re.compile(r"\byou(?:'ll|\u2019ll|'d|\u2019d| will| would) (?:learn|see|discover|find out|know)\b|\btoday,? we\b|\bin this (?:video|short|clip)\b|\blet me (?:tell|show) you\b", re.I)
+HOOK_CAP = 12   # words, about 4 s spoken. Learned QA profiles may go lower, never higher.
 
 
 def db():
@@ -128,8 +132,78 @@ def fact_sheet(title, article):
     if len(facts) < 5:
         raise RuntimeError(f"not enough source material for {article!r} ({len(facts)} sentences)")
     url = f"https://en.wikipedia.org/wiki/{article.replace(' ', '_')}"
-    return {"topic": title, "article": article, "source_url": url, "facts": facts,
+    second_url, more = second_source(title, article)
+    facts += more
+    return {"topic": title, "article": article, "source_url": url, "second_url": second_url, "second_count": len(more), "facts": facts,
             "numbers": sorted({n.replace(",", "") for f in facts for n in NUM.findall(f)})}
+
+
+# Publishers whose pages may back up Wikipedia. Only pages the article itself cites are read.
+SECOND_SOURCES = ("britannica.com", "nationalgeographic.com", "smithsonianmag.com", "history.com", "gov", "edu")
+
+
+def trusted(url):
+    u = urllib.parse.urlparse(url)
+    host = u.hostname or ""
+    return u.scheme == "https" and not u.path.lower().endswith(".pdf") and any(host == d or host.endswith("." + d) for d in SECOND_SOURCES)
+
+
+class TrustedRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is refused before it is requested, not after: it could point inside our network."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, newurl) if trusted(newurl) else None
+
+
+class Paragraphs(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.depth, self.out, self.in_title, self.title = 0, [], False, ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "p":
+            self.depth, self.out = 1, self.out + [""]
+        self.in_title = self.in_title or tag == "title"
+
+    def handle_endtag(self, tag):
+        if tag == "p":
+            self.depth = 0
+        elif tag == "title":
+            self.in_title = False
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title += data
+        if self.depth:
+            self.out[-1] += data
+
+
+def about(text, title):
+    """text names the whole subject (so a page on Apollo 11 does not back up Apollo 13)."""
+    return set(norm(title).split()) <= set(norm(text).split())
+
+
+def second_source(title, article):
+    """(url, facts) from one trusted page the article cites, or (None, []). Never fails the script stage."""
+    try:
+        d = wiki({"action": "query", "prop": "extlinks", "titles": article, "ellimit": 500})
+        links = [x.get("url", "") for x in d["query"]["pages"][0].get("extlinks", [])]
+    except Exception:
+        return None, []
+    for url in [u for u in links if trusted(u)][:4]:
+        try:
+            with urllib.request.build_opener(TrustedRedirects).open(urllib.request.Request(url, headers={"User-Agent": "FPHouse-research/0.1"}), timeout=10) as r:
+                if "html" not in r.headers.get("Content-Type", ""):
+                    continue
+                page = Paragraphs()
+                page.feed(r.read(600_000).decode("utf-8", "replace"))
+        except Exception:
+            continue
+        if not about(page.title, title):
+            continue
+        facts = [s for p in page.out for s in sentences(" ".join(p.split()))][:10]
+        if len(facts) >= 3:
+            return url, facts
+    return None, []
 
 
 def clean_script(text):
@@ -159,7 +233,8 @@ def specificity(script):
 
 def generation_targets(cfg, profile=None):
     """Apply the channel's learned quality profile to both generation and QA."""
-    prof = {"min_words": cfg["short"]["min_words"], "max_words": cfg["short"]["max_words"], "max_hook_words": 25, "min_specificity": 0, **(profile or {})}
+    prof = {"min_words": cfg["short"]["min_words"], "max_words": cfg["short"]["max_words"], "max_hook_words": HOOK_CAP, "min_specificity": 0, **(profile or {})}
+    prof["max_hook_words"] = min(prof["max_hook_words"], HOOK_CAP)
     target_words = min(max(cfg["short"]["target_words"], prof["min_words"]), prof["max_words"])
     return prof, target_words
 
@@ -174,8 +249,7 @@ def script_qa(script, sheet, cfg, max_similarity_found, profile=None):
         "numbers_traceable": nums_in_script <= set(sheet["numbers"]),
         "no_markup": not re.search(r"[#*\[\]]|\b\d+\s*-\s*\d+\s*seconds?\b", script, re.I),
         "no_banned_phrases": not any(p in script.lower() for p in cfg["banned_phrases"]),
-        # owner feedback (weak hook, slow opening): tell the story, don't describe the video
-        "no_meta_narration": not re.search(r"\byou(?:'ll|\u2019ll|'d|\u2019d| will| would) (?:learn|see|discover|find out|know)\b|\btoday,? we\b|\bin this (?:video|short|clip)\b|\blet me (?:tell|show) you\b", script, re.I),
+        "no_meta_narration": not META.search(script),
         "short_hook": len(first.split()) <= prof["max_hook_words"],
         "specific": specificity(script) >= prof["min_specificity"],
         "not_repetitive": max_similarity_found < cfg["max_script_similarity"],
@@ -198,6 +272,39 @@ TEMPLATES = {
 }
 
 
+# How this particular video looks at its subject; rotated so a channel does not repeat itself.
+ANGLES = {
+    "cause": "Build the story around why it happened.",
+    "consequence": "Build the story around what it changed.",
+    "one_detail": "Follow one concrete detail and use it to explain the rest.",
+    "misconception": "Set what people tend to assume against what the facts show.",
+    "mechanism": "Explain the one mechanism that makes it work.",
+}
+
+
+def pick_hook(reply, sheet, cfg, cap):
+    """The best opening line out of the model's candidates, or None. Pure, unit-tested."""
+    good = []
+    for line in reply.splitlines():
+        h = clean_script(re.sub(r"^\s*(\d+[.)]|[-*])\s*", "", line)).strip().strip('"').strip()
+        if h and h[-1] not in ".?!":
+            h += "."
+        n = len(h.split())
+        if (4 <= n <= cap and not META.search(h) and not any(p in h.lower() for p in cfg["banned_phrases"])
+                and {x.replace(",", "") for x in NUM.findall(h)} <= set(sheet["numbers"]) and len(re.findall(r"[.?!](\s|$)", h)) == 1):
+            good.append(h)
+    # concrete beats vague (names, numbers), then shorter
+    return max(good, key=lambda h: (min(specificity(h), 40), -len(h.split())), default=None)
+
+
+def with_hook(script_text, hook_line):
+    """Make the chosen line the opening sentence, replacing whatever the model opened with."""
+    if not hook_line or script_text.startswith(hook_line):
+        return script_text
+    rest = re.split(r"(?<=[.!?])\s+", script_text, maxsplit=1)
+    return f"{hook_line} {rest[1]}" if len(rest) > 1 else script_text
+
+
 def script(payload):
     pid = payload["production_id"]
     with db() as c:
@@ -213,10 +320,13 @@ def script(payload):
         save_artifact(c, pid, "factsheet", "script/factsheet-v{v}.json", sheet)
         c.execute("DELETE FROM claims WHERE production_id=%s", (pid,))
         src = c.execute("INSERT INTO sources (url, publisher) VALUES (%s,'en.wikipedia.org') ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id", (sheet["source_url"],)).fetchone()[0]
-        for f in sheet["facts"]:
+        second = sheet.get("second_url")
+        src2 = c.execute("INSERT INTO sources (url, publisher) VALUES (%s,%s) ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id",
+                         (second, urllib.parse.urlparse(second).netloc)).fetchone()[0] if second else None
+        for i, f in enumerate(sheet["facts"]):
             if NUM.search(f):  # numeric claims get a ledger row; shown to the reviewer as single-source
                 c.execute("INSERT INTO claims (topic_id, production_id, text, status, source_ids) SELECT topic_id, id, %s, 'unverified', %s FROM productions WHERE id=%s",
-                          (f, [src], pid))
+                          (f, [src2 if i >= len(sheet["facts"]) - sheet.get("second_count", 0) else src], pid))
         c.commit()
 
         facts = "\n".join(f"- {f}" for f in sheet["facts"])
@@ -249,6 +359,19 @@ def script(payload):
                 last = attempts[-1]
                 return accept(last["script"], last["checks"], attempts, parts=last["parts"], claims=last["claims"])
             c.commit()
+        used_angles = {r[0] for r in c.execute("SELECT a.meta->>'angle' FROM artifacts a JOIN productions p ON p.id=a.production_id "
+                                              "WHERE a.kind='script' AND p.channel_id=%s ORDER BY a.created_at DESC LIMIT 2", (ch,))}
+        angle = random.choice([a for a in ANGLES if a not in used_angles])
+        audience = learning.retention_lessons(c, ch)
+        first_line = None
+        if not revising:
+            reply, _ = llm.complete(c, "writer", [
+                {"role": "system", "content": "You write opening lines that stop people scrolling past short videos."},
+                {"role": "user", "content": f"FACT SHEET about \"{sheet['topic']}\":\n{facts}\n\nWrite 5 different opening lines, one per line, numbered. "
+                 f"Each is one sentence of 4 to {quality_profile['max_hook_words']} words. {HOOKS[hook]} Use only facts from the sheet. "
+                 "Never announce the video. No em dashes or en dashes." + "".join(f"\n{x}" for x in audience)}],
+                max_tokens=200, production_id=pid, task="hooks", temperature=0.9)
+            first_line = pick_hook(reply, sheet, cfg, quality_profile["max_hook_words"])
         for attempt in range(0 if revising else cfg["script_attempts"]):
             prompt = (f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
                       f"Write narration for a 60-second vertical video, aim for {target_words} words "
@@ -256,23 +379,25 @@ def script(payload):
                       f"Keep the first sentence to at most {quality_profile['max_hook_words']} words. "
                       f"Include at least {quality_profile['min_specificity']} concrete-detail points per 100 words, "
                       "using only names and numbers supported by the fact sheet.\n"
-                      f"Hook: {HOOKS[hook]}\nStructure: {TEMPLATES[template]}\n"
+                      + (f"Begin with exactly this sentence: \"{first_line}\"\n" if first_line else f"Hook: {HOOKS[hook]}\n")
+                      + f"Structure: {TEMPLATES[template]}\nAngle: {ANGLES[angle]}\n"
+                      + (f"This channel's point of view: {strat['angle']}\n" if strat.get("angle") else "") +
                       "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
                       "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
                       "Tell the story itself: never describe the video or what the viewer will learn (no 'you'll learn', 'you'd see', 'today we'). "
-                      "Never use em dashes or en dashes. End with one memorable closing line." + lessons_txt + feedback)
+                      "Never use em dashes or en dashes. End with one memorable closing line." + "".join(f"\n{x}" for x in audience) + lessons_txt + feedback)
             system = "You write accurate, engaging narration for short educational videos."
             if persona:
                 system += f" Your voice: {persona['style']}."
             text, usage = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                                        max_tokens=450, production_id=pid, task="script",
                                        temperature=persona.get("temperature") if persona else None)
-            text = clean_script(text)
+            text = with_hook(clean_script(text), first_line)
             ok, checks, stray = script_qa(text, sheet, cfg, similarity(text), quality_profile)
             attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()),
                              "specificity": specificity(text), **usage})
             if ok:
-                return accept(text, checks, attempts)
+                return accept(text, checks, attempts, angle=angle)
             failed = [k for k, v in checks.items() if not v]
             hints = {"no_meta_narration": "stop describing what the viewer will learn; state the facts directly as a story",
                      "specific": "name more concrete facts (names, places, numbers) from the fact sheet",

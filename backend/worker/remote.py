@@ -9,6 +9,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 import curated_stages
+import render
+import sound
 import subjects
 from motion_plan import build_plan
 from production import draws_with_blender, latest, save_artifact, set_status, style_for
@@ -38,7 +40,7 @@ def file_ref(c, pid, kind):
 
 
 def render_inputs(c, pid):
-    """Everything a renderer needs. Music and SFX are optional: they appear once such artifacts exist."""
+    """Everything a renderer needs. Music and SFX are made here, so both renderers mix the same files."""
     cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
     strategy = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
     board = json.loads(latest(c, pid, "storyboard")[0].read_text())
@@ -51,6 +53,7 @@ def render_inputs(c, pid):
         if not ref:
             raise RuntimeError(f"scene {scene['scene']} has no selected stock footage")
         footage.append({"scene": scene["scene"], **ref})
+    sound.prepare(c, pid, render.scene_times(board["scenes"], words, audio_s), cfg)
     cues = []
     if file_ref(c, pid, "sfx_cues"):  # [{"at_s": 1.5, "kind": "<artifact kind of the sound>", "gain_db": -6}]
         for cue in json.loads(latest(c, pid, "sfx_cues")[0].read_text()):
@@ -67,7 +70,7 @@ def render_inputs(c, pid):
         plan["seed"], plan["theme"] = pid, subjects.theme(board["scenes"], topic)  # seed: this video's own variation
     return {"production_id": pid, "style_id": style_id, "visuals": "blender" if blender else "stock", "render": cfg, "brand": strategy["brand"], "storyboard": board,
             "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
-            "music": file_ref(c, pid, "music"), "sfx": cues, "motion_plan": plan}
+            "music": file_ref(c, pid, "music") if cfg.get("music", True) else None, "sfx": cues, "motion_plan": plan}
 
 
 def router(pool, auth, claim, finish, set_worker, mac_renders):

@@ -119,6 +119,15 @@ $0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Ma
 - **Main cause:** render darkened every scene with a flat brightness offset, which crushed dark stock footage to pure black and failed media QA (`no_black_frames`) on about 40 videos. Render now scales luma above black (`lutyuv`); `colorlevels` was tried and segfaults in this FFmpeg build.
 - **Fixes:** the self-heal and reset protocol above; `min_topic_score` lowered to 60 (owner, 2026-12-11).
 
+## Video quality (2026-12-15)
+
+- **Hook:** the writer proposes 5 opening lines; the best one of at most 12 words opens the script. Learned QA profiles can tighten the cap, never loosen it.
+- **Variety:** each script gets an angle not used by the channel's last two, plus the channel's own `strategy.angle`. One trusted page cited by the Wikipedia article is added to the fact sheet when its title names the topic.
+- **Cuts:** a scene's clip is shown as shots of about 2.5 s (`settings.render.max_shot_s`), each framed differently. Stock footage only; Blender scenes are unchanged.
+- **Sound:** `backend/worker/sound.py`. Put tracks you have the rights to in `/work/library/music`; without any, a chord bed is synthesised. Effects are synthesised. `settings.render.music` / `sfx` set to false turn them off. Curated uploads are unchanged.
+- **Topics:** YouTube and RSS candidates get +8 (`settings.topic_scoring.trending_bonus`). YouTube is read through `YOUTUBE_API_KEY` or a connected channel's sign-in.
+- **Retention:** snapshots store YouTube's retention curve; the share still watching a tenth of the way in counts in the 7-day score, and the best and worst openings go into the next hooks.
+
 ## Overview statistics
 
 The Overview page has tabs (Videos, Statistics, Channels, Reports). Statistics reads `GET /stats` (`backend/worker/stats.py`): throughput per hour comes from the permanent `events` and `publications` rows; queue, worker and AI-spend gauges come from `stats_samples`, one row per 5 minutes written by the feeder and deleted after 8 days.

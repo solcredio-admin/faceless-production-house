@@ -1,17 +1,16 @@
 """ffmpeg composite: footage + Blender motion overlay + captions, narration + ducked music + SFX."""
 import json, re, shutil, subprocess
 
-import render  # backend/worker: footage filter, caption grouping and ASS styling stay identical to the VM renderer
+import render  # backend/worker: shot cutting, caption grouping and ASS styling stay identical to the VM renderer
 from render import run
+from sound import audio_graph
 
 LUFS, TRUE_PEAK = -14, -1.5
-LIMIT = 10 ** ((TRUE_PEAK - 0.5) / 20)  # 0.5 dB of headroom: AAC encoding overshoots the limiter slightly
 ENCODERS = {
     "libx264": ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-maxrate", "8M", "-bufsize", "16M"],
     # VideoToolbox has no CRF: a target below the same 8 Mbit/s cap.
     "videotoolbox": ["-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", "6M", "-maxrate", "8M", "-bufsize", "16M"],
 }
-STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 
 
 def narration_filter(wav):
@@ -21,24 +20,6 @@ def narration_filter(wav):
     m = json.loads(re.findall(r"\{[^{}]+\}", err)[-1])
     return (f"{target}:linear=true:measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
             f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}")
-
-
-def audio_graph(first, narration, music, sfx, total):
-    """first: ffmpeg input index of the narration; music and each SFX follow it. Returns a graph ending in [a]."""
-    graph = [f"[{first}:a]{narration},{STEREO},apad=whole_dur={total}[voice]"]
-    mix, n = ["[voice]"], first + 1
-    if music:
-        graph[0] = graph[0].replace("[voice]", ",asplit[voice][key]")
-        graph.append(f"[{n}:a]loudnorm=I=-24:TP=-3,{STEREO},atrim=0:{total},afade=t=out:st={max(total - 1, 0)}:d=1[bed]")
-        graph.append("[bed][key]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=350[ducked]")
-        mix.append("[ducked]")
-        n += 1
-    for i, cue in enumerate(sfx):
-        graph.append(f"[{n + i}:a]{STEREO},volume={float(cue['gain_db'])}dB,adelay={round(float(cue['at_s']) * 1000)}:all=1[sfx{i}]")
-        mix.append(f"[sfx{i}]")
-    graph.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,"
-                 f"aresample=192000,alimiter=limit={LIMIT:.3f}:level=disabled:latency=1,aresample=48000[a]")  # 192 kHz: true peak
-    return ";".join(graph)
 
 
 def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264", backdrop=None):
@@ -53,11 +34,10 @@ def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264", backdr
 
     segments = []
     for scene, (start, end) in [] if backdrop else zip(inputs["storyboard"]["scenes"], times):
-        clip, name = files[f"scene{scene['scene']}"], f"seg{int(scene['scene']):02d}.mp4"
-        run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", str(clip),
-             "-frames:v", str(max(1, round((end - start) * fps))), "-an", "-vf", render.footage_filter(clip, scene["scene"], W, H, fps),
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", str(work / name)])  # near-lossless: it is encoded again
-        segments.append(name)
+        shots = render.encode_shots(files[f"scene{scene['scene']}"], scene["scene"], start, end, [w["s"] for w in words], cfg,
+                                    work / f"seg{int(scene['scene']):02d}",
+                                    ["-c:v", "libx264", "-preset", "veryfast", "-crf", "14"])  # near-lossless: it is encoded again
+        segments += [p.name for p in shots]
     (work / "list.txt").write_text("".join(f"file '{n}'\n" for n in segments))
 
     timed = [(w["w"], w["s"], w["e"]) for w in words]

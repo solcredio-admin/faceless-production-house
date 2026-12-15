@@ -6,13 +6,15 @@ render:   FFmpeg. Full-frame stock footage cropped to 9:16, scene timing from re
 video_qa: ffprobe + ebur128 + blackdetect + freezedetect against settings.render.qa. Failures never reach review.
 metadata: title options (local LLM), description with source attribution, hashtags; then Telegram preview.
 """
-import json, logging, os, re, subprocess
+import json, logging, math, os, re, subprocess
+from functools import lru_cache
 from pathlib import Path
 
 import tempfile
 
 import edit_decisions
 import llm
+import sound
 from notifications import telegram
 from production import db, draws_with_blender, latest, save_artifact, set_status, style_for
 
@@ -240,6 +242,7 @@ def assets(payload):
 
 # ---------- render ----------
 
+@lru_cache(maxsize=64)   # asked once per shot, and several shots share a clip
 def letterbox_crop(clip):
     """Detect black bars baked into a stock clip; returns an FFmpeg crop filter or ''."""
     try:
@@ -284,12 +287,48 @@ def frame(cfg, fmt):
     return {**cfg, "width": 1920, "height": 1080, "subtitle_margin_v": 90} if fmt == LONG else cfg
 
 
-def footage_filter(clip, scene_number, W, H, fps):
-    """Crop a stock clip to the frame and darken it enough for on-screen text."""
+# (zoom, horizontal, vertical): how each successive shot frames the same clip. 0.5 is centred.
+FRAMINGS = [(1.0, 0.5, 0.5), (1.28, 0.5, 0.35), (1.12, 0.25, 0.5), (1.35, 0.7, 0.4)]
+MAX_SHOT_S = 2.5
+
+
+def shot_frames(start, end, word_starts, fps, max_s=MAX_SHOT_S):
+    """Frame counts of one scene's shots: none much longer than max_s, each cut on the nearest word. Pure."""
+    total = max(1, int(round((end - start) * fps)))
+    n = max(1, math.ceil((end - start) / max_s - 0.2))
+    cuts = [0]
+    for i in range(1, n):
+        even = start + (end - start) * i / n
+        word = min(word_starts, key=lambda w: abs(w - even), default=even)
+        at = int(round(((word if abs(word - even) <= 0.6 else even) - start) * fps))
+        if cuts[-1] + fps <= at <= total - fps:   # no shot under a second
+            cuts.append(at)
+    return [b - a for a, b in zip(cuts, cuts[1:] + [total])]
+
+
+def footage_filter(clip, scene_number, W, H, fps, shot=0, offset=0.0):
+    """Crop a stock clip to the frame and darken it enough for on-screen text.
+    shot picks the framing, so consecutive shots of one clip read as cuts; offset is where in the clip it starts."""
     # Darken by scaling luma above black, not subtracting: a flat offset crushed dark footage to black (colorlevels segfaults here).
     dim = 0.83 if scene_number == 1 else 0.91  # keep subtitles and timed hook text readable
-    return (f"{letterbox_crop(clip)}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps={fps},"
+    zoom, x, y = FRAMINGS[shot % len(FRAMINGS)]
+    w, h = int(W * zoom) // 2 * 2, int(H * zoom) // 2 * 2
+    start = f"trim=start={offset:.3f},setpts=PTS-STARTPTS," if offset else ""
+    return (f"{start}{letterbox_crop(clip)}scale={w}:{h}:force_original_aspect_ratio=increase,crop={W}:{H}:(in_w-out_w)*{x}:(in_h-out_h)*{y},fps={fps},"
             f"lutyuv=y=16+(val-16)*{dim},eq=saturation=1.05,setsar=1,format=yuv420p")
+
+
+def encode_shots(clip, scene_number, start, end, word_starts, cfg, seg, venc):
+    """One scene as several shots: seg is the output path without its number and extension. -> [paths]"""
+    out, done = [], 0
+    for i, n in enumerate(shot_frames(start, end, word_starts, cfg["fps"], cfg.get("max_shot_s", MAX_SHOT_S))):
+        path = seg.with_name(f"{seg.name}-{i}.mp4")
+        run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", str(clip), "-frames:v", str(n), "-an",
+             "-vf", footage_filter(str(clip), scene_number, cfg["width"], cfg["height"], cfg["fps"], i, done / cfg["fps"]),
+             *venc, str(path)])
+        out.append(path)
+        done += n
+    return out
 
 
 def narration_filter(wav, target_lufs):
@@ -358,7 +397,8 @@ def ass_subtitles(cues_words, brand, cfg, emphasis=()):
         # \kf runs from the line start, so each word lasts until the next word begins (pauses included).
         nxt = [x[1] for x in cue[1:]] + [cue[-1][2]]
         big = lambda s: r"\fscx118\fscy118" if s in emphasis else r"\fscx100\fscy100" if emphasis else ""
-        parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}{big(s)}}}{re.sub(r'[{}]', '', re.sub(r'[\u2014\u2013]', ', ', w))}" for (w, s, _), n in zip(cue, nxt)]
+        clean = lambda w: re.sub(r'[{}]', '', re.sub('[\u2014\u2013]', ', ', w))
+        parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}{big(s)}}}{clean(w)}" for (w, s, _), n in zip(cue, nxt)]
         lines.append(f"Dialogue: 1,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{' '.join(parts)}")
     return head + "\n".join(lines) + "\n"
 
@@ -382,18 +422,15 @@ def render(payload):
         segs = []
         clips = {k: p for k, p in c.execute("SELECT DISTINCT ON (kind) kind, path FROM artifacts WHERE production_id=%s AND kind LIKE 'scene%%_video' "
                                             "ORDER BY kind, version DESC", (pid,)).fetchall()}
+        venc = ["-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4"]
+        starts = [w["s"] for w in words]
         for sc, (s, e) in zip(board["scenes"], times):
-            n = max(1, int(round((e - s) * fps)))
-            clip = scene_clip(clips, sc["scene"])
-            seg = work / f"seg{sc['scene']:02d}.mp4"
-            def encode(source):
-                run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", source, "-frames:v", str(n), "-an",
-                     "-vf", footage_filter(source, sc["scene"], W, H, fps),
-                     "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]), "-threads", "4", str(seg)])
-            encode(clip)
-            if has_black(seg, cfg["qa"]["max_black_s"]):  # footage with a black stretch: QA would reject the whole video
-                encode(str(branded_clip(c, pid, sc, brand, n / fps)))
-            segs.append(seg)
+            clip, stem = scene_clip(clips, sc["scene"]), work / f"seg{sc['scene']:02d}"
+            shots = encode_shots(clip, sc["scene"], s, e, starts, cfg, stem, venc)
+            if any(has_black(p, cfg["qa"]["max_black_s"]) for p in shots):  # footage with a black stretch: QA would reject the whole video
+                branded = branded_clip(c, pid, sc, brand, e - s)
+                shots = encode_shots(branded, sc["scene"], s, e, starts, cfg, stem, venc)
+            segs += shots
         (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))
         script_words = latest(c, pid, "script")[0].read_text().split()
         grouped = caption_groups([(w["w"], w["s"], w["e"]) for w in words])
@@ -405,14 +442,19 @@ def render(payload):
         except RuntimeError:
             vf = f"[0:v]setsar=1,ass={ass}[v]"
         out = root / "renders" / "final.mp4"
-        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), "-i", str(wav),
-             "-filter_complex", f"{vf};[1:a]{narration_filter(wav, cfg['loudness_lufs'])},apad[a]",
-             "-map", "[v]", "-map", "[a]", "-shortest", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
+        music, sfx = sound.prepare(c, pid, times, cfg)
+        inputs = ["-i", str(wav)] + (["-stream_loop", "-1", "-i", str(music)] if music else [])
+        for cue in sfx:
+            inputs += ["-i", str(cue["path"])]
+        total = times[-1][1]
+        run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), *inputs,
+             "-filter_complex", f"{vf};" + sound.audio_graph(1, narration_filter(wav, cfg["loudness_lufs"]), music, sfx, total),
+             "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
              "-maxrate", cfg.get("maxrate", "8M"), "-bufsize", cfg.get("bufsize", "16M"),  # stock footage blew up to 16 Mbit/s uncapped
              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],
             timeout=1800)
         data = out.read_bytes()
-        path, v = save_artifact(c, pid, "render", "renders/final-v{v}.mp4", data, {"scenes": len(segs), "music": "none (licensed library pending)"})
+        path, v = save_artifact(c, pid, "render", "renders/final-v{v}.mp4", data, {"scenes": len(board["scenes"]), "shots": len(segs), "music": Path(music).name if music else "off", "sfx": len(sfx)})
         out.unlink()
         for p in work.iterdir():
             p.unlink()
@@ -531,7 +573,7 @@ def metadata(payload):
         tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", w) for w in [niche.split("-")[0], sheet["article"].split("(")[0], "shorts", "learn"] if w]
         creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id WHERE pa.production_id=%s", (pid,))]
         visuals = ("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ". Graphics: original.") if creators else "Visuals: original graphics."
-        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\nNarration: AI voice (Kokoro). {visuals}\n\n{' '.join(dict.fromkeys(tags))}"
+        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\n{'Also: ' + sheet['second_url'] + chr(10) if sheet.get('second_url') else ''}Narration: AI voice (Kokoro). {visuals}\n\n{' '.join(dict.fromkeys(tags))}"
         meta = {"title": titles[0], "title_options": titles, "description": desc, "hashtags": list(dict.fromkeys(tags)),
                 "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name}
         save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)

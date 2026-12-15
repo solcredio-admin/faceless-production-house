@@ -374,6 +374,8 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_ti
                                 "evidence": f"article length {lengths.get(article, 0):,} bytes" if kind != "rss" else "curated publisher feed", "measured": kind != "rss"},
             }
             score = total(comps, cfg["weights"])
+            if kind in ("youtube", "rss"):   # something moving right now goes ahead of an evergreen of equal merit
+                score = round(clamp(score + cfg.get("trending_bonus", 8)), 2)
             cls = classify(score, cfg["thresholds"])
             st = {"reject": "archived", "research_further": "research"}.get(cls, "candidate")  # never auto-approve
             tid = c.execute(

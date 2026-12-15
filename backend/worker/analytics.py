@@ -28,6 +28,11 @@ def derive(m):
     return out
 
 
+def hook_retention(curve, at=0.1):
+    """Share still watching a tenth of the way in (about 6 s of a Short), 0..1; None without a curve. Pure."""
+    return min(curve, key=lambda p: abs(p[0] - at))[1] if curve else None
+
+
 def percentile(value, peers):
     """Share of peers strictly below + half of ties, 0..100. Single peer -> 50."""
     vals = [p for p in peers if p is not None]
@@ -78,6 +83,37 @@ def trend(views_in_order):
 
 # ---------- YouTube collection ----------
 
+def retention_curve(video_id, published, headers):
+    """[[share of the video elapsed, share of viewers watching]]; [] when YouTube has too few views to report one."""
+    q = {"ids": "channel==MINE", "startDate": published.isoformat(), "endDate": date.today().isoformat(), "filters": f"video=={video_id}",
+         "dimensions": "elapsedVideoTimeRatio", "metrics": "audienceWatchRatio"}
+    r = json.loads(urllib.request.urlopen(urllib.request.Request(
+        "https://youtubeanalytics.googleapis.com/v2/reports?" + urllib.parse.urlencode(q), headers=headers), timeout=30).read())
+    return r.get("rows") or []
+
+
+def backfill_retention(c, limit=20):
+    """Snapshots taken before curves were collected, or before YouTube had one."""
+    from publishing import YouTube
+    rows = c.execute("SELECT ms.publication_id, pu.external_video_id, pa.credential_ref, pu.published_at::date FROM metrics_snapshots ms "
+                     "JOIN publications pu ON pu.id=ms.publication_id JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+                     "WHERE pa.platform='youtube' AND ms.age_bucket='7d' AND ms.metrics->>'hook_retention' IS NULL "
+                     "ORDER BY random() LIMIT %s", (limit,)).fetchall()   # random: videos without a curve must not starve the rest
+    for pub, video, cred, day in rows:
+        try:
+            curve = retention_curve(video, day, {"Authorization": f"Bearer {YouTube().token({'credential_ref': cred})}"})
+        except Exception:
+            continue   # an expired sign-in or an outage: the next portfolio run retries
+        if curve:
+            c.execute("UPDATE metrics_snapshots SET metrics = metrics || %s WHERE publication_id=%s AND age_bucket='7d'",
+                      (Jsonb({"retention": curve, "hook_retention": hook_retention(curve)}), pub))
+    weights = c.execute("SELECT value FROM settings WHERE key='analytics'").fetchone()[0]["score_weights"]
+    for (ch,) in c.execute("SELECT DISTINCT channel_id FROM platform_accounts WHERE platform='youtube'").fetchall():
+        rescore(c, c.execute("SELECT ms.publication_id, ms.metrics FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
+                             "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.channel_id=%s AND pa.platform='youtube' "
+                             "AND ms.age_bucket='7d'", (ch,)).fetchall(), "7d", weights)
+
+
 def youtube_metrics(pub_ext_id, published, bucket_days, account):
     from publishing import YouTube
     yt = YouTube()
@@ -97,6 +133,12 @@ def youtube_metrics(pub_ext_id, published, bucket_days, account):
             m.update({h["name"]: v for h, v in zip(r["columnHeaders"], r["rows"][0])})
     except urllib.error.HTTPError:
         m["analytics_note"] = "Analytics API not available yet (data lags 48-72 h)"
+    try:
+        curve = retention_curve(pub_ext_id, published, H)
+        if curve:
+            m["retention"], m["hook_retention"] = curve, hook_retention(curve)
+    except urllib.error.HTTPError:
+        pass
     try:  # estimated revenue: only with the monetary scope and an eligible (YPP) channel
         q["metrics"] = "estimatedRevenue"
         r = json.loads(urllib.request.urlopen(urllib.request.Request(
@@ -128,10 +170,15 @@ def collect(payload):
         peers = c.execute("SELECT ms.publication_id, ms.metrics FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
                           "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket=%s",
                           (ch, bucket)).fetchall()
-        for pid_, met in peers:  # rescore the whole cohort: percentiles shift as videos arrive
-            c.execute("UPDATE metrics_snapshots SET score=%s WHERE publication_id=%s AND age_bucket=%s",
-                      (perf_score(met, [p[1] for p in peers], cfg["score_weights"]), pid_, bucket))
+        rescore(c, peers, bucket, cfg["score_weights"])
         return {"publication_id": pub_id, "bucket": bucket, "views": m.get("views")}
+
+
+def rescore(c, peers, bucket, weights):
+    """Rescore a whole cohort, [(publication_id, metrics)]: percentiles shift as videos arrive."""
+    for pid_, met in peers:
+        c.execute("UPDATE metrics_snapshots SET score=%s WHERE publication_id=%s AND age_bucket=%s",
+                  (perf_score(met, [p[1] for p in peers], weights), pid_, bucket))
 
 
 # ---------- QA learns from the audience ----------
@@ -166,6 +213,7 @@ def portfolio(payload):
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='portfolio'").fetchone()[0]
         chans = c.execute("SELECT id, status, monthly_budget_usd FROM channels WHERE status <> 'retired'").fetchall()
+        backfill_retention(c)
         rows = {}
         for ch, status, budget in chans:
             snaps = c.execute("SELECT ms.metrics FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "

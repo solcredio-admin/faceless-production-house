@@ -7,6 +7,7 @@
 3. topic_penalty_sql(): topics similar to ones rejected as boring / off-niche sink in the queue.
 No LLM here: pure bookkeeping and statistics.
 """
+import re
 import random
 from collections import Counter
 
@@ -117,8 +118,27 @@ def channel_lessons(conn, channel_id):
     return lessons(rows, cfg["tags"], cfg["notes_in_prompt"])
 
 
+def audience_lines(rows):
+    """rows: [(opening sentence, share still watching early on)]. Prompt lines naming what held viewers. Pure."""
+    if len(rows) < 4:
+        return []
+    ranked = sorted(rows, key=lambda r: -r[1])
+    quote = lambda xs: "; ".join(f'"{t}"' for t, _ in xs)
+    return [f"Openings that kept viewers watching: {quote(ranked[:2])}.", f"Openings that lost viewers: {quote(ranked[-2:])}."]
+
+
+def retention_lessons(conn, channel_id):
+    """What the channel's own retention curves say about openings."""
+    rows = conn.execute(
+        "SELECT a.meta->>'text', (ms.metrics->>'hook_retention')::float FROM metrics_snapshots ms "
+        "JOIN publications pu ON pu.id=ms.publication_id JOIN productions p ON p.id=pu.production_id "
+        "JOIN LATERAL (SELECT meta FROM artifacts WHERE production_id=p.id AND kind='script' ORDER BY version DESC LIMIT 1) a ON true "
+        "WHERE p.channel_id=%s AND ms.age_bucket='7d' AND ms.metrics->>'hook_retention' IS NOT NULL", (channel_id,)).fetchall()
+    return audience_lines([(re.split(r"(?<=[.!?])\s", t, maxsplit=1)[0], r) for t, r in rows if t])
+
+
 # ---------- QA self-calibration ----------
-BOUNDS = {"min_specificity": (2.0, 15.0), "max_hook_words": (10, 30), "max_words": (130, 220)}
+BOUNDS = {"min_specificity": (2.0, 15.0), "max_hook_words": (7, 12), "max_words": (130, 220)}
 
 
 def _clip(k, v):

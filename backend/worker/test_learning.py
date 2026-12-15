@@ -74,16 +74,16 @@ class CrossChannel(unittest.TestCase):
 
 
 class QACalibration(unittest.TestCase):
-    P = {"min_words": 110, "max_words": 180, "max_hook_words": 18, "min_specificity": 6.0}
+    P = {"min_words": 110, "max_words": 180, "max_hook_words": 11, "min_specificity": 6.0}
 
     def test_tighten_follows_reasons(self):
         p = tighten(self.P, ["too_generic", "weak_hook", "too_long"])
-        self.assertEqual((p["min_specificity"], p["max_hook_words"], p["max_words"]), (6.5, 17, 175))
+        self.assertEqual((p["min_specificity"], p["max_hook_words"], p["max_words"]), (6.5, 10, 175))
 
     def test_bounds_hold(self):
-        p = dict(self.P, min_specificity=15.0, max_hook_words=10)
+        p = dict(self.P, min_specificity=15.0, max_hook_words=7)
         self.assertEqual(tighten(p, ["too_generic", "weak_hook"])["min_specificity"], 15.0)
-        self.assertEqual(tighten(p, ["weak_hook"])["max_hook_words"], 10)
+        self.assertEqual(tighten(p, ["weak_hook"])["max_hook_words"], 7)
 
     def test_relax_only_when_check_fails_most_attempts(self):
         self.assertEqual(relax(self.P, {"specific": 0.5}), self.P)

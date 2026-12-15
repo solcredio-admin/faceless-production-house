@@ -19,7 +19,8 @@ import { persona, hrefFor, purposeFor, roleName, roomLabel, summarize, workerLoo
 const hueOf = (i) => Math.round(32 + i * 137.5) % 360;
 
 const IDLE_MS = 20000;
-// Fits the island to the pane, and glides in to a room when a bot or room is picked (and back out when it is dropped).
+// Fits the island to the pane, and glides in to a room or bot when picked (and back out when dropped). A picked bot is followed.
+const pickedBot = (sel = useWorld.getState().selected) => (sel?.type === "worker" ? api.bots[sel.id] : null);
 function Rig({ ext, focus, home }) {
   const { camera, size, controls } = useThree();
   const HOME_TARGET = useMemo(() => new THREE.Vector3(...home), [home]); // the default view is centred on the pink tree
@@ -35,7 +36,7 @@ function Rig({ ext, focus, home }) {
   useEffect(fit, [size.width, size.height, controls, ext, HOME_TARGET]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     api.controls = controls;
-    api.reset = () => { last.current = performance.now(); goal.current = null; zoomed.current = false; controls?.reset(); };
+    api.reset = () => { last.current = performance.now(); goal.current = null; zoomed.current = false; useWorld.getState().select(null); controls?.reset(); };
     api.zoomBy = (k) => { last.current = performance.now(); goal.current = null; camera.zoom = Math.max(3, Math.min(90, camera.zoom * k)); camera.updateProjectionMatrix(); };
     const stop = () => { goal.current = null; last.current = performance.now(); };
     controls?.addEventListener("start", stop);
@@ -45,16 +46,20 @@ function Rig({ ext, focus, home }) {
     if (s.selected === prev.selected || !controls) return;
     last.current = performance.now();
     const sel = s.selected, at = sel && focus[sel.type === "worker" ? `w:${sel.id}` : sel.id];
+    const bot = pickedBot(sel);
     const begin = (g) => { goal.current = { ...g, from: controls.target.clone(), cam: camera.position.clone(), z0: camera.zoom, e: 0 }; };
-    if (at) begin({ t: new THREE.Vector3(at[0], at[1], at[2]), z: Math.min(90, Math.max(base.current.zoom * 1.6, Math.min(size.width / (at[3] * 0.82 + 3), size.height / (at[3] * 0.5 + 7)))) }); // fit the whole room, walls and all
+    if (bot) begin({ bot: true, t: bot.clone(), z: Math.min(90, Math.max(base.current.zoom * 2.5, Math.min(size.width, size.height) / 8)) });
+    else if (at) begin({ t: new THREE.Vector3(at[0], at[1], at[2]), z: Math.min(90, Math.max(base.current.zoom * 1.6, Math.min(size.width / (at[3] * 0.82 + 3), size.height / (at[3] * 0.5 + 7)))) }); // fit the whole room, walls and all
     else if (!sel && zoomed.current) begin({ t: new THREE.Vector3(0, 3, 0), z: base.current.zoom });
-    zoomed.current = Boolean(at);
+    zoomed.current = Boolean(bot || at);
     if (goal.current && s.reduced) { // no gliding: jump
       const d = goal.current.t.clone().sub(controls.target);
       controls.target.add(d); camera.position.add(d); camera.zoom = goal.current.z; camera.updateProjectionMatrix(); controls.update(); goal.current = null;
     }
   }), [controls, camera, focus, size.width, size.height]);
   useFrame((_, dt) => { // ease in and out over ~0.55 s (smootherstep), the camera keeps its angle and only slides and zooms
+    const bot = pickedBot();
+    if (bot) last.current = performance.now(); // following is not idling
     if (!goal.current && controls && base.current.pos && performance.now() - last.current > IDLE_MS) { // untouched for a while: ease back to the default view
       const away = camera.position.distanceTo(base.current.pos) > 0.5 || Math.abs(camera.zoom - base.current.zoom) > 0.05 || controls.target.distanceTo(HOME_TARGET) > 0.2;
       last.current = performance.now();
@@ -65,7 +70,12 @@ function Rig({ ext, focus, home }) {
       }
     }
     const g = goal.current;
-    if (!g || !controls) return;
+    if (!controls) return;
+    if (!g) { // glide done: keep the picked bot centred as it walks, at whatever angle and zoom the user chose
+      if (bot) { camera.position.add(bot).sub(controls.target); controls.target.copy(bot); controls.update(); }
+      return;
+    }
+    if (g.bot && bot) g.t.copy(bot);
     g.e = Math.min(1, g.e + dt / 0.55);
     const k = g.e * g.e * g.e * (g.e * (g.e * 6 - 15) + 10), at = g.from.clone().lerp(g.t, k);
     if (g.pos) camera.position.lerpVectors(g.cam, g.pos, k); else camera.position.copy(g.cam).add(at.clone().sub(g.from));

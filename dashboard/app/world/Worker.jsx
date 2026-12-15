@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { findPath, key } from "../../lib/town.mjs";
 import { topY, wx, wz } from "./groundData.mjs";
 import { faceTexture } from "./faces";
-import { useWorld } from "./store";
+import { api, useWorld } from "./store";
 
 const FRONT = Math.PI / 4; // faces the camera
 const WHITE = "#f1efe9", SHADE = "#cfc9bd";
@@ -70,6 +70,7 @@ export default function Worker({ w, look, home, hue, town, frame, roomCells, sti
     p.y += (ground - p.y) * Math.min(1, dt * 12);
     const o = pose(walking ? "walking" : look.anim, t);
     root.current.position.set(wx(frame, p.x), p.y + 0.05 + (o.y || 0), wz(frame, p.z));
+    (api.bots[id] ||= new THREE.Vector3()).set(wx(frame, p.x), p.y + 0.6, wz(frame, p.z)); // camera follow target, without the hop
     root.current.rotation.y = p.yaw + (walking ? 0 : o.ry || 0);
     body.current.rotation.set(o.rx || 0, 0, o.rz || 0);
     ant.current.rotation.z = o.ant || 0;
