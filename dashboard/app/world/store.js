@@ -9,4 +9,4 @@ export const useWorld = create((set) => ({
   select: (selected) => set({ selected }),
   setReduced: (reduced) => set({ reduced }),
 }));
-export const api = { bots: {}, controls: null, zoomBy: () => {}, reset: () => {} };
+export const api = { bots: {}, pos: {}, controls: null, zoomBy: () => {}, reset: () => {} };

@@ -14,7 +14,7 @@ import { roomTheme } from "../office/rooms";
 import Worker from "./Worker";
 import { disposeFaces } from "./faces";
 import { api, useWorld } from "./store";
-import { persona, hrefFor, purposeFor, roleName, roomLabel, summarize, workerLook } from "./state.mjs";
+import { persona, hrefFor, purposeFor, roleName, roomLabel, summarize, taskBots, workerLook } from "./state.mjs";
 
 const hueOf = (i) => Math.round(32 + i * 137.5) % 360;
 
@@ -23,7 +23,7 @@ const IDLE_MS = 20000;
 const pickedBot = (sel = useWorld.getState().selected) => (sel?.type === "worker" ? api.bots[sel.id] : null);
 function Rig({ ext, focus, home }) {
   const { camera, size, controls } = useThree();
-  const HOME_TARGET = useMemo(() => new THREE.Vector3(...home), [home]); // the default view is centred on the pink tree
+  const HOME_TARGET = useMemo(() => new THREE.Vector3(...home), [home]); // the default view is centred on the town
   const base = useRef({ zoom: 12 }), goal = useRef(null), zoomed = useRef(false), last = useRef(performance.now());
   const fit = () => {
     const k = Math.max(34, ext * 0.95);
@@ -138,7 +138,8 @@ function RoomLights({ town, frame, small }) {
 // The classic town's layout (lib/town.mjs): one room per worker round a sleeping hall, trails between, meadow and ponds around.
 function Scene({ small, town, frame }) {
   const workers = useWorld((s) => s.workers);
-  const looks = useMemo(() => workers.map(workerLook), [workers]);
+  const bots = useMemo(() => taskBots(workers), [workers]);
+  const looks = useMemo(() => bots.map((b) => workerLook(b.w)), [bots]);
   const owners = useMemo(() => workers.map((w, i) => ({ kind: w.kind || "", hue: hueOf(i), color: `hsl(${hueOf(i)}, 92%, 54%)`, ...roomTheme(w.kind || "") })), [workers.map((w) => w.kind).join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   const busyRooms = useMemo(() => new Set(workers.flatMap((w, i) => (w.state === "working" ? [i] : []))), [workers]);
   const roomCells = useMemo(() => town.rooms.map((r) => [...town.cells].filter(([, c]) => c.room === r.id && !c.blocked).map(([k]) => k.split(",").map(Number))), [town]);
@@ -156,9 +157,10 @@ function Scene({ small, town, frame }) {
       <Fireflies spots={flySpots} />
       <RoomLights town={town} frame={frame} small={small} />
       <Ground town={town} frame={frame} owners={owners} busyRooms={busyRooms} />
-      {workers.map((w, i) => {
-        const home = looks[i].asleep ? town.beds[i] : town.rooms[i].spot;
-        return <Worker key={w.name} w={w} look={looks[i]} home={home} hue={hueOf(i)} town={town} frame={frame} roomCells={roomCells[i]} still={w.state === "down"} />;
+      {bots.map((b, n) => {
+        const spot = town.rooms[b.i].spot, cs = roomCells[b.i].filter((c) => c[0] !== spot[0] || c[1] !== spot[1]);
+        const home = b.j ? cs[(b.j * 5) % (cs.length || 1)] || spot : looks[n].asleep ? town.beds[b.i] : spot; // each extra task bot gets its own block in the room
+        return <Worker key={b.id} id={b.id} w={b.w} look={looks[n]} home={home} hue={hueOf(b.i) + b.j * 37} town={town} frame={frame} roomCells={roomCells[b.i]} still={b.w.state === "down"} />;
       })}
     </>
   );
@@ -184,11 +186,11 @@ function Info({ item, workers }) {
     if (!w) return null;
     return { title: roomLabel(w.kind), body: (<><p>{purposeFor(w.kind)}</p><dl><dt>Worker</dt><dd>{persona(w.name, workers)} · {w.name} ({w.state || "unavailable"})</dd><dt>Queued jobs</dt><dd>{w.queued ?? 0}</dd></dl></>), href: hrefFor(w.kind) };
   }
-  const w = workers.find((x) => x.name === item.id);
-  if (!w) return null;
-  const look = workerLook(w);
+  const bot = taskBots(workers).find((b) => b.id === item.id);
+  if (!bot) return null;
+  const { w } = bot, look = workerLook(w);
   return {
-    title: persona(w.name, workers),
+    title: persona(w.name, workers) + (bot.task ? ` (${bot.task.replaceAll("_", " ")})` : ""),
     body: (<><p>{roleName(w.kind)}</p><dl><dt>Status</dt><dd>{w.state || "unavailable"}: {look.say}</dd>
       {w.job_target && <><dt>Task</dt><dd>{w.job_target}</dd></>}
       <dt>Last activity</dt><dd>{ago(w.last_ago_s)}</dd><dt>Done</dt><dd>{w.done_today ?? 0} today, {w.done_total ?? 0} total</dd></dl></>),
@@ -211,18 +213,19 @@ export default function World3D({ onFail }) {
   }, [setReduced]);
   const move = (e) => { if (tip.current) tip.current.style.transform = `translate(${e.clientX + 14}px,${e.clientY + 14}px)`; };
   const h = Info({ item: hover, workers }), s = Info({ item: selected, workers });
-  const items = [{ type: "building", id: "quarters", label: "Sleeping quarters" }, ...workers.map((w, i) => ({ type: "building", id: `r${i}`, label: roomLabel(w.kind) })), ...workers.map((w) => ({ type: "worker", id: w.name, label: persona(w.name, workers) }))];
+  const items = [{ type: "building", id: "quarters", label: "Sleeping quarters" }, ...workers.map((w, i) => ({ type: "building", id: `r${i}`, label: roomLabel(w.kind) })), ...taskBots(workers).map((b) => ({ type: "worker", id: b.id, label: persona(b.w.name, workers) + (b.task ? ` (${b.task.replaceAll("_", " ")})` : "") }))];
   const town = useMemo(() => buildTown(workers.length, true), [workers.length]);
   const frame = useMemo(() => makeFrame(town), [town]);
   // where the camera flies for each room, bot (its own room) and the sleeping hall
   const focus = useMemo(() => {
     const at = (r) => [wx(frame, r.x + r.w / 2), topY(r.z) + 0.8, wz(frame, r.y + r.d / 2), r.w + r.d], out = { quarters: at(town.quarters) };
-    workers.forEach((w, i) => { out[`r${i}`] = out[`w:${w.name}`] = at(town.rooms[i]); });
+    workers.forEach((w, i) => { out[`r${i}`] = at(town.rooms[i]); });
+    taskBots(workers).forEach((b) => { out[`w:${b.id}`] = at(town.rooms[b.i]); });
     return out;
   }, [town, frame, workers]);
 
   const [dpr, setDpr] = useState(small ? 1 : Math.min(1.5, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1)); // drops to 1 when the frame rate sags
-  const home = useMemo(() => (town.grove ? [wx(frame, town.grove.spot[0]), topY(town.grove.z) + 5, wz(frame, town.grove.spot[1])] : [0, 3, 0]), [town, frame]);
+  const home = useMemo(() => [0, topY(town.quarters.z), 0], [town]); // the frame is centred on the town, so the default view is its middle
   return (
     <div className="world" ref={wrap} onPointerMove={move}>
       <Boundary onFail={onFail}>

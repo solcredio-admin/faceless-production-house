@@ -88,3 +88,17 @@ export const persona = (name, workers) => {
   const i = workers.map((w) => w.name).sort().indexOf(name);
   return i < 0 ? name : NAMES[i % NAMES.length] + (i >= NAMES.length ? ` ${Math.floor(i / NAMES.length) + 1}` : "");
 };
+
+// One bot per task: a worker room that handles several job kinds (tts+subtitles) shows a bot for each, and only the one whose job is running looks busy.
+export function taskBots(workers) {
+  return workers.flatMap((w, i) => {
+    const kinds = (w.kind || "").split("+").filter(Boolean);
+    if (kinds.length < 2) return [{ id: w.name, i, j: 0, task: null, w }];
+    const active = (w.job_kind || "").split("+")[0];
+    return kinds.map((k, j) => {
+      const mine = w.state === "working" && (k === active || (j === 0 && !kinds.includes(active)));
+      const row = w.state === "working" && !mine ? { ...w, state: "idle", last_status: null, job_kind: k, job_seconds: null, job_target: null, queued: 0 } : w;
+      return { id: j ? `${w.name}#${k}` : w.name, i, j, task: k, w: row };
+    });
+  });
+}

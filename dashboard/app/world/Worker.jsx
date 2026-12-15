@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { findPath, key } from "../../lib/town.mjs";
@@ -28,52 +28,101 @@ function pose(anim, t) {
   }
 }
 
-export default function Worker({ w, look, home, hue, town, frame, roomCells, still }) {
-  const root = useRef(), body = useRef(), ant = useRef(), face = useRef();
+const PREP = 0.4, AIR = 0.5, LAND = 0.15, BLOCK = 0.9;
+const LAMP = { working: "#3ddc84", idle: "#ffc233", sleeping: "#6b7280", error: "#ff4d4d" };
+const lampOf = (w, look) => (w.state === "working" ? LAMP.working : w.state === "down" || look.anim === "error" ? LAMP.error : look.asleep ? LAMP.sleeping : LAMP.idle);
+
+export default function Worker({ id, w, look, home, hue, town, frame, roomCells, still }) {
+  const root = useRef(), body = useRef(), ant = useRef(), face = useRef(), lamp = useRef();
   const pos = useRef(null);
   const tex = useMemo(() => faceTexture(look.face), [look.face]);
   const accent = useMemo(() => `hsl(${hue}, 92%, 54%)`, [hue]);
-  const id = w.name;
+  const lampColor = lampOf(w, look), working = w.state === "working";
   const hovered = useWorld((s) => s.hover?.type === "worker" && s.hover.id === id);
   const selected = useWorld((s) => s.selected?.type === "worker" && s.selected.id === id);
   const set = useWorld.getState;
+  useEffect(() => () => { delete api.pos[id]; delete api.bots[id]; }, [id]);
 
   useFrame((state, dt) => {
     const reduced = set().reduced, t = reduced ? 0 : state.clock.elapsedTime + hue;
     const cellOf = (x, y) => town.cells.get(key(Math.round(x), Math.round(y)));
-    if (!pos.current) pos.current = { x: home[0], z: home[1], y: topY(cellOf(home[0], home[1])?.z ?? 0), yaw: FRONT, route: [], goal: key(...home), stroll: null, next: t + 4 + (hue % 7) };
+    const hAt = (x, z) => topY(cellOf(x, z)?.z ?? 0);
+    const jumpy = (a, b) => a && b && Math.abs(hAt(b[0], b[1]) - hAt(a[0], a[1])) > 0.1;
+    const others = () => Object.entries(api.pos).filter(([k]) => k !== id).map(([, o]) => o);
+    if (!pos.current) pos.current = { x: home[0], z: home[1], y: topY(cellOf(home[0], home[1])?.z ?? 0), yaw: FRONT, route: [], goal: key(...home), stroll: null, next: t + 4 + (hue % 7), wait: 0, jump: null };
     const p = pos.current, calm = (look.anim === "idle" || look.anim === "waiting") && !reduced;
-    // an idle bot now and then wanders to another block of its own room, then goes back
+    // an idle bot now and then wanders to another block of its own room, then goes back (never onto a block someone stands on)
     if (calm && !p.route.length && t > p.next && roomCells.length > 1) {
-      p.stroll = p.stroll ? null : roomCells[(Math.floor(t * 7) + hue) % roomCells.length];
+      const pick = roomCells[(Math.floor(t * 7) + hue) % roomCells.length];
+      p.stroll = p.stroll || others().some((o) => Math.hypot(o.x - pick[0], o.z - pick[1]) < BLOCK) ? null : pick;
       p.next = t + 5 + (hue % 5);
     }
     if (!calm) p.stroll = null;
     const aim = still ? [Math.round(p.x), Math.round(p.z)] : p.stroll || home, goal = key(...aim);
-    if (goal !== p.goal) { // new target: plan the walk over the trails
+    if (goal !== p.goal && !p.jump) { // new target: plan the walk over the trails
       p.goal = goal;
       p.route = reduced ? [] : findPath(town.cells, [Math.round(p.x), Math.round(p.z)], aim) || [];
       if (reduced || !p.route.length) { p.x = aim[0]; p.z = aim[1]; }
     }
-    const next = p.route[0], dx = next ? next[0] - p.x : 0, dz = next ? next[1] - p.z : 0, dist = Math.hypot(dx, dz);
-    const walking = Boolean(next) && !reduced;
-    if (walking) {
-      const step = 2.6 * dt;
-      if (dist <= step) { p.x = next[0]; p.z = next[1]; p.route.shift(); }
-      else { p.x += (dx / dist) * step; p.z += (dz / dist) * step; p.yaw = Math.atan2(dx, dz); }
-    } else { // resting: the picked bot turns to face the camera as you orbit; the others settle to the default front
+    let phase = null, squash = 1, walking = false;
+    if (p.jump) { // on uneven ground the bot stops, crouches, leaps in an arc and lands with a squash
+      const j = p.jump; j.t += dt;
+      if (j.t < PREP) { phase = "prep"; squash = 1 - 0.22 * Math.sin((j.t / PREP) * Math.PI / 2); }
+      else if (j.t < PREP + AIR) {
+        phase = "air"; const u = (j.t - PREP) / AIR;
+        p.x = j.x0 + (j.tx - j.x0) * u; p.z = j.z0 + (j.tz - j.z0) * u;
+        p.y = j.y0 + (j.y1 - j.y0) * u + 4 * j.h * u * (1 - u);
+        squash = 1 + 0.08 * Math.sin(u * Math.PI);
+      } else {
+        if (!j.done) { p.x = j.tx; p.z = j.tz; p.y = j.y1; p.route.shift(); j.done = true; }
+        const l = (j.t - PREP - AIR) / LAND;
+        if (l < 1) { phase = "land"; squash = 1 - 0.2 * Math.sin(l * Math.PI); } else p.jump = null;
+      }
+    } else if (p.route[0] && !reduced) {
+      const next = p.route[0], dx = next[0] - p.x, dz = next[1] - p.z, dist = Math.hypot(dx, dz);
+      // collision: wait when another bot is just ahead; after a pause go round it, after a long one squeeze past
+      const ahead = others().some((o) => (o.x - p.x) * dx + (o.z - p.z) * dz > 0 && Math.hypot(o.x - (p.x + (dx / dist) * 0.5), o.z - (p.z + (dz / dist) * 0.5)) < BLOCK);
+      if (ahead && p.wait < 6) {
+        p.wait += dt;
+        if (p.wait > 1.2 + (hue % 5) * 0.3 && !p.rerouted) {
+          p.rerouted = true;
+          const avoid = new Set(others().map((o) => key(Math.round(o.x), Math.round(o.z))));
+          const alt = findPath(town.cells, [Math.round(p.x), Math.round(p.z)], aim, avoid);
+          if (alt.length) p.route = alt;
+        }
+        const want = Math.atan2(dx, dz), d = Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw));
+        p.yaw += d * Math.min(1, dt * 8);
+      } else {
+        p.wait = 0; p.rerouted = false;
+        if (dist <= 1.01 && jumpy([Math.round(p.x), Math.round(p.z)], next)) {
+          const y1 = hAt(next[0], next[1]);
+          p.jump = { t: 0, x0: p.x, z0: p.z, y0: p.y, y1, tx: next[0], tz: next[1], h: 0.45 + Math.abs(y1 - p.y) * 0.7 };
+          p.yaw = Math.atan2(dx, dz);
+        } else {
+          walking = true;
+          const slow = p.route.length > 1 && jumpy(next, p.route[1]) ? 0.55 : 1, step = 2.6 * dt * slow; // ease off before a jump
+          if (dist <= step) { p.x = next[0]; p.z = next[1]; p.route.shift(); }
+          else { p.x += (dx / dist) * step; p.z += (dz / dist) * step; p.yaw = Math.atan2(dx, dz); }
+        }
+      }
+    }
+    if (!p.jump && !walking && !p.route.length) { // resting: the picked bot turns to face the camera as you orbit; the others settle to the default front
       const want = selected ? Math.atan2(state.camera.position.x - p.x, state.camera.position.z - p.z) : FRONT;
       const d = Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw));
       p.yaw += d * Math.min(1, dt * (selected ? 8 : 6));
     }
-    const ground = topY(cellOf(p.x, p.z)?.z ?? 0);
-    p.y += (ground - p.y) * Math.min(1, dt * 12);
-    const o = pose(walking ? "walking" : look.anim, t);
+    if (!p.jump) p.y += (hAt(p.x, p.z) - p.y) * Math.min(1, dt * 12);
+    const o = phase === "prep" ? { rx: 0.35, ant: 0.2 } : phase === "air" ? { rx: -0.2, ant: -0.7 } : phase === "land" ? { rx: 0.15, ant: 0.5 } : pose(walking ? "walking" : look.anim, t);
+    const moving = walking || phase;
+    (api.pos[id] ||= { x: 0, z: 0 }).x = p.x; api.pos[id].z = p.z;
     root.current.position.set(wx(frame, p.x), p.y + 0.05 + (o.y || 0), wz(frame, p.z));
     (api.bots[id] ||= new THREE.Vector3()).set(wx(frame, p.x), p.y + 0.6, wz(frame, p.z)); // camera follow target, without the hop
-    root.current.rotation.y = p.yaw + (walking ? 0 : o.ry || 0);
+    root.current.rotation.y = p.yaw + (moving ? 0 : o.ry || 0);
     body.current.rotation.set(o.rx || 0, 0, o.rz || 0);
+    body.current.scale.y = squash;
     ant.current.rotation.z = o.ant || 0;
+    // status lamp over the bot: pulses while working
+    lamp.current.scale.setScalar(working && !reduced ? 1 + 0.35 * Math.sin(t * 6) : 1);
     // idle blink
     face.current.scale.y = look.anim === "idle" && !reduced && Math.sin(t * 0.9) > 0.985 ? 0.1 : 1;
   });
@@ -84,6 +133,7 @@ export default function Worker({ w, look, home, hue, town, frame, roomCells, sti
     <group ref={root} onPointerOver={over} onPointerOut={() => set().setHover(null)} onClick={click}>
       {(hovered || selected) && <mesh position={[0, 0.02, 0]} rotation-x={-Math.PI / 2}><ringGeometry args={[0.55, 0.7, 24]} /><meshBasicMaterial color={selected ? "#ffd84a" : "#ffffff"} /></mesh>}
       <mesh position={[0, 0.01, 0]} rotation-x={-Math.PI / 2}><circleGeometry args={[0.5, 16]} /><meshBasicMaterial color="#000" transparent opacity={0.2} /></mesh>
+      <mesh ref={lamp} position={[0, 1.95, 0]}><sphereGeometry args={[0.13, 12, 12]} /><meshBasicMaterial color={lampColor} toneMapped={false} /></mesh>
       <group ref={body} position={[0, 0.1, 0]}>
         <mesh position={[0, 0.5, 0]} castShadow><boxGeometry args={[0.9, 0.8, 0.8]} /><meshStandardMaterial color={WHITE} flatShading /></mesh>
         {/* shell detail: corner posts, top lid with seams, base plate, accent trim */}
