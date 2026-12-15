@@ -43,6 +43,13 @@ On the brief's scale all four land in **55–69, "research further"**. Desk rese
 
 Personal productivity systems, cybersecurity awareness (could merge with CH01), geography and maps, psychology explained, true engineering failures (CH03 sub-format), economic history (CH02/CH04 crossover). They enter the niche database with the same scoring once real API data exists.
 
+## New lines under consideration (2026-12-15, not scored yet)
+
+These are formats more than niches, and they are scored in Phase 10 once trend data exists. Details and order are in [ROADMAP.md](ROADMAP.md).
+
+- **Clip channels** (own long-form, permitted podcasts, open-license talks, permitted live streams): cheap per video and fast to test, but rights and reused-content policy are the main risk. Demand signal: views of the source, comment timestamps, chat spikes.
+- **Kids learning** (alphabet, phonics, how to read, nursery rhymes, counting): huge and evergreen demand, curriculum-driven so easy to produce, but made-for-kids videos earn little ad revenue and carry the strictest policy. Revenue must come from volume and owned products.
+
 ## Decision needed
 
 Approve which channels launch first. Recommended: **CH03 + CH04, with CH02 third** once QA disclaimers exist.

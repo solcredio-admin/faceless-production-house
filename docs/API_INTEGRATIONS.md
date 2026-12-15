@@ -37,6 +37,17 @@ Researched 2026-11-28. Re-check before each phase that uses an API; these change
 | Wikipedia / Wikimedia | REST API + pageviews API (good demand proxy for history and science) | Free |
 | Pexels / Pixabay | API keys; licences allow commercial use with conditions | Free |
 
+## Planned data sources for the roadmap (not built; verify terms first)
+
+Used by the trend radar in Phase 10 of [ROADMAP.md](ROADMAP.md). The full table, with what each tells us and how to access it, is there.
+
+- **YouTube:** `videos.list chart=mostPopular` (1 unit), `commentThreads.list` for timestamp comments (1 unit), `search.list` (100 units, budget it). Ask for a quota increase before clip volume.
+- **Google Trends:** official API is alpha by application; do not scrape.
+- **Google Analytics 4 and Search Console:** only for our own sites, newsletter and printables; they do not report YouTube watch time.
+- **Meta:** Graph API Page and Instagram insights after app review. CrowdTangle is discontinued; Meta Content Library is for approved researchers.
+- **TikTok:** Creative Center trends are web pages without an official API; the Research API is for approved researchers.
+- **Others:** Reddit Data API, Hacker News, Podcast Index, Twitch API, app store category charts.
+
 ## Accounts and approvals needed from the owner
 
 1. Google Cloud project + OAuth consent screen (YouTube Data + Analytics APIs), then the **YouTube API audit** form.

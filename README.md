@@ -1,6 +1,16 @@
 # Faceless Production House
 
-Self-hosted, multi-channel, CPU-only faceless video production system. Currently in **Phase 1: discovery and architecture**. Nothing is installed on production hosts until the architecture is approved.
+Self-hosted, multi-channel, CPU-only faceless video production system. Phases 1 to 8 are built and running on emeruth (research, scripts, voice, render, review, publishing, analytics, self-healing). Next: [docs/ROADMAP.md](docs/ROADMAP.md) (clipping channels, kids learning channels, live clips, trend data).
+
+## Docs
+
+| Doc | What |
+|---|---|
+| [docs/ROADMAP.md](docs/ROADMAP.md) | What gets built next and in which order (Phases 10 to 16) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The system as built, pipeline stages, recovery, capacity |
+| [docs/NICHE_RESEARCH.md](docs/NICHE_RESEARCH.md) | Channel niches, scoring, candidate new lines |
+| [docs/API_INTEGRATIONS.md](docs/API_INTEGRATIONS.md) | YouTube, TikTok, Meta, trend and analytics data sources |
+| [docs/INFRASTRUCTURE.md](docs/INFRASTRUCTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/TECH_SELECTION.md](docs/TECH_SELECTION.md) | Hosts, security plan, technology choices |
 
 ## What's here now
 
@@ -185,6 +195,21 @@ checkout the worker runs from **before** switching it on.
 
 ## Overview and roadmap
 
-The read-only Overview page (`/portfolio`) shows totals, uploaded videos with their views and revenue, and every channel. Channels, accounts and platform keys are set up on the Accounts page. Files are uploaded by dropping them anywhere on the site: a progress bar appears at the lower right and stays until you pick a niche.
+The read-only Overview page (`/portfolio`) shows totals, uploaded videos with their views and revenue, a Statistics tab with production graphs, and every channel. Channels, accounts and platform keys are set up on the Accounts page. Files are uploaded by dropping them anywhere on the site: a progress bar appears at the lower right and stays until you pick a niche.
 
-**Phase 9, brand sponsorships (planned, not built):** once channels get good views, find brands that fit each niche, draft outreach and sponsor-read scripts for approval, and track sponsorship revenue next to YouTube's estimate. Tasks are listed on the Build page.
+Full plan with reasons, data sources, risks and exit criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Order:
+
+| Phase | What | Status |
+|---|---|---|
+| 1 to 8 | Discovery, foundation, research, content, editing, publishing, analytics, autonomous operation | Built |
+| 0 | Close open gates: YouTube API audit, first real reviews, more API quota | Next |
+| 10 | Rights registry, trend radar, data connectors (YouTube, Google Trends, GA4, Meta, TikTok Creative Center, Reddit, podcast and Twitch charts) | Planned |
+| 11 | Clip engine on our own long-form videos (moment finder, 9:16 reframe, animated captions) | Planned |
+| 12 | Kids learning channels: alphabet, phonics, how to read, nursery rhymes, counting (always human review, made for kids) | Planned |
+| 13 | Podcast and long-form clipping channels, permitted sources only | Planned |
+| 14 | Live stream clips with a fast lane | Planned |
+| 15 | TikTok, Instagram and Facebook Reels, plus other languages | Planned |
+| 16 | Growth loops: owned audience, digital products, affiliate | Planned |
+| 9 | Brand sponsorships: find brands, draft outreach and sponsor reads for approval, track revenue. Starts whenever a channel is sponsor-ready | Planned |
+
+Tasks for every phase are on the Build page (`dashboard/data/progress.json`).

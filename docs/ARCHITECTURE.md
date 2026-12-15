@@ -74,6 +74,10 @@ A production never waits for a human because one stage failed.
 
 Problems a reset can't fix (no topic above the threshold, the LLM down for hours) still show up in the watchdog and the daily report.
 
+## Planned additions (see ROADMAP.md)
+
+No code yet. The new lines reuse the pull-based design: a source (own video, permitted episode, live buffer, kids curriculum lesson) fills a pool, a feeder stage turns it into a `clip` or `lesson` production, and the existing render, QA, review, publish and analytics stages finish it. New pieces: a rights registry checked at ingestion, a trend pool filled by the trend radar, a moment finder and reframer for clips, a curriculum table and kids QA gate for lessons, and a fast render lane on the Mac for live clips.
+
 ## Where things live
 
 | Thing | Location |
@@ -131,3 +135,16 @@ $0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Ma
 ## Overview statistics
 
 The Overview page has tabs (Videos, Statistics, Channels, Reports). Statistics reads `GET /stats` (`backend/worker/stats.py`): throughput per hour comes from the permanent `events` and `publications` rows; queue, worker and AI-spend gauges come from `stats_samples`, one row per 5 minutes written by the feeder and deleted after 8 days.
+
+## Storage retention
+
+emeruth is a work drive; the NAS is the permanent store. `deploy/archiver.sh` enforces this every minute (settings `storage` and `ops`):
+
+| State | NAS | emeruth |
+|---|---|---|
+| failed | never copied | deleted after `failed_days` (3) |
+| rejected | deleted after `rejected_days` (3) | removed `local_keep_days_after_archive` (1) day after the NAS copy is verified |
+| published | renders, subtitles, metadata kept forever; raw footage (`assets/`) deleted after `published_raw_days` (7) | as rejected |
+| approved, scheduled, in review | kept | kept until published (the publisher uploads from the local copy) |
+
+When emeruth has less than `ops.local_min_free_gb` free, the grace periods drop to zero for verified and failed projects.

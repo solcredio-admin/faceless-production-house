@@ -1,6 +1,6 @@
 {
   "project": "Faceless Production House",
-  "updated": "2026-12-11",
+  "updated": "2026-12-15",
   "currentPhase": 8,
   "decisions": [
     {
@@ -475,6 +475,200 @@
           "title": "Track deals and sponsorship revenue on the dashboard",
           "status": "todo",
           "note": "Adds a sponsorship column next to estimated YouTube revenue."
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Rights registry and trend radar",
+      "goal": "Know what we may use and what is trending before building new lines. Planned only. See docs/ROADMAP.md.",
+      "tasks": [
+        {
+          "title": "Rights registry: own, permission, open-license, blocked",
+          "status": "todo",
+          "note": "Ingestion refuses anything not registered."
+        },
+        {
+          "title": "Trend radar: YouTube charts, comment timestamps, Google Trends, Reddit, podcast and Twitch charts",
+          "status": "todo",
+          "note": "Always-on pool, within the YouTube quota."
+        },
+        {
+          "title": "Google Analytics 4 and Search Console connectors",
+          "status": "todo",
+          "note": "For our own sites and newsletter only."
+        },
+        {
+          "title": "Meta and TikTok trend and insight connectors",
+          "status": "todo",
+          "note": "After app review; TikTok Creative Center read sparingly."
+        },
+        {
+          "title": "Trends tab on Overview",
+          "status": "todo",
+          "note": "Shows what the radar found and what we used."
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "Clip engine on our own videos",
+      "goal": "Turn each long-form video into 3 to 6 Shorts. No rights risk. Planned only.",
+      "tasks": [
+        {
+          "title": "Moment finder scoring hook, stand-alone sense, emotion and retention",
+          "status": "todo",
+          "note": "Transcript windows ranked by the local LLM."
+        },
+        {
+          "title": "9:16 reframe and clip production type",
+          "status": "todo",
+          "note": "New clip status path through QA, review and publish."
+        },
+        {
+          "title": "Animated layer: captions, title card, progress bar, end card",
+          "status": "todo",
+          "note": "Reuses subtitles, Blender motion and sound."
+        },
+        {
+          "title": "Per-clip metadata and parent video link",
+          "status": "todo",
+          "note": "Pinned comment and description."
+        },
+        {
+          "title": "Clip analytics and views to parent click-through",
+          "status": "todo",
+          "note": "Feeds the learning loop."
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "name": "Kids learning channels",
+      "goal": "Alphabet, phonics, how to read, nursery rhymes, counting. Always human review, made for kids. Planned only.",
+      "tasks": [
+        {
+          "title": "Curriculum table and word lists",
+          "status": "todo",
+          "note": "Lessons come from a syllabus, boosted by trend data."
+        },
+        {
+          "title": "Kids styles: slow, bright, large type, no flashing",
+          "status": "todo",
+          "note": "Blender renderer on the Mac."
+        },
+        {
+          "title": "Own melodies and voices for rhymes",
+          "status": "todo",
+          "note": "Evaluate synthesized music and licensed services."
+        },
+        {
+          "title": "Kids QA gate: spelling, pace, content, no auto-approve",
+          "status": "todo",
+          "note": "Bot may not approve kids videos."
+        },
+        {
+          "title": "Made-for-kids and AI disclosure compliance check",
+          "status": "todo",
+          "note": "Owner reads the live policy before launch."
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "Podcast and long-form clipping",
+      "goal": "Clip channels from permitted podcasts and open-license talks. Planned only.",
+      "tasks": [
+        {
+          "title": "Source ingestion and long-episode transcription on the Mac",
+          "status": "todo",
+          "note": "Benchmark before promising volume."
+        },
+        {
+          "title": "Speaker diarization and active-speaker reframe",
+          "status": "todo",
+          "note": ""
+        },
+        {
+          "title": "Permission workflow and takedown pause",
+          "status": "todo",
+          "note": ""
+        },
+        {
+          "title": "One channel per show or theme with its own persona",
+          "status": "todo",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "name": "Live stream clips",
+      "goal": "Clips of an ongoing live stream within minutes. Planned only.",
+      "tasks": [
+        {
+          "title": "Rolling HLS capture buffer",
+          "status": "todo",
+          "note": ""
+        },
+        {
+          "title": "Chat, audio and transcript spike scoring",
+          "status": "todo",
+          "note": ""
+        },
+        {
+          "title": "Fast render lane and one-tap Telegram approval",
+          "status": "todo",
+          "note": "Moment to review-ready in under 5 minutes."
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "name": "Multi-platform and localization",
+      "goal": "Same clips on TikTok, Reels and Facebook, plus other languages. Planned only.",
+      "tasks": [
+        {
+          "title": "Enable TikTok, Instagram and Facebook adapters after approvals",
+          "status": "todo",
+          "note": "Gated today."
+        },
+        {
+          "title": "Per-platform edits and analytics",
+          "status": "todo",
+          "note": ""
+        },
+        {
+          "title": "Translated scripts, captions and multi-language audio",
+          "status": "todo",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "name": "Growth loops and revenue",
+      "goal": "Owned audience, digital products, affiliate. Planned only.",
+      "tasks": [
+        {
+          "title": "Site and newsletter measured with Google Analytics",
+          "status": "todo",
+          "note": ""
+        },
+        {
+          "title": "Printables and transcript pages",
+          "status": "todo",
+          "note": ""
+        },
+        {
+          "title": "Series, playlists, end screens and comment assistant",
+          "status": "todo",
+          "note": "Replies drafted, never auto-posted."
+        },
+        {
+          "title": "Evergreen refresh of top performers",
+          "status": "todo",
+          "note": ""
         }
       ]
     }
