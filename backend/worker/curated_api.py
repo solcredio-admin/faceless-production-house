@@ -40,6 +40,7 @@ class NichePatch(BaseModel):
     default_style: str | None = Field(None, max_length=40)
     language: str | None = Field(None, pattern="^[a-z]{2,3}$")
     status: str | None = Field(None, pattern="^(active|paused)$")
+    caption_rules: dict | None = None   # {keywords, hashtags, samples}; checked by captions.check
     actor: str = Field(min_length=1, max_length=100)
 
 

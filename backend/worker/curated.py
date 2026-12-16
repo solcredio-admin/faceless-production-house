@@ -10,6 +10,7 @@ from pathlib import Path
 from psycopg.types.json import Jsonb
 
 import accounts
+import captions
 import style_registry
 from production import WORK, db, save_artifact, script_qa, set_status
 from render import LONG
@@ -355,7 +356,7 @@ def create_niche(c, name, description, default_style, language, actor):
     return {"id": cid, "slug": slug}
 
 
-def update_niche(c, cid, actor, name=None, description=None, default_style=None, language=None, status=None):
+def update_niche(c, cid, actor, name=None, description=None, default_style=None, language=None, status=None, caption_rules=None):
     if not c.execute("SELECT 1 FROM channels WHERE id=%s FOR UPDATE", (cid,)).fetchone():
         raise Refused("unknown niche", 404)
     if name is not None:
@@ -369,19 +370,25 @@ def update_niche(c, cid, actor, name=None, description=None, default_style=None,
     for column, value in (("description", description), ("language", language)):
         if value is not None:
             c.execute(f"UPDATE channels SET {column}=%s WHERE id=%s", (value, cid))
+    if caption_rules is not None:
+        try:
+            rules = captions.check(caption_rules)
+        except ValueError as e:
+            raise Refused(str(e))
+        c.execute("UPDATE channels SET strategy = strategy || %s::jsonb WHERE id=%s", (json.dumps({"caption_rules": rules}), cid))
     if status is not None:
         c.execute("UPDATE channels SET status=%s, pause_reason=%s WHERE id=%s",
                   (status, "paused from the Niches page" if status == "paused" else None, cid))
     event(c, actor, "niche", cid, "niche_updated",
-          {k: v for k, v in dict(name=name, default_style=default_style, language=language, status=status).items() if v is not None})
+          {k: v for k, v in dict(name=name, default_style=default_style, language=language, status=status, caption_rules=caption_rules).items() if v is not None})
     return {"id": cid}
 
 
 def niches(c):
     """One read for the Niches and Portfolio pages: settings, accounts and the five most viewed uploads per niche."""
-    cols = ["id", "name", "slug", "description", "default_style", "language", "status"]
+    cols = ["id", "name", "slug", "description", "default_style", "language", "status", "caption_rules"]
     out = [dict(zip(cols, r)) for r in c.execute(
-        "SELECT n.id, n.name, n.slug, n.description, n.default_style, n.language, ch.status FROM niches n "
+        "SELECT n.id, n.name, n.slug, n.description, n.default_style, n.language, ch.status, ch.strategy->'caption_rules' FROM niches n "
         "JOIN channels ch ON ch.id=n.id ORDER BY n.id").fetchall()]
     accs = c.execute("SELECT id, channel_id, platform, label, credential_ref, enabled, connected_at, settings->>'channel_title' "
                      "FROM platform_accounts WHERE removed_at IS NULL ORDER BY platform, id").fetchall()

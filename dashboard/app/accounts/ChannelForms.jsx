@@ -25,6 +25,27 @@ export function DeployChannel({ styles }) {
   );
 }
 
+// How this niche writes captions: search keyword phrases, hashtags, and sample titles to write like. Empty = unchanged.
+function CaptionRules({ niche, patch }) {
+  const r = niche.caption_rules || {};
+  const [keywords, setKeywords] = useState(r.keywords ?? 0);
+  const [hashtags, setHashtags] = useState(r.hashtags ?? true);
+  const [samples, setSamples] = useState((r.samples || []).join("\n"));
+  return (
+    <details className="caption-rules">
+      <summary>Caption rules</summary>
+      <label className="field">Search keyword phrases per video (0 = off)
+        <input type="number" min="0" max="15" value={keywords} onChange={(e) => setKeywords(Number(e.target.value))} />
+      </label>
+      <label className="field"><span><input type="checkbox" checked={hashtags} onChange={(e) => setHashtags(e.target.checked)} /> Add hashtags</span></label>
+      <label className="field">Sample titles to write like (one per line, up to 10)
+        <textarea rows={4} value={samples} onChange={(e) => setSamples(e.target.value)} />
+      </label>
+      <button type="button" className="btn" onClick={() => patch({ caption_rules: { keywords, hashtags, samples: samples.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 10) } })}>Save caption rules</button>
+    </details>
+  );
+}
+
 // Style, rename, pause and resume for one channel.
 export function ChannelControls({ niche, styles }) {
   const [send, error] = useSend();
@@ -36,6 +57,7 @@ export function ChannelControls({ niche, styles }) {
       </label>
       <button className="link" onClick={() => { const name = prompt("New name", niche.name); if (name && name !== niche.name) patch({ name }); }}>Rename</button>
       <button className="link" onClick={() => patch({ status: niche.status === "paused" ? "active" : "paused" })}>{niche.status === "paused" ? "Resume" : "Pause"}</button>
+      <CaptionRules niche={niche} patch={patch} />
       {error && <p className="error" role="alert">{error}</p>}
     </div>
   );

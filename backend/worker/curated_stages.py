@@ -7,6 +7,7 @@ Script (.txt): the existing storyboard -> tts -> ... pipeline; only video_qa and
 """
 import difflib, json, os, re, shutil, subprocess
 
+import captions as captions_mod
 import sandbox
 import style_registry
 from animate import bgr, clean, number_value, wrap_lines
@@ -604,8 +605,8 @@ def metadata(payload):
     pid = payload["production_id"]
     with db() as c:
         text = latest(c, pid, "script")[0].read_text()
-        ch_name, slug, source = c.execute("SELECT ch.name, ch.slug, p.source FROM productions p JOIN channels ch ON ch.id=p.channel_id "
-                                          "WHERE p.id=%s", (pid,)).fetchone()
+        ch_name, slug, source, strategy = c.execute("SELECT ch.name, ch.slug, p.source, ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id "
+                                                    "WHERE p.id=%s", (pid,)).fetchone()
         sentences = re.split(r"(?<=[.!?])\s+", text.strip())
         hook = sentences[0]
         if source == "video":
@@ -620,7 +621,8 @@ def metadata(payload):
         if creators:
             lines.append("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ".")
         title = short_title(hook)
-        meta = {"title": title, "title_options": [title], "description": "\n\n".join([*lines, " ".join(tags)]), "hashtags": tags,
+        lines, tags = captions_mod.apply(text, lines, tags, captions_mod.rules(strategy))  # the niche's keyword and hashtag rules
+        meta = {"title": title, "title_options": [title], "description": "\n\n".join([*lines, *([" ".join(tags)] if tags else [])]), "hashtags": tags,
                 "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name, "generated": True, "format": LONG if long else "short-9x16"}
         save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)
         advance(c, pid, "staging", title=title)

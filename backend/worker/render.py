@@ -12,6 +12,7 @@ from pathlib import Path
 
 import tempfile
 
+import captions
 import edit_decisions
 import llm
 import sound
@@ -562,18 +563,20 @@ def metadata(payload):
     with db() as c:
         script_text = latest(c, pid, "script")[0].read_text()
         sheet = json.loads(latest(c, pid, "factsheet")[0].read_text())
-        ch, ch_name, niche = c.execute("SELECT p.channel_id, ch.name, ch.niche FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        ch, ch_name, niche, strategy = c.execute("SELECT p.channel_id, ch.name, ch.niche, ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        rules = captions.rules(strategy)
         text, _ = llm.complete(c, "writer", [
             {"role": "system", "content": "You write honest, specific YouTube Shorts titles. No clickbait that the video does not deliver."},
-            {"role": "user", "content": f"Script:\n{script_text}\n\nWrite 3 alternative titles, each under 60 characters, one per line, no numbering, no quotes, no emojis, no hashtags."}],
+            {"role": "user", "content": f"Script:\n{script_text}\n\nWrite 3 alternative titles, each under 60 characters, one per line, no numbering, no quotes, no emojis, no hashtags." + captions.style_hint(rules)}],
             max_tokens=120, production_id=pid, task="titles", temperature=0.7)
         titles = [no_dashes(re.sub(r'^[\s\-\d.)"\']+|["\']+$', "", t).strip()) for t in text.splitlines()]
         titles = [t for t in titles if 10 <= len(t) <= 70][:3] or [no_dashes(sheet["topic"])[:60]]
         first = " ".join(re.split(r"(?<=[.!?])\s+", script_text)[:2])
         tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", w) for w in [niche.split("-")[0], sheet["article"].split("(")[0], "shorts", "learn"] if w]
+        kw_lines, tags = captions.apply(script_text, [], tags, rules)  # the niche's keyword and hashtag rules
         creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id WHERE pa.production_id=%s", (pid,))]
         visuals = ("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ". Graphics: original.") if creators else "Visuals: original graphics."
-        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\n{'Also: ' + sheet['second_url'] + chr(10) if sheet.get('second_url') else ''}Narration: AI voice (Kokoro). {visuals}\n\n{' '.join(dict.fromkeys(tags))}"
+        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\n{'Also: ' + sheet['second_url'] + chr(10) if sheet.get('second_url') else ''}Narration: AI voice (Kokoro). {visuals}\n\n{''.join(l + chr(10) + chr(10) for l in kw_lines)}{' '.join(dict.fromkeys(tags))}".strip()
         meta = {"title": titles[0], "title_options": titles, "description": desc, "hashtags": list(dict.fromkeys(tags)),
                 "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name}
         save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)

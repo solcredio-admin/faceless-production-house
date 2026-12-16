@@ -409,6 +409,12 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(plan["problems"])
         self.assertEqual(app.preflight(pid, None)["problems"], [])
 
+        # caption rules are stored per niche, shown on the niches list, and bad ones are refused
+        self.call(lambda c: curated.update_niche(c, "CH05", "owner", caption_rules={"keywords": 3, "hashtags": False, "samples": ["Forty units in a day"]}))
+        self.assertEqual(next(n for n in self.call(curated.niches)["niches"] if n["id"] == "CH05")["caption_rules"]["keywords"], 3)
+        with self.assertRaises(curated.Refused):
+            self.call(lambda c: curated.update_niche(c, "CH05", "owner", caption_rules={"keywords": 99}))
+
         # edit the title, approve, publish to this niche's account only (dry run)
         self.call(stages.edit_metadata, pid, "Forty units in a day", "How we did it.", "owner")
         app.review(pid, app.ReviewIn(decision="approve", notes="good", reviewer="owner"))
