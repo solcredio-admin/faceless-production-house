@@ -350,6 +350,17 @@ class E_BlenderOnly(Harness):
             c.execute("UPDATE settings SET value = value || '{\"visuals\": \"blender\"}' WHERE key='render'")
             # a Mac heard from just now: that is what makes a production Blender rather than stock
             c.execute("INSERT INTO workers (name, kind, host, state, heartbeat_at) VALUES ('mac-render','render','a-mac','idle',now())")
+        # the render worker asks the Claude CLI for the scene designs: a stand-in on PATH answers
+        design = {"scenes": [{"scene": n, "shows": "a stack of coins", "floor": True, "objects": [
+            {"shape": "cylinder", "at": [0, 0, 1], "size": [3, 3, 0.4], "color": "#f2c14e", "motion": "drop", "copies": 6, "step": [0, 0, 0.5]},
+            {"shape": "sphere", "at": [0, 0, 6], "size": [2, 2, 2], "color": "accent", "motion": "bob"}]} for n in range(1, 30)]}
+        fake = Path(tempfile.mkdtemp()) / "claude"
+        fake.write_text(f"#!/bin/sh\ncat >/dev/null\ncat <<'END'\n{json.dumps({'structured_output': design})}\nEND\n")
+        fake.chmod(0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{fake.parent}{os.pathsep}{path}"
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+
         def heard():   # the Mac keeps beating; a silent one is treated as away and the server redoes the video with stock
             with psycopg.connect(self.db_url) as c:
                 c.execute("UPDATE workers SET heartbeat_at=now() WHERE name='mac-render'")

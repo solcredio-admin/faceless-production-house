@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 import curated_stages
 import render
 import sound
-import subjects
 from motion_plan import build_plan
 from production import draws_with_blender, latest, save_artifact, set_status, style_for
 
@@ -64,10 +63,7 @@ def render_inputs(c, pid):
     style_id = style_for(c, pid)
     plan = build_plan(style_id, board, words, audio_s)
     if blender:
-        topic = c.execute("SELECT t.title FROM productions p JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()[0]
-        for scene, subject in zip(plan["scenes"], subjects.for_scenes(board["scenes"], topic)):
-            scene["subject"] = subject
-        plan["seed"], plan["theme"] = pid, subjects.theme(board["scenes"], topic)  # seed: this video's own variation
+        plan["topic"] = c.execute("SELECT t.title FROM productions p JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()[0]
     return {"production_id": pid, "style_id": style_id, "visuals": "blender" if blender else "stock", "render": cfg, "brand": strategy["brand"], "storyboard": board,
             "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
             "music": file_ref(c, pid, "music") if cfg.get("music", True) else None, "sfx": cues, "motion_plan": plan}

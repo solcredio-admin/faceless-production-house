@@ -15,6 +15,7 @@ sys.path[:0] = [str(HERE / "motion"), str(HERE.parents[1] / "backend" / "worker"
 from render_motion import font_files, render as render_motion, render_backdrop
 from compose import ENCODERS, composite
 import claude_cli
+import scene_design
 import curated_stages
 
 log = logging.getLogger("render-worker")
@@ -231,6 +232,10 @@ def run_job(api, job):
             beat.check()
             backdrop = None
             if inputs.get("visuals") == "blender":  # full 3D scenes instead of stock footage
+                usage = scene_design.design(inputs)  # shortcut: this Claude call is not in ai_usage, send it with the output to count it
+                (work / "design.json").write_text(json.dumps(inputs["motion_plan"]["scenes"]))
+                log.info("job %s scenes designed in %s s: %s", job_id, usage["seconds"], " | ".join(s["shows"] for s in inputs["motion_plan"]["scenes"]))
+                beat.check()
                 backdrop = render_backdrop(inputs["motion_plan"], work / "backdrop")
                 beat.check()
             mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"], backdrop)

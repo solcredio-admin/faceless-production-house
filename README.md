@@ -184,12 +184,10 @@ A Blender video replaces stock footage with scenes the Mac draws for every produ
 | vox-explainer | flat colour with bold bars and a dot grid |
 | stick-figure | marker drawings that draw themselves, with a stick presenter |
 
-Subjects (globe, city, coins, rocket, clock, water, mountains, trees, people, gears, light bulb, shield, heart,
-computer screen, and three abstract ones) are picked from the words in each scene and the topic title
-(`backend/worker/subjects.py`); a scene with no matching word keeps the video's theme, and small props of that theme float through the other
-sets. Each video gets its own layout, colour swap, density and camera angle (seeded by the production id). Productions without a style keep using stock footage.
-The server never renders Blender scenes: with the Mac off or its dashboard switch off, they wait. Update the Mac
-checkout the worker runs from **before** switching it on.
+Every picture is designed from the script: before rendering, the Mac worker asks Claude (its own Claude Code login,
+one call per video, about a minute) to describe each scene as primitives with positions, colours and motions
+(`worker/mac/scene_design.py`). The reply is clamped data, never code. There are no preset sets. The stick-figure look
+draws the same objects as marker outlines.
 
     UPDATE settings SET value = value || '{"visuals": "blender"}' WHERE key='render';
 
