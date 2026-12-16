@@ -188,9 +188,15 @@ def mac_renders(c):
     return not row or row[0] == "true"
 
 
+# sent back by a reviewer (or `fph revise`): such a Blender video is never redone with stock footage, it waits for the Mac
+REVISED = ("(EXISTS (SELECT 1 FROM feedback f WHERE f.production_id=p.id AND f.decision='revise') "
+           "OR EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_id=p.id AND e.action='revision'))")
+
+
 def release_from_mac(c):
     """The Mac is an add-on: while it is switched off or away, Blender work waiting for it goes back to the assets stage
-    and is redone here with stock footage. A job the Mac is still running is left alone until the reaper frees it."""
+    and is redone here with stock footage. Revisions are not: they stay queued for the Mac.
+    A job the Mac is still running is left alone until the reaper frees it."""
     if mac_renders(c) and (FALLBACK_MIN <= 0 or c.execute(
             "SELECT EXISTS (SELECT 1 FROM workers WHERE 'render' = ANY(string_to_array(kind, '+')) AND host<>%s "
             "AND heartbeat_at > now() - make_interval(secs => %s))", (HOST, FALLBACK_MIN * 60)).fetchone()[0]):
@@ -198,7 +204,7 @@ def release_from_mac(c):
     pids = [r[0] for r in c.execute(
         "UPDATE productions p SET visuals='stock', status='assets', updated_at=now() WHERE p.visuals='blender' "
         "AND p.status IN ('assets','animating','rendering') AND NOT EXISTS (SELECT 1 FROM jobs j "
-        "WHERE j.status='running' AND j.payload->>'production_id'=p.id) RETURNING p.id").fetchall()]
+        "WHERE j.status='running' AND j.payload->>'production_id'=p.id) AND NOT " + REVISED + " RETURNING p.id").fetchall()]
     if pids:
         c.execute("UPDATE jobs SET status='failed', error='Mac away: redone here with stock footage' WHERE status IN ('queued','dead') "
                   "AND kind IN ('assets','animate','render') AND payload->>'production_id' = ANY(%s)", (pids,))
@@ -376,7 +382,8 @@ def heal(c):
         c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND kind=%s AND payload->>'production_id'=%s", (kind, pid))  # unblocks the feeder
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (target, pid))
         if kind == "render":  # whoever drew it failed: fetch footage and draw it the plain way here
-            c.execute("UPDATE productions SET visuals='stock' WHERE id=%s AND visuals IS DISTINCT FROM 'stock'", (pid,))
+            c.execute("UPDATE productions p SET visuals='stock' WHERE p.id=%s AND p.visuals IS DISTINCT FROM 'stock' "
+                      "AND NOT (p.visuals='blender' AND " + REVISED + ")", (pid,))
         detail = {"job_id": jid, "stage": kind, "to": target, "rework": n + 1, "error": error}
         event(c, "feeder", "production", pid, "auto_rework" if target != "failed" else "auto_failed", detail)
         log.info("healer %s %s", pid, detail)
@@ -1015,7 +1022,7 @@ def review(pid: str, r: ReviewIn):
                 raise HTTPException(409, "revise a curated video once it is waiting for review")
             new = "storyboard"
             # A revised script video is drawn in Blender again, not with the choice stored at first render
-            # (stock when the Mac was full or away). If the Mac is away now, release_from_mac still takes it back.
+            # (stock when the Mac was full or away). While the Mac is off or away it waits in the queue.
             if source == "script":
                 c.execute("UPDATE productions SET visuals='blender' WHERE id=%s AND style IS NOT NULL "
                           "AND EXISTS (SELECT 1 FROM settings WHERE key='render' AND value->>'visuals'='blender')", (pid,))

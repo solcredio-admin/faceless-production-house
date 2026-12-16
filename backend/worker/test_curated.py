@@ -313,6 +313,12 @@ class EndToEnd(unittest.TestCase):
             c.execute("UPDATE productions SET status='awaiting_review', visuals='stock', style='blender-3d' WHERE id=%s", (pid,))
         app.review(pid, app.ReviewIn(decision="revise", notes="again", reviewer="owner"))
         self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id=%s", pid), "storyboard blender")
+        with self.db() as c:  # no Mac in sight, or its switch off: the revision waits for it
+            c.execute("UPDATE productions SET status='rendering' WHERE id=%s", (pid,))
+            self.assertEqual(app.release_from_mac(c), [])
+            c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', '{\"enabled\": false}') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value")
+            self.assertEqual(app.release_from_mac(c), [])
+        self.assertEqual(self.one("SELECT visuals FROM productions WHERE id=%s", pid), "blender")
 
     def test_curated_flow(self):
         # a new niche with a dry-run account; CH01-CH04 keep their settings

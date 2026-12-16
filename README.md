@@ -187,7 +187,8 @@ A Blender video replaces stock footage with scenes the Mac draws for every produ
 Every picture is designed from the script: before rendering, the Mac worker asks Claude (its own Claude Code login,
 one call per video, about a minute) to describe each scene as primitives with positions, colours and motions
 (`worker/mac/scene_design.py`). The reply is clamped data, never code. There are no preset sets. The stick-figure look
-draws the same objects as marker outlines.
+draws the same objects as marker outlines. A revised Blender video never falls back to stock footage: with the Mac
+off it stays queued until the Mac is back.
 
     UPDATE settings SET value = value || '{"visuals": "blender"}' WHERE key='render';
 
