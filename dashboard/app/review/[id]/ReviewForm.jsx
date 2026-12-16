@@ -56,11 +56,19 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
   const [decision, setDecision] = useState("reject");
   const [picked, setPicked] = useState([]);
   const [notes, setNotes] = useState("");
+  const [publishAt, setPublishAt] = useState("");  // optional; empty keeps the channel's usual slot
   const [state, setState] = useState({ busy: false, error: null, done: null });
 
   const options = decision === "approve" ? tags.good : tags.bad;
   const toggle = (t) => setPicked((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
   const choose = (d) => { setDecision(d); setPicked([]); };
+
+  // Prefixes the note with the playing video's time, e.g. "[0:12] ", so the reviser knows where the problem is.
+  function stampNote() {
+    const t = Math.floor(document.querySelector(".player video")?.currentTime || 0);
+    const stamp = `[${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}] `;
+    setNotes((n) => (n && !n.endsWith("\n") ? `${n}\n${stamp}` : `${n}${stamp}`).slice(0, 2000));
+  }
 
   async function reopen() {
     setState({ busy: true, error: null, done: null });
@@ -80,7 +88,8 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
     setState({ busy: true, error: null, done: null });
     const res = await fetch(`/api/review/${id}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision, reasons: picked, notes: notes.trim() || null }),
+      body: JSON.stringify({ decision, reasons: picked, notes: notes.trim() || null,
+        publish_at: decision === "approve" && publishAt ? new Date(publishAt).toISOString() : null }),
     });
     const body = await res.json();
     if (!res.ok) return setState({ busy: false, error: body.error || "Couldn't save the decision.", done: null });
@@ -128,6 +137,14 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
         <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000}
           placeholder={decision === "approve" ? "e.g. The bank analogy made it click." : "e.g. Opening is slow; the first fact should come sooner."} />
       </label>
+      <button type="button" className="btn" onClick={stampNote}>Add a note at the current time</button>
+      {decision === "approve" && (
+        <label className="field">
+          Publish at (optional, your local time)
+          <input type="datetime-local" value={publishAt} onChange={(e) => setPublishAt(e.target.value)} />
+          <span className="note">Leave empty to use the channel's usual slots. It must be at least 30 minutes away and not within 30 minutes of another post.</span>
+        </label>
+      )}
       {state.error && <p className="error" role="alert">{state.error}</p>}
       <button className={`btn d-${decision}`} disabled={state.busy || (!picked.length && !notes.trim())}>
         {state.busy ? "Saving…" : DECISIONS[decision].button}

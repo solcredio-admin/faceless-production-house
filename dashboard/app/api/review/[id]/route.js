@@ -7,11 +7,11 @@ export async function POST(request, { params }) {
   if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
   if (!sameOrigin(request)) return Response.json({ error: "Bad origin." }, { status: 403 });
   const { id } = await params;
-  const { decision, reasons, notes } = await request.json().catch(() => ({}));
+  const { decision, reasons, notes, publish_at } = await request.json().catch(() => ({}));
   try {
     return Response.json(await worker(`/productions/${encodeURIComponent(id)}/review`, {
       method: "POST",
-      body: JSON.stringify({ decision, reasons: Array.isArray(reasons) ? reasons : [], notes: notes || null, reviewer: user.username, user_id: user.id }),
+      body: JSON.stringify({ decision, reasons: Array.isArray(reasons) ? reasons : [], notes: notes || null, reviewer: user.username, user_id: user.id, publish_at: publish_at || null }),
     }));
   } catch (e) {
     return Response.json({ error: e.message }, { status: e.status || 502 });

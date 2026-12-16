@@ -47,12 +47,22 @@ def next_slot(now, times, tz, taken, per_day, lead_min=30):
     raise RuntimeError("no free publishing slot in the next 120 days")
 
 
+def slot_problems(now, when, taken, lead_min=30, gap_min=30):
+    """Why a reviewer-chosen publish time is unsafe (empty list = fine): in the past, inside the lead, or too close to another post."""
+    out = []
+    if when < now + timedelta(minutes=lead_min):
+        out.append(f"must be at least {lead_min} minutes from now")
+    if any(abs((when - t).total_seconds()) < gap_min * 60 for t in taken):
+        out.append(f"another post is within {gap_min} minutes")
+    return out
+
+
 def schedule(payload):
     pid = payload["production_id"]
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='publishing'").fetchone()[0]
-        ch, status, strat, quota = c.execute(
-            "SELECT p.channel_id, p.status, ch.strategy, ch.daily_quota FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s",
+        ch, status, strat, quota, publish_at = c.execute(
+            "SELECT p.channel_id, p.status, ch.strategy, ch.daily_quota, p.publish_at FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s",
             (pid,)).fetchone()
         if status != "approved":
             return {"skipped": f"status is {status}"}
@@ -64,8 +74,12 @@ def schedule(payload):
             if c.execute("SELECT 1 FROM publications WHERE production_id=%s AND platform_account_id=%s", (pid, acc_id)).fetchone():
                 continue
             taken = [r[0] for r in c.execute("SELECT scheduled_for FROM publications WHERE platform_account_id=%s AND status NOT IN ('failed','removed','blocked')", (acc_id,))]
-            slot = next_slot(datetime.now(ZoneInfo("UTC")), strat.get("publish_times", DEFAULT_PUBLISH_TIMES), strat.get("timezone", "Asia/Manila"),
-                             taken, quota or 1, cfg.get("min_lead_minutes", 30))
+            now, lead = datetime.now(ZoneInfo("UTC")), cfg.get("min_lead_minutes", 30)
+            # The reviewer's own time wins if it is still valid; otherwise fall back to the channel's slots.
+            if publish_at and not slot_problems(now, publish_at, taken, lead):
+                slot = publish_at
+            else:
+                slot = next_slot(now, strat.get("publish_times", DEFAULT_PUBLISH_TIMES), strat.get("timezone", "Asia/Manila"), taken, quota or 1, lead)
             c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, scheduled_for) VALUES (%s,%s,%s,%s)",
                       (pid, acc_id, approval[0], slot))
             made.append({"platform": platform, "slot": slot.isoformat()})

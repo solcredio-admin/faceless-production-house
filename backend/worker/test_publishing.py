@@ -13,6 +13,22 @@ from publishing import next_slot
 UTC, MNL = ZoneInfo("UTC"), ZoneInfo("Asia/Manila")
 
 
+class SlotProblems(unittest.TestCase):
+    now = datetime(2026, 11, 28, 0, 0, tzinfo=UTC)
+
+    def test_past_and_inside_lead_refused(self):
+        self.assertTrue(publishing.slot_problems(self.now, datetime(2026, 11, 27, 0, 0, tzinfo=UTC), []))
+        self.assertTrue(publishing.slot_problems(self.now, datetime(2026, 11, 28, 0, 10, tzinfo=UTC), []))
+
+    def test_too_close_to_another_post_refused(self):
+        taken = [datetime(2026, 11, 28, 6, 0, tzinfo=UTC)]
+        self.assertTrue(publishing.slot_problems(self.now, datetime(2026, 11, 28, 6, 20, tzinfo=UTC), taken))
+
+    def test_valid_time_passes(self):
+        taken = [datetime(2026, 11, 28, 6, 0, tzinfo=UTC)]
+        self.assertEqual(publishing.slot_problems(self.now, datetime(2026, 11, 28, 7, 0, tzinfo=UTC), taken), [])
+
+
 class Slots(unittest.TestCase):
     def test_today_if_lead_allows(self):
         now = datetime(2026, 11, 28, 8, 0, tzinfo=UTC)          # 16:00 Manila

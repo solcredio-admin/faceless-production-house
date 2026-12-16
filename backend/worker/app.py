@@ -5,6 +5,7 @@ child process (so a hung job can be killed at its timeout), retry immediately, a
 after max_attempts. Heartbeats go to the workers table; a reaper requeues jobs whose worker died.
 """
 import hmac, json, logging, multiprocessing as mp, os, socket, threading, time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -578,6 +579,7 @@ class ReviewIn(BaseModel):
     notes: str | None = Field(None, max_length=2000)
     reviewer: str = Field(min_length=1, max_length=100)
     user_id: int | None = None   # set by the dashboard from the login session; the browser can't choose it
+    publish_at: datetime | None = None   # optional per-video publish time (approve only); must be timezone-aware
 
 
 class ManualReviewIn(BaseModel):
@@ -921,6 +923,16 @@ def review(pid: str, r: ReviewIn):
             raise HTTPException(404, "no such production")
         ch, status, template, hook, topic_id, persona, speed, channel_name, topic, style, source = row
         curated_item = source != "auto"
+        if r.publish_at is not None:
+            if r.decision != "approve" or r.publish_at.tzinfo is None:
+                raise HTTPException(422, "publish_at needs an approval and a time zone")
+            import publishing
+            taken = [t for (t,) in c.execute("SELECT scheduled_for FROM publications pu JOIN platform_accounts a ON a.id=pu.platform_account_id "
+                                             "WHERE a.channel_id=%s AND pu.status NOT IN ('failed','removed','blocked')", (ch,))]
+            bad = publishing.slot_problems(datetime.now(timezone.utc), r.publish_at, taken)
+            if bad:
+                raise HTTPException(422, "publish time " + "; ".join(bad))
+            c.execute("UPDATE productions SET publish_at=%s WHERE id=%s", (r.publish_at, pid))
         c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id, style) "
                   "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id, style))
         topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
