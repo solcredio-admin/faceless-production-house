@@ -586,6 +586,11 @@ class ManualReviewIn(BaseModel):
     actor: str = Field(min_length=1, max_length=100)
 
 
+class ThumbIn(BaseModel):
+    at_s: float = Field(ge=0, le=3600)   # a time in the finished video
+    actor: str = Field(min_length=1, max_length=100)
+
+
 class ReviewBotIn(BaseModel):
     enabled: bool
 
@@ -898,6 +903,24 @@ def reopen_for_manual_review(pid: str, r: ManualReviewIn):
             raise HTTPException(409, "only bot-rejected videos can be reopened for manual review")
         event(c, r.actor, "production", pid, "manual_review_reopened")
     return {"production_id": pid, "status": "awaiting_review"}
+
+
+@app.post("/productions/{pid}/thumbnail", dependencies=[Depends(auth)])
+def pick_thumbnail(pid: str, b: ThumbIn):
+    """Use the frame at a chosen time as the thumbnail. Saved as a new version bound to the current render, so publishing picks it up."""
+    import render
+    with pool.connection() as c:
+        row = c.execute("SELECT status, format FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "no such production")
+        if row[0] != "awaiting_review":
+            raise HTTPException(409, "the thumbnail can be changed while the video waits for review")
+        before = c.execute("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='thumbnail'", (pid,)).fetchone()[0]
+        render.thumbnail(c, pid, b.at_s, 1280 if row[1] == render.LONG else 720)  # logs and returns on failure
+        if c.execute("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='thumbnail'", (pid,)).fetchone()[0] == before:
+            raise HTTPException(422, "no frame at that time; pick a time inside the video")
+        event(c, b.actor, "production", pid, "thumbnail_picked", {"at_s": round(b.at_s, 2)})
+    return {"production_id": pid, "at_s": round(b.at_s, 2)}
 
 
 @app.post("/productions/{pid}/review", dependencies=[Depends(auth)])

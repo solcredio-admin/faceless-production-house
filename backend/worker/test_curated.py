@@ -385,6 +385,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.one("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='storyboard'", pid), 2)
         self.assertEqual(self.one("SELECT count(*) FROM events WHERE action='curated_timeline_edit'"), 1)
 
+        # thumbnail picker: a frame inside the video becomes a new version bound to the render; one past the end is refused
+        n = self.one("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='thumbnail'", pid)
+        app.pick_thumbnail(pid, app.ThumbIn(at_s=1.0, actor="owner"))
+        self.assertEqual(self.one("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='thumbnail'", pid), n + 1)
+        with self.assertRaises(app.HTTPException):
+            app.pick_thumbnail(pid, app.ThumbIn(at_s=3000, actor="owner"))
+
         # edit the title, approve, publish to this niche's account only (dry run)
         self.call(stages.edit_metadata, pid, "Forty units in a day", "How we did it.", "owner")
         app.review(pid, app.ReviewIn(decision="approve", notes="good", reviewer="owner"))
