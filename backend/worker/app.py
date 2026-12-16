@@ -905,6 +905,18 @@ def reopen_for_manual_review(pid: str, r: ManualReviewIn):
     return {"production_id": pid, "status": "awaiting_review"}
 
 
+@app.get("/productions/{pid}/preflight", dependencies=[Depends(auth)])
+def preflight(pid: str, at: datetime | None = None):
+    import publishing
+    if at is not None and at.tzinfo is None:
+        raise HTTPException(422, "at needs a time zone")
+    with pool.connection() as c:
+        out = publishing.preflight(c, pid, at)
+    if out is None:
+        raise HTTPException(404, "no such production")
+    return out
+
+
 @app.post("/productions/{pid}/thumbnail", dependencies=[Depends(auth)])
 def pick_thumbnail(pid: str, b: ThumbIn):
     """Use the frame at a chosen time as the thumbnail. Saved as a new version bound to the current render, so publishing picks it up."""
@@ -950,9 +962,7 @@ def review(pid: str, r: ReviewIn):
             if r.decision != "approve" or r.publish_at.tzinfo is None:
                 raise HTTPException(422, "publish_at needs an approval and a time zone")
             import publishing
-            taken = [t for (t,) in c.execute("SELECT scheduled_for FROM publications pu JOIN platform_accounts a ON a.id=pu.platform_account_id "
-                                             "WHERE a.channel_id=%s AND pu.status NOT IN ('failed','removed','blocked')", (ch,))]
-            bad = publishing.slot_problems(datetime.now(timezone.utc), r.publish_at, taken)
+            bad = publishing.slot_problems(datetime.now(timezone.utc), r.publish_at, publishing.taken_slots(c, ch))
             if bad:
                 raise HTTPException(422, "publish time " + "; ".join(bad))
             c.execute("UPDATE productions SET publish_at=%s WHERE id=%s", (r.publish_at, pid))

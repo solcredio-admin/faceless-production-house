@@ -57,6 +57,27 @@ def slot_problems(now, when, taken, lead_min=30, gap_min=30):
     return out
 
 
+def taken_slots(c, channel_id):
+    """Times already used by this channel's accounts."""
+    return [t for (t,) in c.execute("SELECT scheduled_for FROM publications pu JOIN platform_accounts a ON a.id=pu.platform_account_id "
+                                    "WHERE a.channel_id=%s AND pu.status NOT IN ('failed','removed','blocked')", (channel_id,))]
+
+
+def preflight(c, pid, when=None):
+    """What the reviewer should know before approving: the channel's next free slot and, for a chosen time, what is wrong with it."""
+    row = c.execute("SELECT p.channel_id, ch.strategy, ch.daily_quota FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+    if not row:
+        return None
+    ch, strat, quota = row
+    now, taken = datetime.now(ZoneInfo("UTC")), taken_slots(c, ch)
+    tz = strat.get("timezone", "Asia/Manila")
+    try:
+        slot = next_slot(now, strat.get("publish_times", DEFAULT_PUBLISH_TIMES), tz, taken, quota or 1).isoformat()
+    except (RuntimeError, ValueError):
+        slot = None
+    return {"timezone": tz, "next_slot": slot, "problems": slot_problems(now, when, taken) if when else []}
+
+
 def schedule(payload):
     pid = payload["production_id"]
     with db() as c:

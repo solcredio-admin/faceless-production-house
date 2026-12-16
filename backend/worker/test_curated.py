@@ -3,6 +3,7 @@
 Stand-ins: Whisper, Claude (the Mac worker itself is real), Telegram, the NAS (a folder) and the media server (a local HTTP server).
 The end-to-end part needs postgresql@17 (PG_BIN) and ffmpeg, otherwise it is skipped. Set E2E_KEEP=<dir> to keep the MP4.
 """
+from datetime import datetime, timezone
 import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error
 from pathlib import Path
 from unittest import mock
@@ -391,6 +392,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.one("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='thumbnail'", pid), n + 1)
         with self.assertRaises(app.HTTPException):
             app.pick_thumbnail(pid, app.ThumbIn(at_s=3000, actor="owner"))
+
+        # pre-flight: the next channel slot, and what is wrong with a time that is already past
+        plan = app.preflight(pid, datetime(2020, 1, 1, tzinfo=timezone.utc))
+        self.assertTrue(plan["next_slot"])
+        self.assertTrue(plan["problems"])
+        self.assertEqual(app.preflight(pid, None)["problems"], [])
 
         # edit the title, approve, publish to this niche's account only (dry run)
         self.call(stages.edit_metadata, pid, "Forty units in a day", "How we did it.", "owner")

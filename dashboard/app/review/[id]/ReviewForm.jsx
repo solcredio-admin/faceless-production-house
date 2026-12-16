@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -57,11 +57,18 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
   const [picked, setPicked] = useState([]);
   const [notes, setNotes] = useState("");
   const [publishAt, setPublishAt] = useState("");  // optional; empty keeps the channel's usual slot
+  const [plan, setPlan] = useState(null);           // the worker's pre-flight answer for the chosen time
   const [state, setState] = useState({ busy: false, error: null, done: null });
 
   const options = decision === "approve" ? tags.good : tags.bad;
   const toggle = (t) => setPicked((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
   const choose = (d) => { setDecision(d); setPicked([]); };
+
+  useEffect(() => {
+    if (decision !== "approve") return;
+    const at = publishAt ? `?at=${encodeURIComponent(new Date(publishAt).toISOString())}` : "";
+    fetch(`/api/review/${id}/preflight${at}`).then((r) => (r.ok ? r.json() : null)).then(setPlan).catch(() => setPlan(null));
+  }, [decision, publishAt, id]);
 
   // Prefixes the note with the playing video's time, e.g. "[0:12] ", so the reviser knows where the problem is.
   function stampNote() {
@@ -143,10 +150,12 @@ export default function ReviewForm({ id, status, statusLabel, tags, labels, next
           Publish at (optional, your local time)
           <input type="datetime-local" value={publishAt} onChange={(e) => setPublishAt(e.target.value)} />
           <span className="note">Leave empty to use the channel's usual slots. It must be at least 30 minutes away and not within 30 minutes of another post.</span>
+          {plan?.next_slot && !publishAt && <span className="note">Next channel slot: {new Date(plan.next_slot).toLocaleString([], { timeZone: plan.timezone, dateStyle: "medium", timeStyle: "short" })} ({plan.timezone})</span>}
+          {plan?.problems?.length > 0 && <span className="error" role="alert">This time will not work: {plan.problems.join("; ")}.</span>}
         </label>
       )}
       {state.error && <p className="error" role="alert">{state.error}</p>}
-      <button className={`btn d-${decision}`} disabled={state.busy || (!picked.length && !notes.trim())}>
+      <button className={`btn d-${decision}`} disabled={state.busy || (!picked.length && !notes.trim()) || (decision === "approve" && plan?.problems?.length > 0)}>
         {state.busy ? "Saving…" : DECISIONS[decision].button}
       </button>
       <p className="note">Pick at least one reason or write a comment.</p>
