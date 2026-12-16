@@ -74,5 +74,48 @@ class StylesFromReference(unittest.TestCase):
             self.run_job()
 
 
+try:
+    import httpx  # noqa: F401  (FastAPI's TestClient needs it; a dev-only dependency)
+except ImportError:
+    httpx = None
+
+
+@unittest.skipIf(httpx is None, "httpx not installed")
+class Upload(unittest.TestCase):
+    def setUp(self):
+        from contextlib import nullcontext
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        self.tmp = Path(tempfile.mkdtemp(prefix="fph-styles-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name, value in (("EXTRA", self.tmp / "extra"), ("DIR", self.tmp / "sandbox")):
+            value.mkdir()
+            mock.patch.object(style_registry if name == "EXTRA" else sandbox, name, value).start()
+        self.addCleanup(mock.patch.stopall)
+        pool = mock.MagicMock()
+        pool.connection.return_value = nullcontext(mock.MagicMock())
+        self.jobs = []
+        app = FastAPI()
+        app.include_router(styles_api.router(pool, lambda: None, self.jobs.append, lambda **k: k))
+        self.api = TestClient(app)
+
+    def test_file_goes_up_in_chunks_then_becomes_a_draft(self):
+        body = {"name": "ref.mp4", "size": 10, "rights": True, "actor": "owner"}
+        self.assertEqual(self.api.post("/styles/reference-file", json={**body, "rights": False}).status_code, 422)
+        self.assertEqual(self.api.post("/styles/reference-file", json={**body, "name": "ref.exe"}).status_code, 422)
+        sid = self.api.post("/styles/reference-file", json=body).json()["style_id"]
+        self.assertEqual(self.api.post(f"/styles/reference-file/{sid}/finish").status_code, 409)               # incomplete
+        self.assertEqual(self.api.put(f"/styles/reference-file/{sid}?offset=0", content=b"01234").json(), {"offset": 5})
+        self.assertEqual(self.api.put(f"/styles/reference-file/{sid}?offset=0", content=b"x").status_code, 409)  # wrong offset
+        self.assertEqual(self.api.put(f"/styles/reference-file/{sid}?offset=5", content=b"5678901").status_code, 413)  # too much
+        self.api.put(f"/styles/reference-file/{sid}?offset=5", content=b"56789")
+        self.assertEqual(self.api.post(f"/styles/reference-file/{sid}/finish").json(), {"style_id": sid})
+        self.assertEqual(self.jobs[0]["payload"], {"style_id": sid, "file": True})
+        with mock.patch.object(sandbox, "call", lambda folder, n, op: {"analysis": json.loads(json.dumps(ANALYSIS))}):
+            styles_api.run_reference(self.jobs[0]["payload"])
+        self.assertEqual([d["id"] for d in styles_api.drafts()], [sid])
+        self.assertFalse((self.tmp / "sandbox" / sid).exists())   # the upload is gone, only numbers stay
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ and a one-line description. Drafts and approved styles live in style_registry.wr
 import json, re
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import style_registry
@@ -27,6 +27,18 @@ class ApproveIn(BaseModel):
     actor: str = Field(min_length=1, max_length=100)
 
 
+MAX_FILE = 150 * 1024 * 1024
+CHUNK = 8 * 1024 * 1024
+EXT = (".mp4", ".mov", ".webm", ".mkv")
+
+
+class FileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    size: int = Field(ge=1, le=MAX_FILE)
+    rights: bool            # "I may analyse this video", as for a link
+    actor: str = Field(min_length=1, max_length=100)
+
+
 def probe_duration(url):
     """Length of the video in seconds, before anything is downloaded."""
     import subprocess
@@ -45,20 +57,22 @@ def run_reference(payload):
     from collections import Counter
     import sandbox
     import style_from_reference as sfr
-    style_id, url = payload["style_id"], payload["url"]
+    style_id, url = payload["style_id"], payload.get("url", "an uploaded file")
     if not ID.match(style_id) or style_registry.folder_of(style_id).exists():
         raise RuntimeError(f"{style_id} already exists or is not a valid id")
-    length = probe_duration(url)
-    if length > sandbox.MAX_REFERENCE_S:
-        raise RuntimeError(f"the video is {length:.0f} s long; the limit is {sandbox.MAX_REFERENCE_S} s")
     folder = sandbox.DIR / style_id
-    folder.mkdir(parents=True)
+    if not payload.get("file"):
+        length = probe_duration(url)
+        if length > sandbox.MAX_REFERENCE_S:
+            raise RuntimeError(f"the video is {length:.0f} s long; the limit is {sandbox.MAX_REFERENCE_S} s")
+        folder.mkdir(parents=True)
     try:
-        try:
-            got = sfr.download(url, folder, ["--match-filter", f"duration<={sandbox.MAX_REFERENCE_S}"])
-        except (subprocess.CalledProcessError, SystemExit) as e:
-            raise RuntimeError("download failed: " + (getattr(e, "stderr", b"") or str(e).encode()).decode(errors="replace")[-300:])
-        got.rename(folder / "input")
+        if not payload.get("file"):  # an uploaded file is already at folder/input
+            try:
+                got = sfr.download(url, folder, ["--match-filter", f"duration<={sandbox.MAX_REFERENCE_S}"])
+            except (subprocess.CalledProcessError, SystemExit) as e:
+                raise RuntimeError("download failed: " + (getattr(e, "stderr", b"") or str(e).encode()).decode(errors="replace")[-300:])
+            got.rename(folder / "input")
         try:
             a = sandbox.call(folder, 0, op="style_analysis")["analysis"]
         except sandbox.Rejected as e:
@@ -104,6 +118,57 @@ def router(pool, auth, enqueue, job_in):
         with pool.connection() as c:
             event(c, b.actor, "style", style_id, "style_reference_requested", {"url": b.url, "rights_confirmed": True})
         enqueue(job_in(kind="style_reference", payload={"url": b.url, "style_id": style_id}, max_attempts=1, timeout_s=1800, idempotency_key=style_id))
+        return {"style_id": style_id}
+
+    @api.post("/styles/reference-file", status_code=201)
+    def start_file(b: FileIn):
+        """Step 1 of an upload: the file arrives in chunks into the sandbox's scratch folder, then /finish starts the analysis."""
+        import time
+        import sandbox
+        if not b.rights:
+            raise HTTPException(422, "confirm you may analyse this video")
+        if not b.name.lower().endswith(EXT):
+            raise HTTPException(422, f"use a {', '.join(EXT)} file")
+        for old in sandbox.DIR.glob("ref-*"):   # abandoned uploads (never finished) older than a day
+            if not (old / "request.json").exists() and time.time() - old.stat().st_mtime > 86400:
+                import shutil
+                shutil.rmtree(old, ignore_errors=True)
+        style_id = f"ref-{datetime.now():%Y%m%d-%H%M%S}"
+        folder = sandbox.DIR / style_id
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps({"size": b.size}))
+        (folder / "input").write_bytes(b"")
+        with pool.connection() as c:
+            event(c, b.actor, "style", style_id, "style_reference_requested", {"file": b.name[:120], "rights_confirmed": True})
+        return {"style_id": style_id, "chunk": CHUNK}
+
+    @api.put("/styles/reference-file/{style_id}")
+    async def chunk(style_id: str, offset: int, request: Request):
+        import sandbox
+        folder = sandbox.DIR / style_id
+        if not ID.match(style_id) or not (folder / "meta.json").is_file() or (folder / "request.json").exists():
+            raise HTTPException(409, "no such upload")
+        if int(request.headers.get("content-length") or CHUNK + 1) > CHUNK + 1024:
+            raise HTTPException(413, "chunk too large or length unknown")
+        data, path = await request.body(), folder / "input"
+        have = path.stat().st_size
+        if offset != have:
+            raise HTTPException(409, f"expected offset {have}")
+        if have + len(data) > json.loads((folder / "meta.json").read_text())["size"]:
+            raise HTTPException(413, "more data than announced")
+        with path.open("ab") as f:
+            f.write(data)
+        return {"offset": have + len(data)}
+
+    @api.post("/styles/reference-file/{style_id}/finish")
+    def finish_file(style_id: str):
+        import sandbox
+        folder = sandbox.DIR / style_id
+        if not ID.match(style_id) or not (folder / "meta.json").is_file():
+            raise HTTPException(409, "no such upload")
+        if (folder / "input").stat().st_size != json.loads((folder / "meta.json").read_text())["size"]:
+            raise HTTPException(409, "the upload is incomplete")
+        enqueue(job_in(kind="style_reference", payload={"style_id": style_id, "file": True}, max_attempts=1, timeout_s=1800, idempotency_key=style_id))
         return {"style_id": style_id}
 
     @api.get("/styles/drafts")

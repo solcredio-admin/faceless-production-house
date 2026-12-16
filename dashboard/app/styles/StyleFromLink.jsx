@@ -51,6 +51,20 @@ export default function StyleFromLink({ drafts, jobs }) {
     return () => clearInterval(t);
   }, [waiting, router]);
 
+  // A file instead of a link: sent in 8 MB pieces (the proxy's body limit), then analysed like a downloaded video.
+  async function sendFile(file) {
+    setS({ busy: true, error: null });
+    try {
+      const made = await post("/api/styles/file", { name: file.name, size: file.size, rights });
+      for (let at = 0; at < file.size; at += made.chunk) {
+        const res = await fetch(`/api/styles/file/${made.style_id}?offset=${at}`, { method: "PUT", body: file.slice(at, at + made.chunk) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "The upload failed.");
+      }
+      await post(`/api/styles/file/${made.style_id}/finish`, {});
+      setRights(false); setS({ busy: false, error: null }); router.refresh();
+    } catch (err) { setS({ busy: false, error: err.message }); }
+  }
+
   async function start(e) {
     e.preventDefault();
     setS({ busy: true, error: null });
@@ -61,11 +75,16 @@ export default function StyleFromLink({ drafts, jobs }) {
     <>
       <form className="panel" onSubmit={start}>
         <label className="field">Video link (public, up to 2.5 minutes)
-          <input type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
+          <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
         </label>
         <label className="field"><span><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} /> I may analyse this video. Only measurements are kept, never its footage, words or faces.</span></label>
         {s.error && <p className="error" role="alert">{s.error}</p>}
         <button className="btn" disabled={s.busy || !rights || !url.trim()}>{s.busy ? "Starting…" : "Measure this video"}</button>
+        <label className="field">Or choose a video file (mp4, mov, webm or mkv, up to 150 MB and 2.5 minutes)
+          <input type="file" accept=".mp4,.mov,.webm,.mkv,video/*" disabled={s.busy || !rights}
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) sendFile(f); }} />
+        </label>
+        {!rights && <p className="note">Tick the box first to enable the file picker.</p>}
       </form>
       {jobs.length > 0 && (
         <section className="panel">
