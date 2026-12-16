@@ -273,7 +273,7 @@ def apply_storyboard(c, pid, text, by="claude"):
              "callouts": [{"text": " ".join(w["w"] for w in span(x["first"], x["last"])).strip(".,;:!?"), "start": new[x["first"]]["s"]}
                           for x in reply["callouts"]],
              "broll": [{"at_s": new[b["word"]]["s"], "query": b["query"][:60]} for b in reply["broll"]],
-             "keep": reply["keep"]}
+             "keep": reply["keep"], "reply": reply}  # the reply is kept so the timeline editor can start from it
     timed = [new[i] for i in sorted(new)]
     said = " ".join(w["w"] for w in timed)
     cues = speech.hold(speech.cues([(w["w"], w["s"], w["e"]) for w in timed]), total)
@@ -286,6 +286,34 @@ def apply_storyboard(c, pid, text, by="claude"):
                   "WEBVTT\n\n" + "\n".join(f"{speech.ts(s, '.')} --> {speech.ts(e, '.')}\n{t}\n" for t, s, e in cues))
     advance(c, pid, "assets", kept_words=len(timed), cut_words=len(words) - len(timed), duration_s=total)
     return {"production_id": pid, "duration_s": total, "segments": len(segments)}
+
+
+# ---------- timeline editor (a person's reply, same checks as Claude's) ----------
+
+def editor_state(c, pid):
+    """Words and the current cut decisions for the dashboard's timeline. editable is False for boards made before the reply was kept."""
+    status, source = c.execute("SELECT status, source FROM productions WHERE id=%s", (pid,)).fetchone() or (None, None)
+    if source in (None, "auto"):
+        raise ValueError("only curated videos have a timeline")
+    board = json.loads(latest(c, pid, "storyboard")[0].read_text())
+    words = json.loads(latest(c, pid, "transcript")[0].read_text())["words"]
+    return {"status": status, "editable": status == "awaiting_review" and "reply" in board, "duration_s": board["duration_s"],
+            "segments": board["segments"], "words": [[i, w["w"], round(w["s"], 2), round(w["e"], 2)] for i, w in enumerate(words)],
+            "reply": board.get("reply"), "max_broll": max_broll(format_of(c, pid)),
+            "sentences": sentence_spans(words), "callout_ok": [i for i in range(len(words)) if names_and_numbers(words)(i)]}
+
+
+def edit_storyboard(c, pid, reply, actor):
+    """Apply a person's edit: validated like Claude's reply, saved as new artifact versions (nothing is overwritten),
+    then the normal pipeline re-renders it. Refused unless the video is waiting for review and nothing is running."""
+    row = c.execute("SELECT status, source FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()
+    if not row or row[1] == "auto" or row[0] != "awaiting_review":
+        raise ValueError("only a curated video that is waiting for review can be edited")
+    if c.execute("SELECT 1 FROM jobs WHERE payload->>'production_id'=%s AND status='running'", (pid,)).fetchone():
+        raise ValueError("a job is running for this video; try again shortly")
+    result = apply_storyboard(c, pid, json.dumps(reply), by=actor)
+    event(c, actor, "production", pid, "curated_timeline_edit", {**info(c, pid), "actor": actor, "keep": len(reply["keep"])})
+    return result
 
 
 # ---------- assets: optional B-roll ----------

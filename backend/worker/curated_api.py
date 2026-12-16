@@ -43,6 +43,11 @@ class NichePatch(BaseModel):
     actor: str = Field(min_length=1, max_length=100)
 
 
+class EditIn(BaseModel):
+    reply: dict   # same shape as schemas/curated.schema.json; validated by curated_stages.check
+    actor: str = Field(min_length=1, max_length=100)
+
+
 class MetadataIn(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     description: str = Field(max_length=4900)
@@ -103,5 +108,16 @@ def router(pool, auth):
     @api.post("/productions/{pid}/metadata")
     def metadata(pid: str, b: MetadataIn):
         return call(lambda c: curated_stages.edit_metadata(c, pid, b.title, b.description, b.actor))
+
+    @api.get("/productions/{pid}/editor")
+    def editor(pid: str):
+        return call(lambda c: curated_stages.editor_state(c, pid))
+
+    @api.post("/productions/{pid}/edit")
+    def edit(pid: str, b: EditIn):
+        try:
+            return call(lambda c: curated_stages.edit_storyboard(c, pid, b.reply, b.actor))
+        except (KeyError, TypeError) as e:
+            raise HTTPException(422, f"{type(e).__name__}: {e}")
 
     return api

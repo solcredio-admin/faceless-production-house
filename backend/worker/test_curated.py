@@ -364,6 +364,21 @@ class EndToEnd(unittest.TestCase):
         self.drain()
         self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE kind='bot_review'"), 0)
 
+        # the timeline editor: a person's edit is checked like Claude's, re-rendered by the server, and the old version stays
+        ed = self.call(stages.editor_state, pid)
+        self.assertTrue(ed["editable"])
+        reply = {**ed["reply"], "caption_style": "plain"}
+        with self.assertRaises(ValueError):  # a range outside the transcript is refused and changes nothing
+            self.call(stages.edit_storyboard, pid, {**reply, "keep": [{"first": 0, "last": 9999}]}, "owner")
+        self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review")
+        app.set_mac_render(app.MacRender(enabled=False, actor="owner"))
+        self.call(stages.edit_storyboard, pid, reply, "owner")
+        self.drain()
+        self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review",
+                         self.one("SELECT string_agg(error, '; ') FROM jobs WHERE status='dead'"))
+        self.assertEqual(self.one("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='storyboard'", pid), 2)
+        self.assertEqual(self.one("SELECT count(*) FROM events WHERE action='curated_timeline_edit'"), 1)
+
         # edit the title, approve, publish to this niche's account only (dry run)
         self.call(stages.edit_metadata, pid, "Forty units in a day", "How we did it.", "owner")
         app.review(pid, app.ReviewIn(decision="approve", notes="good", reviewer="owner"))

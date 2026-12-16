@@ -681,3 +681,16 @@ body:has(.hero .world) .foot a:hover { opacity: 1; text-decoration: underline; }
 .legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; list-style: none; margin: 0.4rem 0 0; padding: 0; font-size: 0.8rem; color: var(--mute); }
 .legend i { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; margin-right: 0.35rem; }
 .legend b { color: var(--chalk); font-weight: 500; }
+
+/* review: cut editor and phone safe zone */
+.player-frame { position: relative; }
+.safe-zone { position: absolute; top: 9%; bottom: 24%; left: 5%; right: 16%; border: 2px dashed rgba(255,255,255,.85); border-radius: 6px; pointer-events: none; }
+.safe-zone span { position: absolute; left: 6px; bottom: 4px; font-size: 0.7rem; color: #fff; text-shadow: 0 0 4px #000; }
+.tw-words { line-height: 2.1; }
+.tw { font: inherit; font-size: 0.9rem; padding: 0.05rem 0.25rem; margin: 0 1px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.tw.cut { text-decoration: line-through; opacity: 0.4; }
+.tw.emph { font-weight: 700; }
+.tw.call { border-color: currentColor; }
+.tw.hook { background: rgba(255, 200, 0, .25); }
+.broll-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.broll-row input { flex: 1; }

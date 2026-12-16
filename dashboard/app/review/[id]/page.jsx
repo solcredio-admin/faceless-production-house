@@ -5,6 +5,7 @@ import { currentUser, isPublicHost } from "../../../lib/session";
 import MetadataEdit from "./MetadataEdit";
 import Player from "./Player";
 import ReviewForm from "./ReviewForm";
+import TimelineEditor from "./TimelineEditor";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,8 @@ export default async function ReviewPage({ params, searchParams }) {
   const curated = p.source !== "auto";
   const canEdit = curated && p.status === "awaiting_review" && (await currentUser())?.role === "admin" && !(await isPublicHost());
   const qa = p.qa?.checks || {};
+  // The cut editor: curated uploads only, admin only. Boards made before it existed have no reply to start from.
+  const ed = canEdit ? await worker(`/productions/${encodeURIComponent(id)}/editor`).catch(() => null) : null;
 
   return (
     <main className="review">
@@ -49,7 +52,7 @@ export default async function ReviewPage({ params, searchParams }) {
       <div className={md.format === "long-16x9" ? "review-grid long" : "review-grid"}>
         <section className="player">
           {p.video ? (
-            <Player src={`/media/${p.id}/${p.video}`} autoplay={autoplay} />
+            <Player src={`/media/${p.id}/${p.video}`} autoplay={autoplay} vertical={md.format !== "long-16x9"} />
           ) : (
             <p className="note">No render yet.</p>
           )}
@@ -81,6 +84,8 @@ export default async function ReviewPage({ params, searchParams }) {
           )}
         </aside>
       </div>
+
+      {ed?.editable && <TimelineEditor key={p.id + ed.duration_s} id={p.id} ed={ed} />}
 
       <div className="cols even">
         <section>
