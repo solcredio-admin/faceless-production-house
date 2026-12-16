@@ -644,7 +644,8 @@ def metadata(payload):
         long = format_of(c, pid) == LONG
         tags = list(dict.fromkeys(["#" + re.sub(r"[^A-Za-z0-9]", "", slug), *([] if long else ["#shorts"])]))
         creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id "
-                                            "WHERE pa.production_id=%s", (pid,))]
+                                            "JOIN productions p ON p.id=pa.production_id "
+                                            "WHERE pa.production_id=%s AND p.visuals IS DISTINCT FROM 'blender'", (pid,))]  # a Blender redo shows none of it
         lines = [no_dashes(" ".join(sentences[:2]))]
         if source == "script":
             lines.append("Narration: AI voice (Kokoro).")

@@ -305,6 +305,15 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id='P-MAC'"), "assets stock")
         self.assertEqual(self.one("SELECT status FROM jobs WHERE kind='render'"), "failed")
 
+    def test_a_revised_script_video_goes_back_to_blender(self):
+        script = ("Most shops answer too slowly. " + "We reply to every customer message within five minutes, and sales follow. " * 10).encode()
+        niche = self.call(curated.create_niche, "Shop Talk", "", "flat-2d", "en", "owner")["id"]
+        pid = self.call(curated.assign, self.upload("redo.txt", script), niche, "owner")["production_id"]
+        with self.db() as c:  # drawn with stock footage the first time, then reviewed
+            c.execute("UPDATE productions SET status='awaiting_review', visuals='stock', style='blender-3d' WHERE id=%s", (pid,))
+        app.review(pid, app.ReviewIn(decision="revise", notes="again", reviewer="owner"))
+        self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id=%s", pid), "storyboard blender")
+
     def test_curated_flow(self):
         # a new niche with a dry-run account; CH01-CH04 keep their settings
         self.assertEqual(self.one("SELECT string_agg(slug, ',' ORDER BY id) FROM niches"),

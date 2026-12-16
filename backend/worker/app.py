@@ -1014,6 +1014,11 @@ def review(pid: str, r: ReviewIn):
             if status != "awaiting_review":
                 raise HTTPException(409, "revise a curated video once it is waiting for review")
             new = "storyboard"
+            # A revised script video is drawn in Blender again, not with the choice stored at first render
+            # (stock when the Mac was full or away). If the Mac is away now, release_from_mac still takes it back.
+            if source == "script":
+                c.execute("UPDATE productions SET visuals='blender' WHERE id=%s AND style IS NOT NULL "
+                          "AND EXISTS (SELECT 1 FROM settings WHERE key='render' AND value->>'visuals'='blender')", (pid,))
         elif r.decision == "revise":
             stages = [tags[t]["stage"] for t in r.reasons if tags[t]["stage"]] or ["scripting"]
             new = min(stages, key=lambda s: STAGE_ORDER.index(s) if s in STAGE_ORDER else 0)
