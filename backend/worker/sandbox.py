@@ -58,19 +58,41 @@ def ingest(folder, max_seconds, landscape=False):
     return {"duration_s": round(duration, 3), "source_width": width, "source_height": height, "silences": silences}
 
 
+MAX_REFERENCE_S = 120   # the analysis holds every frame in memory: 120 s fits the 2 GB limit with room to spare
+CONTAINERS = {"mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"}   # formats that never name a second file
+
+
+def _plain(o):
+    return o.item() if hasattr(o, "item") else list(o) if isinstance(o, (set, tuple)) else str(o)
+
+
+def style_analysis(folder):
+    """Numbers about a reference video (scripts/style_from_reference.py). The video never leaves this folder."""
+    src = folder / "input"
+    probe = json.loads(run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_format", "-of", "json", str(src)], 60).stdout)
+    if probe["format"]["format_name"] not in CONTAINERS:
+        raise Rejected(f"unsupported container {probe['format']['format_name']}")
+    if float(probe["format"].get("duration") or 0) > MAX_REFERENCE_S:
+        raise Rejected(f"too long: the reference can be at most {MAX_REFERENCE_S} s")
+    import style_from_reference as sfr
+    return {"analysis": json.loads(json.dumps(sfr.analyse(src, folder), default=_plain))}
+
+
 def handle(folder):
     """Run one request. Errors become part of the response: the sandbox itself never dies on a bad file."""
     try:
         req = json.loads((folder / "request.json").read_text())
+        if req.get("op") == "style_analysis":
+            return {"ok": True, **style_analysis(folder)}
         return {"ok": True, **ingest(folder, int(req["max_seconds"]), req.get("landscape") is True)}
     except Exception as e:
         return {"ok": False, "error": str(e)[:600]}
 
 
-def call(folder, max_seconds, wait_s=1800, landscape=False):
+def call(folder, max_seconds, wait_s=1800, landscape=False, op="ingest"):
     """Worker side: ask for `folder`/input to be ingested and wait for the answer."""
     (folder / "response.json").unlink(missing_ok=True)
-    (folder / "request.json").write_text(json.dumps({"max_seconds": max_seconds, "landscape": landscape}))
+    (folder / "request.json").write_text(json.dumps({"max_seconds": max_seconds, "landscape": landscape, "op": op}))
     if os.environ.get("SANDBOX_INLINE") == "1":
         answer = handle(folder)
     else:

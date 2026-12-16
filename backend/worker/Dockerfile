@@ -9,6 +9,7 @@ WORKDIR /app
 COPY backend/worker/requirements.txt .
 RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 COPY backend/worker/*.py ./
+COPY scripts/style_from_reference.py ./
 COPY database/migrations ./migrations
 COPY styles ./styles
 COPY schemas ./schemas

@@ -65,6 +65,7 @@ services:
       DASHBOARD_URL: https://review.solcredio.net   # review links (Telegram)
       ADMIN_URL: https://fphouse.solcredio.net      # watchdog/report links and the platform sign-in redirect URI
       HF_HOME: /models/hf                         # model cache must be writable; the rest of the FS is read-only
+      STYLES_EXTRA_DIR: /styles-extra             # styles made from a reference on the Styles page; survives image updates
       XDG_CACHE_HOME: /tmp                        # fontconfig cache
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
@@ -79,6 +80,7 @@ services:
     volumes:
       - /home/don/fphouse-data/work:/work
       - /home/don/fphouse-data/models:/models      # Kokoro + faster-whisper models (whisper caches into /models/hf)
+      - /home/don/fphouse-data/styles-extra:/styles-extra   # mkdir it as don first (uid 1000), or Docker creates it as root
       - type: bind                                 # host mount of NAS FPHouse/curated (docs/CURATED.md): unlike a
         source: /home/don/fphouse-nas              # Docker NFS volume, a NAS outage cannot stop the worker starting
         target: /nas-curated

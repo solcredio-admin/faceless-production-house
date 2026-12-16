@@ -36,6 +36,7 @@ export default async function RootLayout({ children }) {
           <nav className="corner left" aria-label="Sections">
             {admin && <NavLink href="/portfolio">Overview</NavLink>}
             {admin && <NavLink href="/accounts">Accounts</NavLink>}
+            {admin && <NavLink href="/styles">Styles</NavLink>}
             {user && <NavLink href="/review">Review</NavLink>}
           </nav>
           {user && (
@@ -43,6 +44,7 @@ export default async function RootLayout({ children }) {
               <UserMenu id="nav-menu" side="left" label="Sections" name={<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>}>
                 {admin && <NavLink href="/portfolio">Overview</NavLink>}
                 {admin && <NavLink href="/accounts">Accounts</NavLink>}
+                {admin && <NavLink href="/styles">Styles</NavLink>}
                 <NavLink href="/review">Review</NavLink>
               </UserMenu>
             </div>

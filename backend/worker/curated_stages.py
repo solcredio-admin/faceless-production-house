@@ -390,6 +390,7 @@ def render_inputs(c, pid):
     style = style_registry.load(style_for(c, pid))
     broll = [{**b, "file": file_ref(c, pid, b["kind"])} for b in json.loads(latest(c, pid, "broll")[0].read_text())]
     return {"curated": True, "production_id": pid, "render": cfg, "brand": brand, "style_id": style["id"], "palette": style["palette"],
+            "style_def": {k: v for k, v in style.items() if k != "dir"},
             "fonts": style["fonts"], "board": board, "words": json.loads(latest(c, pid, "words")[0].read_text()),
             "source": file_ref(c, pid, "source"), "broll": broll}
 
@@ -397,7 +398,7 @@ def render_inputs(c, pid):
 def motion_plan(inputs):
     """The style's Blender layer for a talking head (the Mac renders it): hook headline above the face, count-ups and
     callouts below it, the style's transitions on cuts. Captions stay in the ASS layer."""
-    style = style_registry.load(inputs["style_id"])
+    style = inputs.get("style_def") or style_registry.load(inputs["style_id"])  # style_def: a style the Mac does not have in its own folder
     board, total = inputs["board"], inputs["board"]["duration_s"]
     starts, clock = [0.0], 0.0
     for a, b in board["segments"][:-1]:

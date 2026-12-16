@@ -9,7 +9,7 @@ import { NextResponse } from "next/server";
 
 const PUBLIC_HOST = process.env.PUBLIC_HOST || "review.solcredio.net";
 const OPEN = [/^\/login$/, /^\/api\/auth\/login$/, /^\/(privacy|terms)$/];
-const REVIEWER = [/^\/review(\/.*)?$/, /^\/api\/review\/[^/]+$/, /^\/media\/.+$/, /^\/account$/, /^\/api\/auth\/(logout|password)$/];
+const REVIEWER = [/^\/review(\/.*)?$/, /^\/api\/review\/[^/]+(\/(preflight|thumbnail))?$/, /^\/media\/.+$/, /^\/account$/, /^\/api\/auth\/(logout|password)$/];
 
 async function sessionUser(token) {
   try {

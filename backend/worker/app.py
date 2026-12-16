@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 import curated
 import curated_api
+import styles_api
 import curated_stages
 import handlers
 import remote
@@ -42,6 +43,9 @@ ENABLED = {k for group in KINDS for k in group.split("+")}
 if "ingest" not in ENABLED:
     KINDS["ingest+transcribe+detect+curated_storyboard"] = 1
     ENABLED |= {"ingest", "transcribe", "detect", "curated_storyboard"}
+if "style_reference" not in ENABLED:  # its own runner: a long download never delays videos
+    KINDS["style_reference"] = 1
+    ENABLED.add("style_reference")
 if "curated_storyboard" not in ENABLED:  # WORKER_KINDS may name ingest yet predate the server-side storyboard
     KINDS["curated_storyboard"] = 1
     ENABLED.add("curated_storyboard")
@@ -331,12 +335,12 @@ STAGES += [
 ]
 
 # Deterministic checks give the same answer on retry; don't burn CPU repeating them.
-MAX_ATTEMPTS = {"video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2}
+MAX_ATTEMPTS = {"style_reference": 1, "video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2}
 
-PRIORITY = {"watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"style_reference": 120, "watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
-JOB_TIMEOUT_S = {"ingest": 2400, "render": 3600, "publish": 3600}   # a 10 minute upload takes longer than the 30 minute default allows
+JOB_TIMEOUT_S = {"style_reference": 1800, "ingest": 2400, "render": 3600, "publish": 3600}   # a 10 minute upload takes longer than the 30 minute default allows
 
 
 # Self-healing: a dead production stage is reworked from the earliest stage that can change its outcome
@@ -571,6 +575,7 @@ def set_mac_render(b: MacRender):
             c.execute("UPDATE workers SET state='idle', current_job=NULL, heartbeat_at='epoch' WHERE host<>%s AND kind<>'archive'", (HOST,))
         return mac_state(c)
 app.include_router(curated_api.router(pool, auth))
+app.include_router(styles_api.router(pool, auth, lambda j: create_job(j), lambda **k: JobIn(**k)))
 
 
 class ReviewIn(BaseModel):

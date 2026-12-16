@@ -4,7 +4,7 @@ Only numbers leave this module: no frame, audio or on-screen words from the refe
 outside a temporary folder that is deleted when the command ends. Use it on your own files, or on videos you have
 the rights to.
 """
-import collections, csv, io, json, re, shutil, subprocess, sys, tempfile
+import collections, csv, io, json, os, re, shutil, subprocess, sys, tempfile
 from datetime import date, datetime
 from pathlib import Path
 
@@ -13,7 +13,7 @@ import numpy as np
 import style_registry
 
 ROOT = Path(__file__).resolve().parent.parent
-LOG = ROOT / "logs" / "reference-sources.log"  # gitignored
+LOG = Path(os.environ.get("REFERENCE_LOG") or ROOT / "logs" / "reference-sources.log")  # gitignored
 FPS = 15           # analysis frame rate
 W, H = 90, 160     # analysis frame size
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -25,8 +25,8 @@ def run(cmd, **kw):
 
 # ---------- source ----------
 
-def download(url, folder):
-    run(["yt-dlp", "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-part", "--max-filesize", "500M",
+def download(url, folder, extra=()):
+    run(["yt-dlp", "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-part", "--max-filesize", "500M", *extra,
          "-f", "bv*[height<=1920]+ba/b[height<=1920]/b", "-o", str(Path(folder) / "ref.%(ext)s"), "--", url])
     files = [p for p in Path(folder).iterdir() if p.is_file()]
     if len(files) != 1:
@@ -311,7 +311,7 @@ def analysis_md(source, a):
 
 
 def write_draft(style_id, source, a):
-    folder = style_registry.STYLES / style_id
+    folder = style_registry.write_dir() / style_id
     style = style_json(style_id, a)
     style_registry.validate(style, json.loads((style_registry.STYLES / "schema.json").read_text()))
     (folder / "motion").mkdir(parents=True)
@@ -344,7 +344,7 @@ def from_reference(ref, style_id, rights):
     style_id = style_id or f"ref-{datetime.now():%Y%m%d-%H%M%S}"
     if not ID.match(style_id):
         raise SystemExit("--id must be lowercase letters, digits and single hyphens")
-    if (style_registry.STYLES / style_id).exists():
+    if style_registry.folder_of(style_id).exists():
         raise SystemExit(f"styles/{style_id} already exists")
     if is_url and not rights:
         raise SystemExit("For a URL, add --i-have-rights to confirm you may analyse this video.")
@@ -364,7 +364,7 @@ def from_reference(ref, style_id, rights):
 
 
 def approve(style_id, tags):
-    folder = style_registry.STYLES / style_id
+    folder = style_registry.write_dir() / style_id
     if not ID.match(style_id) or not (folder / "DRAFT").is_file():
         raise SystemExit(f"styles/{style_id} is not a draft")
     if "TODO" in (folder / "SKILL.md").read_text():
@@ -372,9 +372,9 @@ def approve(style_id, tags):
     if not tags:
         raise SystemExit("--tags is needed: the storyboard stage finds styles by tag")
     style_registry.load(style_id, draft=True)
-    entries = [*style_registry.registry(), {"id": style_id, "tags": tags}]
+    entries = [*(style_registry.extra_registry() if style_registry.EXTRA else style_registry.registry()), {"id": style_id, "tags": tags}]
     lines = ",\n".join("    " + json.dumps(e) for e in entries)
-    (style_registry.STYLES / "registry.json").write_text('{\n  "styles": [\n' + lines + "\n  ]\n}\n")
+    (style_registry.write_dir() / "registry.json").write_text('{\n  "styles": [\n' + lines + "\n  ]\n}\n")
     (folder / "DRAFT").unlink()
 
 

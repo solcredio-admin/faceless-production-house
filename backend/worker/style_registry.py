@@ -10,6 +10,20 @@ from string import Template
 STYLES = Path(os.environ.get("STYLES_DIR") or next(
     (p / "styles" for p in Path(__file__).resolve().parents if (p / "styles" / "registry.json").is_file()), "styles"))
 
+# Styles made from a reference in the dashboard live on a persistent volume, so an image swap keeps them. Unset = repo only.
+EXTRA = Path(os.environ["STYLES_EXTRA_DIR"]) if os.environ.get("STYLES_EXTRA_DIR") else None
+
+
+def write_dir():
+    """Where drafts and approvals are written: the extra folder when there is one, else the repo's."""
+    return EXTRA or STYLES
+
+
+def folder_of(style_id):
+    """The repo's style folder, else the extra one. Callers pass ids already checked against the registry or the draft pattern."""
+    return STYLES / style_id if (STYLES / style_id).is_dir() or not EXTRA else EXTRA / style_id
+
+
 TYPES = {"object": dict, "array": list, "string": str, "number": (int, float), "integer": int}
 KEYWORDS = {"type", "enum", "pattern", "minimum", "maximum", "required", "properties", "additionalProperties", "items", "minItems"}
 
@@ -48,8 +62,14 @@ def validate(value, schema, at="style"):
             validate(v, schema.get("items", {}), f"{at}[{i}]")
 
 
+def extra_registry():
+    path = EXTRA / "registry.json" if EXTRA else None
+    return json.loads(path.read_text())["styles"] if path and path.is_file() else []
+
+
 def registry():
-    return json.loads((STYLES / "registry.json").read_text())["styles"]
+    base = json.loads((STYLES / "registry.json").read_text())["styles"]
+    return base + [s for s in extra_registry() if s["id"] not in {b["id"] for b in base}]
 
 
 def find(*tags):
@@ -60,7 +80,7 @@ def find(*tags):
 
 def load(style_id, draft=False):
     """A validated style.json plus 'dir', the style's folder. draft=True also reads an unapproved draft."""
-    folder = STYLES / style_id
+    folder = folder_of(style_id)
     is_draft = draft and re.fullmatch(r"[a-z0-9-]+", style_id) and (folder / "DRAFT").is_file()
     if not is_draft and style_id not in {s["id"] for s in registry()}:
         raise ValueError(f"unknown style {style_id!r}; registered: {find()}")
