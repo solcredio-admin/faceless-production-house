@@ -84,7 +84,7 @@ export default function Accounts({ initial, niches, styles, connected, error: fi
                     </span>
                     <span className="acc-actions">
                       {a.ready && a.platform !== "dryrun" && <button className="link" onClick={() => connect(a)}>{a.connected ? "Reconnect" : "Connect"}</button>}
-                      {a.platform === "youtube" && a.connected && (
+                      {["youtube", "tiktok", "instagram"].includes(a.platform) && a.connected && (
                         <label className="sr-label">Privacy
                           <select value={a.privacy || "private"} onChange={(e) => call(`/${a.id}`, "PATCH", { privacy: e.target.value })}>
                             <option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option>

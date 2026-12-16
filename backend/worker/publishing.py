@@ -10,6 +10,7 @@ independent so a TikTok outage can't block YouTube. 'dryrun' exercises the whole
 """
 import json, os, urllib.parse, urllib.request, subprocess
 from datetime import datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
@@ -198,6 +199,121 @@ class YouTube:
         return {"status": "processing"}
 
 
+TIKTOK_PRIVACY = {"private": "SELF_ONLY", "unlisted": "MUTUAL_FOLLOW_FRIENDS", "public": "PUBLIC_TO_EVERYONE"}
+CHUNK = 32 * 1024 * 1024   # TikTok wants 5 to 64 MB chunks (the last may be larger, up to 128 MB)
+
+
+def _refreshed(account, platform, url, refresh_form, due):
+    """A platform token from its secret file, renewed (and the file rewritten) when it is about to expire."""
+    import time
+    from accounts import app_keys, _write_secret
+    path = Path(f"{SECRETS}/{account['credential_ref']}.json")
+    keys = app_keys(platform)
+    if not (path.exists() and keys):
+        raise NotConfigured(f"missing {path} or {platform} app keys: connect this account on the Accounts page")
+    secret = json.loads(path.read_text())
+    if secret["expires_at"] - time.time() > due:
+        return secret
+    try:
+        new = refresh_form(keys, secret)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):
+            raise NotConfigured(f"{platform} sign-in for {account['credential_ref']} expired or was revoked: reconnect it on the Accounts page")
+        raise
+    secret = {**secret, **{k: new[k] for k in ("access_token", "refresh_token") if k in new}, "expires_at": time.time() + int(new.get("expires_in", 86400))}
+    _write_secret(path, secret)
+    return secret
+
+
+class TikTok:
+    """TikTok Content Posting API, Direct Post by file upload. Unaudited apps can only post privately (SELF_ONLY)."""
+    name = "tiktok"
+
+    def token(self, account):
+        def refresh(keys, secret):
+            body = urllib.parse.urlencode({"client_key": keys["client_id"], "client_secret": keys["client_secret"],
+                                           "grant_type": "refresh_token", "refresh_token": secret["refresh_token"]}).encode()
+            return _json(urllib.request.Request("https://open.tiktokapis.com/v2/oauth/token/", body))[0]
+        return _refreshed(account, "tiktok", None, refresh, 600)["access_token"]
+
+    def api(self, tok, path, body):
+        d, _ = _json(urllib.request.Request("https://open.tiktokapis.com/v2/post/publish/" + path, json.dumps(body).encode(),
+                                            {"Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8"}))
+        if (d.get("error") or {}).get("code", "ok") != "ok":
+            raise RuntimeError(f"TikTok refused it: {d['error'].get('code')} {d['error'].get('message', '')}"[:300])
+        return d.get("data", {})
+
+    def upload(self, video, meta, account, settings):
+        tok, size = self.token(account), video.stat().st_size
+        count = max(1, size // CHUNK)   # the last chunk takes the remainder
+        caption = (meta["title"] + " " + " ".join(meta.get("hashtags", [])))[:2200]
+        init = self.api(tok, "video/init/", {
+            "post_info": {"title": caption, "privacy_level": TIKTOK_PRIVACY.get(settings.get("privacy"), "SELF_ONLY"),
+                          "is_aigc": bool(meta.get("synthetic_media_disclosure"))},
+            "source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": min(CHUNK, size), "total_chunk_count": count}})
+        with video.open("rb") as f:
+            for i in range(count):
+                start = i * CHUNK
+                data = f.read(CHUNK if i < count - 1 else size - start)
+                req = urllib.request.Request(init["upload_url"], data, {"Content-Type": "video/mp4", "Content-Length": str(len(data)),
+                                                                        "Content-Range": f"bytes {start}-{start + len(data) - 1}/{size}"}, method="PUT")
+                _json(req, timeout=1800)
+        return {"external_id": init["publish_id"], "url": None, "status": "processing",
+                "sent": {"privacy": TIKTOK_PRIVACY.get(settings.get("privacy"), "SELF_ONLY"), "chunks": count}}
+
+    def verify(self, external_id, account):
+        d = self.api(self.token(account), "status/fetch/", {"publish_id": external_id})
+        st = d.get("status")
+        if st == "PUBLISH_COMPLETE":
+            return {"status": "published", "url": None}
+        if st == "FAILED":
+            return {"status": "failed", "reason": d.get("fail_reason") or "TikTok could not publish it"}
+        return {"status": "processing"}
+
+
+class Instagram:
+    """Instagram API with Instagram Login: a Reel uploaded in one resumable request, then published once Instagram has processed it.
+    Instagram has no private posts, so the account must be set to public on purpose."""
+    name = "instagram"
+
+    def login(self, account):
+        def refresh(keys, secret):
+            return _json(urllib.request.Request("https://graph.instagram.com/refresh_access_token?" + urllib.parse.urlencode(
+                {"grant_type": "ig_refresh_token", "access_token": secret["access_token"]})))[0]
+        secret = _refreshed(account, "instagram", None, refresh, 10 * 86400)
+        return secret["access_token"], secret["channel_id"]
+
+    def call(self, tok, path, form=None):
+        url = f"https://graph.instagram.com/v23.0/{path}"
+        req = urllib.request.Request(url, urllib.parse.urlencode(form).encode() if form else None, {"Authorization": f"Bearer {tok}"})
+        return _json(req)[0]
+
+    def upload(self, video, meta, account, settings):
+        if settings.get("privacy") != "public":
+            raise NotConfigured("Instagram has no private posts: set this account's privacy to Public on the Accounts page to publish")
+        tok, uid = self.login(account)
+        caption = "\n\n".join(x for x in (meta["title"], meta.get("description", ""), " ".join(meta.get("hashtags", []))) if x)[:2200]
+        box = self.call(tok, f"{uid}/media", {"media_type": "REELS", "upload_type": "resumable", "caption": caption, "share_to_feed": "true"})
+        with video.open("rb") as body:
+            req = urllib.request.Request(f"https://rupload.facebook.com/ig-api-upload/v23.0/{box['id']}", body,
+                                         {"Authorization": f"OAuth {tok}", "offset": "0", "file_size": str(video.stat().st_size)}, method="POST")
+            _json(req, timeout=1800)
+        return {"external_id": box["id"], "url": None, "status": "processing", "sent": {"privacy": "public"}}
+
+    def verify(self, external_id, account):
+        tok, uid = self.login(account)
+        st = self.call(tok, f"{external_id}?fields=status_code,status").get("status_code")
+        if st == "FINISHED":   # processed: publish it, once (a second try finds it PUBLISHED)
+            media = self.call(tok, f"{uid}/media_publish", {"creation_id": external_id})["id"]
+            link = self.call(tok, f"{media}?fields=permalink").get("permalink")
+            return {"status": "published", "url": link}
+        if st == "PUBLISHED":
+            return {"status": "published", "url": None}
+        if st in ("ERROR", "EXPIRED"):
+            return {"status": "failed", "reason": f"Instagram {st.lower()}: " + str(self.call(tok, f"{external_id}?fields=status").get("status", ""))[:200]}
+        return {"status": "processing"}
+
+
 class NotYetApproved:
     """TikTok / Instagram / Facebook: architecture ready, activation needs accounts + platform app approval."""
     def __init__(self, name, needs):
@@ -211,8 +327,7 @@ class NotYetApproved:
 
 ADAPTERS = {
     "dryrun": DryRun(), "youtube": YouTube(),
-    "tiktok": NotYetApproved("tiktok", "TikTok developer app with video.publish scope and a passed Content Posting API audit"),
-    "instagram": NotYetApproved("instagram", "Instagram professional account + Meta app review for instagram_business_content_publish"),
+    "tiktok": TikTok(), "instagram": Instagram(),
     "facebook": NotYetApproved("facebook", "Facebook Page + Meta app review for the Reels Publishing API"),
 }
 
