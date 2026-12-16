@@ -474,6 +474,21 @@ def captions(inputs, headline=True):
     return ass
 
 
+SFX_TRIM_DB = 4   # effects sit under a speaker who is already normalised to -14 LUFS
+
+
+def sfx_cues(inputs):
+    """Effects for a talking head, as [(kind, seconds)]: a hit on the headline, a whoosh into each new look, a pop on each
+    callout or count-up. Pure. Switched off by settings.render.sfx = false."""
+    if inputs["render"].get("sfx", True) is False or not (inputs.get("style_def") or inputs.get("style_id")):
+        return []
+    plan, total = motion_plan(inputs), inputs["board"]["duration_s"]
+    cues = [("sfx_hit", inputs["board"]["hook"]["start"])]
+    cues += [("sfx_whoosh", max(s["start"] - 0.15, 0)) for s in plan["scenes"][1:]]
+    cues += [("sfx_pop", x["start"]) for x in (*plan["counters"], *plan["callouts"])]
+    return [(k, round(t, 3)) for k, t in sorted(cues, key=lambda c: c[1]) if 0 <= t < total - 0.2][:80]
+
+
 def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
     """Cut the clean source to the kept segments, lay B-roll over it, burn the text. files: {"source", "broll<i>"}.
     overlay: folder of the Blender layer's transparent PNG frames, or None."""
@@ -508,7 +523,21 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
         graph.append(f"[{video}][{n + len(inputs['broll'])}:v]overlay=eof_action=pass:format=auto[motion]")
         video = "motion"
     graph.append(f"[{video}]ass=subs.ass{fonts},format=yuv420p[vout]")
-    graph.append("[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=192000,alimiter=limit=0.794:level=disabled,aresample=48000[aout]")
+    cues = sfx_cues(inputs)
+    if cues:  # the speaker as recorded, then the effects on top (synthesised here, nothing downloaded)
+        import sound
+        base = 1 + len(inputs["broll"]) + (1 if overlay else 0)
+        for kind in dict.fromkeys(k for k, _ in cues):
+            sound.synth(*sound.SFX[kind][:2], work / f"{kind}.wav")
+        mix = ["[voice]"]
+        graph.append("[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[voice]")
+        for i, (kind, at) in enumerate(cues):
+            cmd += ["-i", f"{kind}.wav"]
+            graph.append(f"[{base + i}:a]aformat=channel_layouts=stereo,volume={sound.SFX[kind][2] - SFX_TRIM_DB}dB,adelay={round(at * 1000)}:all=1[sfx{i}]")
+            mix.append(f"[sfx{i}]")
+        graph.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,aresample=192000,alimiter=limit=0.794:level=disabled,aresample=48000[aout]")
+    else:
+        graph.append("[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=192000,alimiter=limit=0.794:level=disabled,aresample=48000[aout]")
     out = work / "final.mp4"
     run(cmd + ["-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]", "-t", f"{total:.3f}", "-r", str(fps), *encoder_args,
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out.name], timeout=3600, cwd=work)

@@ -15,6 +15,7 @@ AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".ogg"}
 # (lavfi source, filters, gain in the mix)
 SFX = {
     "sfx_hit": ("aevalsrc=0.8*sin(2*PI*(110-90*t)*t)*exp(-8*t):d=0.5", "lowpass=f=900", -8),
+    "sfx_pop": ("aevalsrc=0.6*sin(2*PI*660*t)*exp(-30*t):d=0.2", "lowpass=f=3000", -12),
     "sfx_whoosh": ("anoisesrc=d=0.35:c=pink:a=0.7:r=48000", "highpass=f=500,lowpass=f=5000,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.15", -14),
 }
 CHORDS = [(220.0, 261.63, 329.63), (196.0, 246.94, 293.66), (174.61, 220.0, 261.63), (207.65, 261.63, 311.13)]

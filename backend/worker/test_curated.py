@@ -94,6 +94,17 @@ class Pure(unittest.TestCase):
             self.assertEqual(len(plan["text"][0]["words"]), 7)
             self.assertLess(plan["layout"]["hook_y"], 500)
 
+    def test_sound_effects_follow_the_edit(self):
+        said = words("We sold 40 units to Acme today. It was great.")
+        board = {"duration_s": 6.0, "segments": [[0, 3.0], [4.0, 7.0]], "hook": {"text": "We sold 40 units to Acme today.", "start": said[0]["s"]},
+                 "callouts": [{"text": "40", "start": 1.4}, {"text": "Acme", "start": 3.7}]}
+        inputs = {"style_id": "flat-2d", "board": board, "words": said, "render": {"width": 1080, "height": 1920}}
+        cues = stages.sfx_cues(inputs)
+        self.assertEqual(cues[0][0], "sfx_hit")
+        self.assertEqual(sorted(k for k, _ in cues), ["sfx_hit", "sfx_pop", "sfx_pop", "sfx_whoosh"])
+        self.assertTrue(all(0 <= t < 6.0 for _, t in cues))
+        self.assertEqual(stages.sfx_cues({**inputs, "render": {**inputs["render"], "sfx": False}}), [])
+
     def test_names_are_safe(self):
         self.assertEqual(curated.safe_name("../../etc/My Clip?.MP4"), "My Clip_.mp4")
 
@@ -521,6 +532,31 @@ class LongForm(unittest.TestCase):
             self.assertEqual((probe["streams"][0]["width"], probe["streams"][0]["height"]), (1920, 1080))
             corner = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(folder / "clean.mp4"), "-vf", "crop=4:4:0:540,format=gray", "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True).stdout
             self.assertLess(max(corner), 40)
+
+
+class SoundEffects(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_effects_are_in_the_render_and_can_be_switched_off(self):
+        import curated_stages
+        def loudness(path, start, length):
+            err = subprocess.run(["ffmpeg", "-nostats", "-ss", str(start), "-t", str(length), "-i", str(path), "-af", "astats=metadata=0", "-f", "null", "-"],
+                                 capture_output=True, text=True).stderr
+            return float(next(l for l in err.splitlines() if "RMS level dB" in l and "Overall" not in l).split()[-1]) if "RMS level dB" in err else -120.0
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=6", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                            "-t", "6", "-shortest", "-pix_fmt", "yuv420p", str(work / "source.mp4")], check=True)   # a silent speaker: any sound is an effect
+            said = words("We sold 40 units to Acme today. It was great.")
+            board = {"segments": [[0.0, 6.0]], "duration_s": 6.0, "caption_style": "plain", "emphasis": [], "callouts": [],
+                     "hook": {"text": "We sold.", "start": 0.5}}
+            inputs = {"style_id": "flat-2d", "render": {"width": 320, "height": 180, "fps": 30, "subtitle_margin_v": 20}, "palette": {"accent": "#38BDF8"},
+                      "brand": None, "fonts": {"display": "Anton"}, "words": said, "broll": [], "board": board}
+            enc = ["-c:v", "libx264", "-preset", "ultrafast"]
+            with_fx = curated_stages.compose(work, inputs, {"source": work / "source.mp4"}, enc)
+            self.assertGreater(loudness(with_fx, 0.5, 0.3), -60)          # the hit at the headline
+            (work / "final.mp4").rename(work / "fx.mp4")
+            off = curated_stages.compose(work, {**inputs, "render": {**inputs["render"], "sfx": False}}, {"source": work / "source.mp4"}, enc)
+            self.assertLess(loudness(off, 0.5, 0.3), -60)                 # switched off: silence
 
 
 class ManyCuts(unittest.TestCase):
