@@ -55,6 +55,11 @@ class Karaoke(unittest.TestCase):
         self.assertIn("Dialogue: 1,0:00:01.00,0:00:01.90,Sub", ass)
         self.assertIn("Dialogue: 0,0:00:01.00,0:00:01.90,Box", ass)   # one background box per line
 
+    def test_lines_never_overlap_or_move(self):  # overlap made libass push the text out of its box
+        ass = ass_subtitles([[("Hi.", 1.0, 1.2)], [("Bye.", 1.5, 2.0)]], {"accent": "#38bdf8"}, CFG)
+        self.assertIn("Dialogue: 1,0:00:01.00,0:00:01.50,Sub", ass)  # 0.8 s minimum yields to the next line
+        self.assertIn("{\\pos(540,1500)}", ass)
+
 
 class Stock(unittest.TestCase):
     def hit(self, i, w, h, dur=10):

@@ -386,21 +386,24 @@ def ass_subtitles(cues_words, brand, cfg, emphasis=()):
             "Style: Box,DejaVu Sans,10,&H60000000,&H60000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     lines = []
-    for cue in cues_words:
+    for i, cue in enumerate(cues_words):
         start, end = cue[0][1], max(cue[-1][2], cue[0][1] + 0.8)
+        # Never overlap the next line: libass stacks overlapping ones, pushing the text up and its box down for good.
+        if i + 1 < len(cues_words):
+            end = min(end, cues_words[i + 1][0][1])
         text = " ".join(w for w, _, _ in cue)
         bw, bh = int(len(text) * SUB_SIZE * 0.53) + 48, int(SUB_SIZE * 1.5)  # DejaVu Sans Bold averages ~0.53 em per char
         x0, y0, r = (W - bw) // 2, H - mv - bh + 12, 22
         box = (f"{{\\p1}}m {x0 + r} {y0} l {x0 + bw - r} {y0} b {x0 + bw} {y0} {x0 + bw} {y0} {x0 + bw} {y0 + r} "
                f"l {x0 + bw} {y0 + bh - r} b {x0 + bw} {y0 + bh} {x0 + bw} {y0 + bh} {x0 + bw - r} {y0 + bh} "
                f"l {x0 + r} {y0 + bh} b {x0} {y0 + bh} {x0} {y0 + bh} {x0} {y0 + bh - r} l {x0} {y0 + r} b {x0} {y0} {x0} {y0} {x0 + r} {y0}{{\\p0}}")
-        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Box,,0,0,0,,{box}")
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Box,,0,0,0,,{{\\pos(0,0)}}{box}")
         # \kf runs from the line start, so each word lasts until the next word begins (pauses included).
         nxt = [x[1] for x in cue[1:]] + [cue[-1][2]]
         big = lambda s: r"\fscx118\fscy118" if s in emphasis else r"\fscx100\fscy100" if emphasis else ""
         clean = lambda w: re.sub(r'[{}]', '', re.sub('[\u2014\u2013]', ', ', w))
         parts = [f"{{\\kf{max(1, int(round((n - s) * 100)))}{big(s)}}}{clean(w)}" for (w, s, _), n in zip(cue, nxt)]
-        lines.append(f"Dialogue: 1,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{' '.join(parts)}")
+        lines.append(f"Dialogue: 1,{ass_time(start)},{ass_time(end)},Sub,,0,0,0,,{{\\pos({W // 2},{H - mv})}}{' '.join(parts)}")
     return head + "\n".join(lines) + "\n"
 
 
