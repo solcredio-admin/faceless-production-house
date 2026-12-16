@@ -41,6 +41,12 @@ class Pure(unittest.TestCase):
         return {"keep": [{"first": 2, "last": 11}], "hook": {"first": 9, "last": 11}, "emphasis": [4], "callouts": [{"first": 4, "last": 4}],
                 "caption_style": "karaoke", "broll": [], **change}
 
+    def test_review_stamps_point_at_the_spoken_word(self):
+        w = [{"w": f"w{i}", "s": float(i), "e": i + 0.9} for i in range(20)]
+        segs = [[0.0, 2.0], [10.0, 14.0]]   # rendered 0 to 2 s is source 0 to 2 s; rendered 2 to 6 s is source 10 to 14 s
+        out = stages.locate_stamps("slow [0:01] and cut [0:03] here [9:00]", segs, w)
+        self.assertEqual(out, 'slow [0:01, source word 1 "w1" at 1.0s] and cut [0:03, source word 11 "w11" at 11.0s] here [9:00]')
+
     def test_claude_can_only_point_at_the_speakers_words(self):
         stages.check(self.reply(), self.W)
         for bad in ({"hook": {"first": 9, "last": 10}},                      # not a whole sentence

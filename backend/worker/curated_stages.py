@@ -149,6 +149,21 @@ def schema():
     return json.loads((REPO / "schemas" / "curated.schema.json").read_text())
 
 
+def locate_stamps(note, segments, words):
+    """Turn a reviewer's [m:ss] stamps (time in the rendered video) into the spoken word they point at, so the note
+    can be acted on in the transcript. Pure. A stamp past the end of the video is left as written."""
+    def spot(m):
+        t, clock = int(m[1]) * 60 + int(m[2]), 0.0
+        for a, b in segments:
+            if t < clock + (b - a):
+                src = a + t - clock
+                i = min(range(len(words)), key=lambda k: abs(words[k]["s"] - src))
+                return f'{m[0][:-1]}, source word {i} "{words[i]["w"]}" at {words[i]["s"]:.1f}s]'
+            clock += b - a
+        return m[0]
+    return re.sub(r"\[(\d+):(\d{2})\]", spot, note)
+
+
 def storyboard_request(c, pid, previous_error=None):
     """Text only: words and timings. No frames or audio ever leave the machine."""
     words = json.loads(latest(c, pid, "transcript")[0].read_text())["words"]
@@ -158,7 +173,10 @@ def storyboard_request(c, pid, previous_error=None):
     payload = {"words": [[i, w["w"], round(w["s"], 2), round(w["e"], 2)] for i, w in enumerate(words)], **found, "style": style,
                "aspect": "16:9" if format_of(c, pid) == LONG else "9:16", "max_broll": max_broll(format_of(c, pid))}
     if note and note[0]:
-        payload["owner_note"] = note[0]
+        try:  # the previous cut's clock is what the reviewer watched; if it can't be read the note goes as written
+            payload["owner_note"] = locate_stamps(note[0], json.loads(latest(c, pid, "storyboard")[0].read_text())["segments"], words)
+        except (RuntimeError, KeyError, ValueError):
+            payload["owner_note"] = note[0]
     if previous_error:
         payload["previous_reply_rejected"] = previous_error[:500]
     system = (REPO / "prompts" / "storyboard.md").read_text().split(MARKER, 1)[1].strip()
