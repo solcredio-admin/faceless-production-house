@@ -27,6 +27,17 @@ class ApproveIn(BaseModel):
     actor: str = Field(min_length=1, max_length=100)
 
 
+def probe_duration(url):
+    """Length of the video in seconds, before anything is downloaded."""
+    import subprocess
+    out = subprocess.run(["yt-dlp", "--ignore-config", "--no-cache-dir", "--no-playlist", "--skip-download", "--print", "%(duration)s", "--", url],
+                         capture_output=True, text=True, timeout=120)
+    try:
+        return float(out.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise RuntimeError("could not read the video: " + (out.stderr.strip()[-250:] or "no details"))
+
+
 def run_reference(payload):
     """Job handler. The download happens here; the video is only ever decoded in the sandbox (no network, no database),
     and only the numbers come back. Rights were confirmed when it was requested. Raises RuntimeError with the reason."""
@@ -37,6 +48,9 @@ def run_reference(payload):
     style_id, url = payload["style_id"], payload["url"]
     if not ID.match(style_id) or style_registry.folder_of(style_id).exists():
         raise RuntimeError(f"{style_id} already exists or is not a valid id")
+    length = probe_duration(url)
+    if length > sandbox.MAX_REFERENCE_S:
+        raise RuntimeError(f"the video is {length:.0f} s long; the limit is {sandbox.MAX_REFERENCE_S} s")
     folder = sandbox.DIR / style_id
     folder.mkdir(parents=True)
     try:

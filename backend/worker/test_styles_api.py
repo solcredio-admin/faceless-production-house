@@ -40,7 +40,7 @@ class StylesFromReference(unittest.TestCase):
             out = Path(folder) / "ref.mp4"
             out.write_bytes(b"not a real video")
             return out
-        with mock.patch.object(sfr, "download", fake_download), \
+        with mock.patch.object(styles_api, "probe_duration", lambda url: 30.0), mock.patch.object(sfr, "download", fake_download), \
                 mock.patch.object(sandbox, "call", lambda folder, n, op: {"analysis": json.loads(json.dumps(analysis))}):
             return styles_api.run_reference({"url": "https://example.com/v", "style_id": "ref-20261216-101010"})
 
@@ -59,6 +59,12 @@ class StylesFromReference(unittest.TestCase):
         self.assertEqual((style_registry.STYLES / "registry.json").read_text(), before)
         self.assertNotIn("TODO", (self.extra / "ref-20261216-101010" / "SKILL.md").read_text())
         self.assertEqual(styles_api.drafts(), [])
+
+    def test_too_long_is_refused_before_downloading(self):
+        with mock.patch.object(styles_api, "probe_duration", lambda url: 140.0 + sandbox.MAX_REFERENCE_S), \
+                mock.patch.object(sfr, "download", side_effect=AssertionError("must not download")):
+            with self.assertRaisesRegex(RuntimeError, "limit is"):
+                styles_api.run_reference({"url": "https://example.com/v", "style_id": "ref-20261216-101011"})
 
     def test_bad_inputs_are_refused(self):
         self.run_job()

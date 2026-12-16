@@ -60,7 +60,7 @@ export default function StyleFromLink({ drafts, jobs }) {
   return (
     <>
       <form className="panel" onSubmit={start}>
-        <label className="field">Video link (public, up to 2 minutes)
+        <label className="field">Video link (public, up to 2.5 minutes)
           <input type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
         </label>
         <label className="field"><span><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} /> I may analyse this video. Only measurements are kept, never its footage, words or faces.</span></label>

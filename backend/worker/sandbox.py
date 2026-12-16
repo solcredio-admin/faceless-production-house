@@ -58,7 +58,7 @@ def ingest(folder, max_seconds, landscape=False):
     return {"duration_s": round(duration, 3), "source_width": width, "source_height": height, "silences": silences}
 
 
-MAX_REFERENCE_S = 120   # the analysis holds every frame in memory: 120 s fits the 2 GB limit with room to spare
+MAX_REFERENCE_S = 150   # the analysis holds every frame in memory (about 3 MB per second); sized for the sandbox's 2 GB limit
 CONTAINERS = {"mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"}   # formats that never name a second file
 
 
