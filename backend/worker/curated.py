@@ -335,6 +335,10 @@ def check_style(style):
         raise Refused(f"unknown style {style!r}")
 
 
+# Owner's two favourites first; each new channel takes the least-used voice so channels sound different.
+VOICES = ("am_michael", "af_heart", "am_adam", "bm_george", "bm_lewis", "af_bella", "bf_emma")
+
+
 def create_niche(c, name, description, default_style, language, actor):
     name, slug = " ".join(name.split()), slugify(name)
     check_style(default_style)
@@ -348,10 +352,12 @@ def create_niche(c, name, description, default_style, language, actor):
     p = style_registry.load(default_style)["palette"]
     strategy = {"style": default_style, "timezone": "Asia/Manila", "publish_times": ["09:00", "12:00", "15:00", "18:00", "21:00"],
                 "brand": {"bg1": p["bg"], "bg2": p["secondary"], "text": p["text"], "accent": p["accent"]}}
+    used = [r[0] for r in c.execute("SELECT voice_profile->>'voice' FROM channels").fetchall()]
+    voice = min(VOICES, key=used.count)
     # No research sources, so the automatic pipeline leaves a manual niche alone: it only gets curated uploads.
     c.execute("INSERT INTO channels (id, name, niche, status, strategy, voice_profile, slug, description, language) "
               "VALUES (%s,%s,%s,'active',%s,%s,%s,%s,%s)",
-              (cid, name, slug, Jsonb(strategy), Jsonb({"engine": "kokoro", "speed": 1.0, "voice": "am_michael"}), slug, description, language))
+              (cid, name, slug, Jsonb(strategy), Jsonb({"engine": "kokoro", "speed": 1.0, "voice": voice}), slug, description, language))
     event(c, actor, "niche", cid, "niche_created", {"name": name, "slug": slug})
     return {"id": cid, "slug": slug}
 
