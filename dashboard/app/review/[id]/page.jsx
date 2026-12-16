@@ -5,6 +5,7 @@ import { currentUser, isPublicHost } from "../../../lib/session";
 import MetadataEdit from "./MetadataEdit";
 import Player from "./Player";
 import ReviewForm from "./ReviewForm";
+import AutoRefresh from "./AutoRefresh";
 import ThumbPick from "./ThumbPick";
 import TimelineEditor from "./TimelineEditor";
 
@@ -31,6 +32,7 @@ export default async function ReviewPage({ params, searchParams }) {
   const curated = p.source !== "auto";
   const canEdit = curated && p.status === "awaiting_review" && (await currentUser())?.role === "admin" && !(await isPublicHost());
   const qa = p.qa?.checks || {};
+  const working = !["awaiting_review", "approved", "scheduled", "published", "rejected", "failed"].includes(p.status);
   // The cut editor: curated uploads only, admin only. Boards made before it existed have no reply to start from.
   const ed = canEdit ? await worker(`/productions/${encodeURIComponent(id)}/editor`).catch(() => null) : null;
 
@@ -42,6 +44,18 @@ export default async function ReviewPage({ params, searchParams }) {
         <p className="lede">{p.channel} · {p.id} · {STATUS_LABELS[p.status] || p.status}</p>
         {curated && <p><span className="status s-hold">Curated</span> {p.source === "script" ? "Script is human-supplied" : "Your own recording"}{p.upload_name ? `: ${p.upload_name}` : ""}</p>}
       </header>
+
+      <AutoRefresh active={working} />
+      {p.log?.length > 0 && (
+        <details className="panel" open={working}>
+          <summary><strong>Edit log</strong>{working ? ` (live: ${STATUS_LABELS[p.status] || p.status})` : ""}</summary>
+          <ul className="plain small">
+            {p.log.map((l, i) => (
+              <li key={i}>{new Date(l.at).toLocaleTimeString()} {STATUS_LABELS[l.action] || l.action.replaceAll("_", " ")}{l.actor && l.actor !== "pipeline" ? ` (${l.actor})` : ""}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {p.qa?.checks?.warnings?.length > 0 && (
         <section className="panel">

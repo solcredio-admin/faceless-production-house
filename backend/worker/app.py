@@ -1080,6 +1080,7 @@ def production_detail(pid: str):
         bot_fb = c.execute("SELECT decision, confidence, reasons, notes, model, created_at FROM bot_reviews "
                            "WHERE production_id=%s ORDER BY created_at", (pid,)).fetchall()
         tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
+        log = c.execute("SELECT at, actor, action FROM events WHERE entity='production' AND entity_id=%s ORDER BY id DESC LIMIT 40", (pid,)).fetchall()
         credits = c.execute("SELECT a.provider, a.attribution, a.url, a.license FROM assets a JOIN production_assets pa ON pa.asset_id=a.id "
                             "WHERE pa.production_id=%s ORDER BY a.id", (pid,)).fetchall()
     sheet = json.loads(read("factsheet") or "{}")
@@ -1092,6 +1093,7 @@ def production_detail(pid: str):
         "feedback": [dict(zip(["decision", "reasons", "notes", "reviewer", "created_at"], f)) for f in fb],
         "bot_reviews": [dict(zip(["decision", "confidence", "reasons", "notes", "model", "created_at"], f)) for f in bot_fb],
         "credits": [dict(zip(["provider", "attribution", "url", "license"], r)) for r in credits],
+        "log": [dict(zip(["at", "actor", "action"], r)) for r in log],
         "tags": {"good": sorted(k for k, v in tags.items() if v.get("positive")), "bad": sorted(k for k, v in tags.items() if not v.get("positive"))},
     })
     return d
