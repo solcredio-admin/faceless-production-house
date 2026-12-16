@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 const TOOLS = [
@@ -27,6 +27,30 @@ export default function TimelineEditor({ id, ed }) {
   const [tool, setTool] = useState("cut");
   const [fixes, setFixes] = useState({});   // word index -> corrected text
   const [state, setState] = useState({ busy: false, error: null, done: false });
+  const strip = useRef(null);
+  const [drag, setDrag] = useState(null);   // {run, side, base}: dragging a clip edge, from the kept words at drag start
+  const total = ed.words.at(-1)?.[3] || 1;
+  const runs = useMemo(() => {
+    const out = [];
+    for (const i of [...kept].sort((a, b) => a - b)) (out.at(-1)?.last === i - 1 ? (out.at(-1).last = i) : out.push({ first: i, last: i }));
+    return out.map((r) => ({ ...r, start: ed.words[r.first][2], end: ed.words[r.last][3] }));
+  }, [kept, ed]);
+  // Dragging an edge snaps to the nearest word and never crosses the neighbouring clip.
+  function move(e) {
+    if (!drag) return;
+    const box = strip.current.getBoundingClientRect();
+    const t = Math.min(Math.max((e.clientX - box.left) / box.width, 0), 1) * total;
+    const near = (pick) => ed.words.reduce((best, w) => (Math.abs(w[pick] - t) < Math.abs(ed.words[best][pick] - t) ? w[0] : best), 0);
+    const { first, last, prev, next } = drag.run, next_ = new Set(drag.base);
+    if (drag.side === "left") {
+      const to = Math.min(Math.max(near(2), prev + 1), last);
+      for (let i = Math.min(first, to); i < Math.max(first, to); i++) to > first ? next_.delete(i) : next_.add(i);
+    } else {
+      const to = Math.max(Math.min(near(3), next - 1), first);
+      for (let i = Math.min(last, to) + 1; i <= Math.max(last, to); i++) to > last ? next_.add(i) : next_.delete(i);
+    }
+    setKept(next_);
+  }
   const okCallout = useMemo(() => new Set(ed.callout_ok), [ed]);
   const inCallout = (i) => callouts.some((c) => i >= c.first && i <= c.last);
   const inHook = (i) => i >= hook.first && i <= hook.last;
@@ -80,6 +104,19 @@ export default function TimelineEditor({ id, ed }) {
         ))}
       </div>
       <p className="note">{HELP[tool]}</p>
+      <div className="strip" ref={strip} aria-hidden="true" onPointerMove={move} onPointerUp={() => setDrag(null)} onPointerLeave={() => setDrag(null)}>
+        {runs.map((r, n) => {
+          const run = { ...r, prev: runs[n - 1] ? runs[n - 1].last : -1, next: runs[n + 1] ? runs[n + 1].first : ed.words.length };
+          const grab = (side) => (e) => { e.currentTarget.setPointerCapture?.(e.pointerId); setDrag({ run, side, base: new Set(kept) }); };
+          return (
+            <div key={r.first} className="clip" style={{ left: `${(r.start / total) * 100}%`, width: `${((r.end - r.start) / total) * 100}%` }}>
+              <span className="edge l" onPointerDown={grab("left")} />
+              <span className="edge r" onPointerDown={grab("right")} />
+            </div>
+          );
+        })}
+      </div>
+      <p className="note">Drag a clip's edges to trim it. Edges snap to words.</p>
       <p className="tw-words" aria-label="Transcript">
         {ed.words.map(([i, w]) => <button type="button" key={i} className={cls(i)} onClick={() => click(i)}>{fixes[i] ?? w}</button>)}
       </p>

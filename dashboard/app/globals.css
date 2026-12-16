@@ -694,3 +694,7 @@ body:has(.hero .world) .foot a:hover { opacity: 1; text-decoration: underline; }
 .tw.hook { background: rgba(255, 200, 0, .25); }
 .broll-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .broll-row input { flex: 1; }
+.strip { position: relative; height: 34px; margin: 10px 0 2px; background: rgba(128,128,128,.15); border-radius: 6px; touch-action: none; user-select: none; }
+.strip .clip { position: absolute; top: 4px; bottom: 4px; background: rgba(60,140,255,.55); border-radius: 4px; min-width: 4px; }
+.strip .edge { position: absolute; top: -2px; bottom: -2px; width: 8px; background: rgba(60,140,255,1); cursor: ew-resize; border-radius: 3px; }
+.strip .edge.l { left: -3px; } .strip .edge.r { right: -3px; }
