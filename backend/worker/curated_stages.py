@@ -321,7 +321,20 @@ def editor_state(c, pid):
             "sentences": sentence_spans(words), "callout_ok": [i for i in range(len(words)) if names_and_numbers(words)(i)]}
 
 
-def edit_storyboard(c, pid, reply, actor):
+def fix_words(words, fixes):
+    """A copy of the transcript words with a person's typo fixes applied. Pure. Only the text changes, never the count or timing."""
+    if len(fixes) > 60:
+        raise ValueError("too many word fixes at once")
+    out = [dict(w) for w in words]
+    for k, text in fixes.items():
+        i, text = int(k), no_dashes(" ".join(text.split()))
+        if not 0 <= i < len(out) or not 1 <= len(text) <= 40 or re.search("[<>]", text):
+            raise ValueError(f"word {k} cannot be changed to {text!r}: use 1 to 40 characters without < or >")
+        out[i]["w"] = text
+    return out
+
+
+def edit_storyboard(c, pid, reply, actor, fixes=None):
     """Apply a person's edit: validated like Claude's reply, saved as new artifact versions (nothing is overwritten),
     then the normal pipeline re-renders it. Refused unless the video is waiting for review and nothing is running."""
     row = c.execute("SELECT status, source FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()
@@ -329,8 +342,13 @@ def edit_storyboard(c, pid, reply, actor):
         raise ValueError("only a curated video that is waiting for review can be edited")
     if c.execute("SELECT 1 FROM jobs WHERE payload->>'production_id'=%s AND status='running'", (pid,)).fetchone():
         raise ValueError("a job is running for this video; try again shortly")
+    if fixes:  # a new transcript version: the old one stays, and later edits start from the fixed words
+        path, meta = latest(c, pid, "transcript")
+        t = json.loads(path.read_text())
+        t["words"] = fix_words(t["words"], fixes)
+        save_artifact(c, pid, "transcript", "subtitles/transcript-v{v}.json", t, meta)
     result = apply_storyboard(c, pid, json.dumps(reply), by=actor)
-    event(c, actor, "production", pid, "curated_timeline_edit", {**info(c, pid), "actor": actor, "keep": len(reply["keep"])})
+    event(c, actor, "production", pid, "curated_timeline_edit", {**info(c, pid), "actor": actor, "keep": len(reply["keep"]), "fixes": len(fixes or {})})
     return result
 
 

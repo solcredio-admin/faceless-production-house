@@ -48,6 +48,15 @@ class Pure(unittest.TestCase):
         out = stages.locate_stamps("slow [0:01] and cut [0:03] here [9:00]", segs, w)
         self.assertEqual(out, 'slow [0:01, source word 1 "w1" at 1.0s] and cut [0:03, source word 11 "w11" at 11.0s] here [9:00]')
 
+    def test_word_fixes_change_text_only(self):
+        fixed = stages.fix_words(self.W, {"4": "forty", "5": "units \u2014 sold"})
+        self.assertEqual((fixed[4]["w"], fixed[5]["w"]), ("forty", "units, sold"))
+        self.assertEqual([(w["s"], w["e"]) for w in fixed], [(w["s"], w["e"]) for w in self.W])
+        self.assertEqual(self.W[4]["w"], "40")  # the original list is untouched
+        for bad in ({"99": "x"}, {"1": ""}, {"1": "<b>"}):
+            with self.assertRaises(ValueError):
+                stages.fix_words(self.W, bad)
+
     def test_claude_can_only_point_at_the_speakers_words(self):
         stages.check(self.reply(), self.W)
         for bad in ({"hook": {"first": 9, "last": 10}},                      # not a whole sentence
@@ -379,8 +388,9 @@ class EndToEnd(unittest.TestCase):
             self.call(stages.edit_storyboard, pid, {**reply, "keep": [{"first": 0, "last": 9999}]}, "owner")
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review")
         app.set_mac_render(app.MacRender(enabled=False, actor="owner"))
-        self.call(stages.edit_storyboard, pid, reply, "owner")
+        self.call(stages.edit_storyboard, pid, reply, "owner", {"0": "Todays"})
         self.drain()
+        self.assertEqual(self.call(stages.editor_state, pid)["words"][0][1], "Todays")
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review",
                          self.one("SELECT string_agg(error, '; ') FROM jobs WHERE status='dead'"))
         self.assertEqual(self.one("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='storyboard'", pid), 2)

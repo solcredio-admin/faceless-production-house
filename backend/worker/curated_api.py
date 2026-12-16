@@ -45,6 +45,7 @@ class NichePatch(BaseModel):
 
 class EditIn(BaseModel):
     reply: dict   # same shape as schemas/curated.schema.json; validated by curated_stages.check
+    fixes: dict[str, str] = Field(default_factory=dict)   # word index -> corrected text (typos only)
     actor: str = Field(min_length=1, max_length=100)
 
 
@@ -116,7 +117,7 @@ def router(pool, auth):
     @api.post("/productions/{pid}/edit")
     def edit(pid: str, b: EditIn):
         try:
-            return call(lambda c: curated_stages.edit_storyboard(c, pid, b.reply, b.actor))
+            return call(lambda c: curated_stages.edit_storyboard(c, pid, b.reply, b.actor, b.fixes))
         except (KeyError, TypeError) as e:
             raise HTTPException(422, f"{type(e).__name__}: {e}")
 

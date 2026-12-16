@@ -10,6 +10,7 @@ const HELP = {
   emphasis: "Click a kept word to stress it.",
   callout: "Click a number or name to show it as an on-screen callout.",
   hook: "Click any word to make its whole sentence the headline.",
+  fix: "Click a word to correct a typo in the captions. Only the text changes, never the timing.",
 };
 
 // The timeline of an upload: every spoken word, with what the editor does to it. Saving sends the same kind of reply
@@ -24,6 +25,7 @@ export default function TimelineEditor({ id, ed }) {
   const [style, setStyle] = useState(r.caption_style);
   const [broll, setBroll] = useState(r.broll);
   const [tool, setTool] = useState("cut");
+  const [fixes, setFixes] = useState({});   // word index -> corrected text
   const [state, setState] = useState({ busy: false, error: null, done: false });
   const okCallout = useMemo(() => new Set(ed.callout_ok), [ed]);
   const inCallout = (i) => callouts.some((c) => i >= c.first && i <= c.last);
@@ -31,7 +33,11 @@ export default function TimelineEditor({ id, ed }) {
   const flip = (set, i) => { const n = new Set(set); n.has(i) ? n.delete(i) : n.add(i); return n; };
 
   function click(i) {
-    if (tool === "cut") setKept((k) => flip(k, i));
+    if (tool === "fix") {
+      const now = fixes[i] ?? ed.words[i][1];
+      const text = window.prompt("Correct this word", now);
+      if (text && text.trim()) setFixes((f) => ({ ...f, [i]: text.trim() }));
+    } else if (tool === "cut") setKept((k) => flip(k, i));
     else if (!kept.has(i)) return;
     else if (tool === "emphasis") setEmph((e) => flip(e, i));
     else if (tool === "callout") {
@@ -56,7 +62,7 @@ export default function TimelineEditor({ id, ed }) {
 
   async function save() {
     setState({ busy: true, error: null, done: false });
-    const res = await fetch(`/api/review/${id}/edit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reply: build() }) });
+    const res = await fetch(`/api/review/${id}/edit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reply: build(), fixes }) });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) return setState({ busy: false, error: body.error || "Couldn't save the edit.", done: false });
     setState({ busy: false, error: null, done: true });
@@ -75,7 +81,7 @@ export default function TimelineEditor({ id, ed }) {
       </div>
       <p className="note">{HELP[tool]}</p>
       <p className="tw-words" aria-label="Transcript">
-        {ed.words.map(([i, w]) => <button type="button" key={i} className={cls(i)} onClick={() => click(i)}>{w}</button>)}
+        {ed.words.map(([i, w]) => <button type="button" key={i} className={cls(i)} onClick={() => click(i)}>{fixes[i] ?? w}</button>)}
       </p>
       <p className="note">{kept.size} of {ed.words.length} words kept. Cut words show struck through.</p>
       <div className="chips" role="radiogroup" aria-label="Caption style">

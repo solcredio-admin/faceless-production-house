@@ -6,10 +6,10 @@ export async function POST(request, { params }) {
   const user = userFromRequest(request);
   if (user?.role !== "admin" || !sameOrigin(request)) return Response.json({ error: "Not allowed." }, { status: 403 });
   const { id } = await params;
-  const { reply } = await request.json().catch(() => ({}));
+  const { reply, fixes } = await request.json().catch(() => ({}));
   try {
     return Response.json(await worker(`/productions/${encodeURIComponent(id)}/edit`, {
-      method: "POST", body: JSON.stringify({ reply, actor: user.username }),
+      method: "POST", body: JSON.stringify({ reply, fixes: fixes || {}, actor: user.username }),
     }));
   } catch (e) {
     return Response.json({ error: e.message }, { status: e.status || 502 });
