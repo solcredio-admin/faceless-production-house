@@ -8,7 +8,7 @@ import hmac, json, logging, multiprocessing as mp, os, socket, threading, time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
@@ -908,6 +908,38 @@ def reopen_for_manual_review(pid: str, r: ManualReviewIn):
             raise HTTPException(409, "only bot-rejected videos can be reopened for manual review")
         event(c, r.actor, "production", pid, "manual_review_reopened")
     return {"production_id": pid, "status": "awaiting_review"}
+
+
+@app.get("/productions/{pid}/frames", dependencies=[Depends(auth)])
+def thumbnail_frames(pid: str, n: int = 6):
+    import render
+    with pool.connection() as c:
+        row = c.execute("SELECT status FROM productions WHERE id=%s", (pid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "no such production")
+        if row[0] != "awaiting_review":
+            raise HTTPException(409, "the thumbnail can be changed while the video waits for review")
+        return {"frames": render.frame_candidates(c, pid, max(2, min(n, 12)))}
+
+
+@app.put("/productions/{pid}/thumbnail-upload", dependencies=[Depends(auth)])
+async def upload_thumbnail(pid: str, actor: str, request: Request):
+    import render
+    if int(request.headers.get("content-length") or 0) > 2 * 1024 * 1024 + 1024:
+        raise HTTPException(413, "the picture is over 2 MB")
+    data = await request.body()
+    with pool.connection() as c:
+        row = c.execute("SELECT status FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "no such production")
+        if row[0] != "awaiting_review":
+            raise HTTPException(409, "the thumbnail can be changed while the video waits for review")
+        try:
+            version = render.save_custom_thumbnail(c, pid, data)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        event(c, actor[:100], "production", pid, "thumbnail_uploaded", {"bytes": len(data)})
+    return {"production_id": pid, "version": version}
 
 
 @app.get("/productions/{pid}/preflight", dependencies=[Depends(auth)])

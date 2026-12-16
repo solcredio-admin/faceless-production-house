@@ -403,6 +403,18 @@ class EndToEnd(unittest.TestCase):
         with self.assertRaises(app.HTTPException):
             app.pick_thumbnail(pid, app.ThumbIn(at_s=3000, actor="owner"))
 
+        # thumbnail candidates and a custom picture: bad files are refused, a PNG becomes the newest thumbnail version
+        frames = app.thumbnail_frames(pid, 4)["frames"]
+        self.assertEqual(len(frames), 4)
+        self.assertTrue(frames[0]["data"].startswith("data:image/jpeg;base64,"))
+        png = bytes.fromhex("89504e470d0a1a0a") + b"\0" * 20
+        for bad in (b"GIF89a....", png + b"\0" * (2 * 1024 * 1024)):
+            with self.assertRaises(ValueError):
+                self.call(render.save_custom_thumbnail, pid, bad)
+        v = self.call(render.save_custom_thumbnail, pid, png)
+        self.assertEqual(self.one("SELECT max(version) FROM artifacts WHERE production_id=%s AND kind='thumbnail'", pid), v)
+        self.assertTrue(self.one("SELECT meta->>'custom' FROM artifacts WHERE production_id=%s AND kind='thumbnail' AND version=%s", pid, v))
+
         # pre-flight: the next channel slot, and what is wrong with a time that is already past
         plan = app.preflight(pid, datetime(2020, 1, 1, tzinfo=timezone.utc))
         self.assertTrue(plan["next_slot"])

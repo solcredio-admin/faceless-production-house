@@ -72,7 +72,7 @@ export default async function ReviewPage({ params, searchParams }) {
             <p className="note">No render yet.</p>
           )}
           {p.thumbnail && <p><a href={`/media/${p.id}/${p.thumbnail}`}><img className="thumb" src={`/media/${p.id}/${p.thumbnail}`} alt="Thumbnail that will be sent with the upload" /></a></p>}
-          {p.status === "awaiting_review" && p.video && <ThumbPick id={p.id} />}
+          {p.status === "awaiting_review" && p.video && <ThumbPick id={p.id} canUpload={(await currentUser())?.role === "admin" && !(await isPublicHost())} />}
           {p.status === "awaiting_review" && <p className="note">Playback from TrueNAS was verified before this video entered the queue.</p>}
         </section>
 

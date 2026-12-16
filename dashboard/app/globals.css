@@ -698,3 +698,7 @@ body:has(.hero .world) .foot a:hover { opacity: 1; text-decoration: underline; }
 .strip .clip { position: absolute; top: 4px; bottom: 4px; background: rgba(60,140,255,.55); border-radius: 4px; min-width: 4px; }
 .strip .edge { position: absolute; top: -2px; bottom: -2px; width: 8px; background: rgba(60,140,255,1); cursor: ew-resize; border-radius: 3px; }
 .strip .edge.l { left: -3px; } .strip .edge.r { right: -3px; }
+.frame-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; margin: 8px 0; }
+.frame { padding: 0; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; overflow: hidden; }
+.frame:hover, .frame:focus-visible { border-color: currentColor; }
+.frame img { width: 100%; display: block; }

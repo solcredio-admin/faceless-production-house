@@ -552,6 +552,32 @@ def thumbnail(c, pid, at_s, width):
 
 
 
+def frame_candidates(c, pid, n=6):
+    """n small frames spread over the finished video, as data URIs, for the thumbnail picker. Our own render, so plain ffmpeg."""
+    import base64
+    mp4, _ = latest(c, pid, "render")
+    length = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(mp4)], timeout=60).stdout.strip())
+    out = []
+    for i in range(n):
+        at = round(length * (i + 0.5) / n, 2)
+        jpg = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", str(mp4), "-frames:v", "1", "-vf", "scale=360:-2",
+                              "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True, timeout=60).stdout
+        if jpg:
+            out.append({"at_s": at, "data": "data:image/jpeg;base64," + base64.b64encode(jpg).decode()})
+    return out
+
+
+def save_custom_thumbnail(c, pid, data):
+    """A reviewer's own picture (PNG or JPEG, up to 2 MB, the YouTube limit) as the thumbnail of the current render. Returns the artifact version."""
+    if len(data) > 2 * 1024 * 1024:
+        raise ValueError("the picture is over 2 MB")
+    ext = "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "jpg" if data[:3] == b"\xff\xd8\xff" else None
+    if not ext:
+        raise ValueError("use a PNG or JPEG picture")
+    sha = c.execute("SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]
+    return save_artifact(c, pid, "thumbnail", "assets/thumbnail-v{v}." + ext, data, {"custom": True, "render_sha256": sha})[1]
+
+
 def no_dashes(text):
     """Owner rule: no em/en dashes in titles. A joined en dash (1914\u20131918) becomes a hyphen, any other a comma."""
     text = re.sub(r"(?<=\w)\u2013(?=\w)", "-", text)
