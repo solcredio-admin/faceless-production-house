@@ -237,13 +237,8 @@ def build_brief(inputs):
              f"Background colour {plan['palette']['bg']}, accent {plan['palette']['accent']}, secondary {plan['palette']['secondary']}, "
              f"text {plan['palette']['text']}."]
     if look in ("3d", "dialogue"):
-        locked_setting = plan.get("setting")
-        setting_note = f"The studio setting is LOCKED to '{locked_setting}'." if locked_setting else "Set video-level 'setting' ('cozy_room' or 'clean_studio')."
-        brief.append(f"Style: 3D talking-head dialogue stage is ACTIVE (Speaker A = Host, Speaker B = {partner}). {setting_note} "
-                     "For each scene pick 'shot' ('two_shot'/'ots_a'/'ots_b'/'closeup_a'/'closeup_b'/'prop_focus') and 'emotion', "
-                     "respecting the listed Speaker when one is locked. "
-                     "Build rich animated educational topic props (AI tools, UI cards, neural rings, comparison bars, psychological metaphors) "
-                     "on the center desk inside x -1.5..1.5, y -0.2..1.3, z 1.5..4.6 so they frame cleanly between Host and " + partner + ".")
+        brief.append("Style: clean full-frame 3D educational topic props, mechanisms, and data visuals (no 3D talking-head characters). "
+                     "Keep the main focal subject inside x -3.2..3.2, z 1.8..6.8, y -1..5 above the bottom captions.")
     elif look == "marker":
         brief.append("Style: black marker line drawing. Only outlines show, so use at most 20 large, separate objects per scene.")
     elif look in ("flat", "blocks"):
@@ -266,7 +261,7 @@ def fallback_design(inputs):
     Keeps Mac Blender 3D production running smoothly with varied shots, cameras, and topic-matched edu_graphics."""
     plan = inputs["motion_plan"]
     board = inputs["storyboard"]["scenes"]
-    dialogue = plan.get("look", "3d") in ("3d", "dialogue")
+    dialogue = False  # 3D talking-head duo disabled for all next videos
     cameras = ("push-in", "orbit", "pan-right", "pull-out", "pan-left")
     shots_a = ("ots_a", "closeup_a", "two_shot")
     shots_b = ("ots_b", "closeup_b", "prop_focus")
@@ -314,7 +309,7 @@ def design(inputs):
     Falls back to deterministic 3D educational graphics if both Claude and AGY CLIs are exhausted."""
     plan = inputs["motion_plan"]
     board = inputs["storyboard"]["scenes"]
-    dialogue = plan.get("look", "3d") in ("3d", "dialogue")
+    dialogue = False  # 3D talking-head duo disabled for all next videos
     locked = {s["scene"]: s["speaker"] for s in plan["scenes"] if s.get("speaker") in ("A", "B")}
     try:
         reply_text, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": SYSTEM},

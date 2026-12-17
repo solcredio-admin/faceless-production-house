@@ -22,7 +22,7 @@ LOOK = plan.get("look", "3d")  # 3d / dialogue: lit 3D + talking-head duo; flat:
 SETTING = plan.get("setting", "cozy_room")
 CHARACTER_PRESET = plan.get("character_preset", "default")
 SPEECH_SPANS = plan.get("speech_spans") or []
-HAS_DIALOGUE = LOOK == "dialogue" or CHARACTER_PRESET == "agy_antigravity" or any(sc.get("speaker") in ("A", "B", "both") for sc in plan["scenes"])
+HAS_DIALOGUE = False  # 3D talking-head duo disabled for all next videos
 TAU = math.tau
 
 bpy.ops.wm.read_factory_settings(use_empty=True)

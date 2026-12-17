@@ -463,13 +463,8 @@ def render(payload):
         grouped = caption_groups([(w["w"], w["s"], w["e"]) for w in words])
         ass = work / "subs.ass"
         ass.write_text(ass_subtitles(grouped, brand, cfg))
-        import presenter
         total = times[-1][1]
-        pres_file = None
-        if strat.get("presenter", True) and not strat.get("dialogue"):
-            sdir = presenter.sprite_dir(channel_id)
-            if sdir:
-                pres_file = presenter.write_concat(sdir, words, total, work / "presenter.txt")
+        pres_file = None  # 3D talking-head presenter overlay disabled for all next videos
         try:
             motion = str(latest(c, pid, "motion")[0])
             base_vf = f"[0:v]setsar=1,ass={motion}[v0]"  # Vox motion graphics under presenter & subtitles
