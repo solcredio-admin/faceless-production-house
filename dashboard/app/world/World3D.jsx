@@ -343,31 +343,6 @@ export default function World3D({ onFail, onToggleWorkflow }) {
         {onToggleWorkflow && <button type="button" onClick={onToggleWorkflow} title="Switch to pipeline flow diagram" aria-label="Switch to pipeline flow">⇄</button>}
         <button type="button" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : wrap.current?.requestFullscreen?.())} title="Fullscreen" aria-label="Fullscreen">⛶</button>
       </div>
-      {!loading && (
-        <div className="world-hud-live" role="status" aria-label="Production summary">
-          <button type="button" className="hud-pill" onClick={() => { setRosterOpen(true); setRosterTab("active"); }}>
-            <i className="w-dot dot-working" />Working <b>{sum.working}</b>
-          </button>
-          <span className="hud-sep">·</span>
-          <span>Idle <b>{sum.idle}</b></span>
-          <span className="hud-sep">·</span>
-          <span>Asleep <b>{sum.asleep}</b></span>
-          <span className="hud-sep">·</span>
-          <span>Queued <b>{sum.queued}</b></span>
-          <span className="hud-sep">·</span>
-          <button type="button" className="hud-pill" onClick={() => { setRosterOpen((o) => !o); setRosterTab("bots"); }}>
-            <b>{sum.bots}</b> bots
-          </button>
-          {(sum.down > 0 || sum.dead > 0) && (
-            <>
-              <span className="hud-sep">·</span>
-              <Link className="alert" href="/workers">
-                {sum.down > 0 && `${sum.down} down`}{sum.down > 0 && sum.dead > 0 && ", "}{sum.dead > 0 && `${sum.dead} dead`}
-              </Link>
-            </>
-          )}
-        </div>
-      )}
       {rosterOpen && (
         <aside className="world-drawer" aria-label="Task bots and rooms roster">
           <header className="world-drawer-head">
