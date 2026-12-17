@@ -465,7 +465,7 @@ def render(payload):
         inputs = []
         if pres_file:
             inputs += ["-f", "concat", "-safe", "0", "-i", str(pres_file)]
-            vf = f"{base_vf};{presenter.overlay_filter('v0', 1, W, H, 'vp')};[vp]ass={ass}[v]"
+            vf = f"{base_vf};{presenter.overlay_filter('v0', 1, W, H, 'vp', margin_v=cfg.get('subtitle_margin_v', 420))};[vp]ass={ass}[v]"
             audio_idx = 2
         else:
             vf = f"{base_vf};[v0]ass={ass}[v]"

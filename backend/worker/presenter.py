@@ -76,12 +76,13 @@ def write_concat(sdir, words, total_s, out_path):
     return Path(out_path)
 
 
-def overlay_filter(video_in, presenter_idx, W, H, out_label="vpres"):
+def overlay_filter(video_in, presenter_idx, W, H, out_label="vpres", margin_v=420):
     """Overlay sitting chest-up low-poly presenter cleanly in the lower-left safe zone above karaoke captions."""
-    # Scale proportional to frame width (~36% of 1080 = 388 px); sits at y=H-728 (~1192 on 1920), clear of captions (~1560)
     size = max(120, int(round(W * 0.36)) // 2 * 2)
     x = max(16, int(round(W * 0.025)))
-    base_y = max(0, H - int(round(H * 0.422)))
+    # Sit cleanly ~24px above the karaoke caption box regardless of channel/server subtitle_margin_v
+    caption_top = H - int(margin_v or 320) - 96
+    base_y = max(int(H * 0.32), caption_top - size - 24)
     bob = max(2, int(round(H * 0.0028)))
     return (
         f"[{presenter_idx}:v]scale={size}:{size}:flags=lanczos,format=rgba[pres];"

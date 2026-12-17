@@ -21,8 +21,8 @@ DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
 DEFAULT_COOLDOWN_S = 900
 
 LIMIT_RE = re.compile(
-    r"rate.?limit|usage.?limit|hit your limit|quota|overloaded|too many requests|"
-    r"\b429\b|\b529\b|capacity|exhausted|try again (?:in|later|after)|credit|limit reached",
+    r"rate.?limit|usage.?limit|weekly.?limit|daily.?limit|hit your .{0,20}limit|quota|overloaded|"
+    r"too many requests|\b429\b|\b529\b|capacity|exhausted|try again (?:in|later|after)|credit|limit reached",
     re.I,
 )
 

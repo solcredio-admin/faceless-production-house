@@ -286,10 +286,12 @@ STAGES = [
      "  AND (j.status IN ('queued','running') OR j.created_at > now() - make_interval(hours => (s.value->>'research_min_interval_h')::int)))"),
     ("topic_qa",  # QA anything scored but not yet checked
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
-    ("start_production",  # active channels only, capped in-flight so review keeps up with production
+    ("start_production",  # active channels only; boost in-flight cap by +2/channel while remote Mac renderer is online
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review')) "
-     "    < (s.value->>'max_in_flight_per_channel')::int "
+     "    < ((s.value->>'max_in_flight_per_channel')::int + CASE WHEN coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_render'), 'true') = 'true' "
+     f"       AND EXISTS (SELECT 1 FROM workers w WHERE w.host<>'{HOST}' AND 'render' = ANY(string_to_array(w.kind, '+')) AND w.heartbeat_at > now() - interval '5 minutes') "
+     "       THEN 2 ELSE 0 END) "
      # videos waiting for the owner don't stop production until they pile up
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status='awaiting_review') "
      "    < coalesce((s.value->>'max_awaiting_review')::int, 10) "
