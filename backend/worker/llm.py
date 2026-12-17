@@ -97,7 +97,24 @@ def complete(conn, role, messages, max_tokens=600, production_id=None, task=None
             use_cli = False
     if not use_cli:
         if cfg.get("provider") == "anthropic":
-            text, tin, tout, provider = _anthropic(cfg, messages, schema)
+            if os.environ.get(cfg.get("api_key_env", "")):
+                text, tin, tout, provider = _anthropic(cfg, messages, schema)
+            else:
+                # No paid API key configured: fall back to local writer (llama.cpp) so production never stalls
+                fallback_row = conn.execute("SELECT value->'writer' FROM settings WHERE key='llm'").fetchone()
+                fb = fallback_row[0] if fallback_row and fallback_row[0] else None
+                if not fb or not fb.get("base_url"):
+                    raise RuntimeError(f"{cfg.get('api_key_env', 'ANTHROPIC_API_KEY')} is not set and no local writer fallback is configured")
+                log.warning("Role %s has no API key; falling back to local writer (%s)", role, fb.get("model"))
+                model_used = fb["model"]
+                text, tin, tout, provider = _openai(fb, messages, max_tokens, temperature, schema)
+        elif cfg.get("provider") == "cli_bridge" and not cfg.get("base_url"):
+            fallback_row = conn.execute("SELECT value->'writer' FROM settings WHERE key='llm'").fetchone()
+            fb = fallback_row[0] if fallback_row and fallback_row[0] else None
+            if not fb or not fb.get("base_url"):
+                raise RuntimeError("CLI bridge unavailable and no local writer fallback is configured")
+            model_used = fb["model"]
+            text, tin, tout, provider = _openai(fb, messages, max_tokens, temperature, schema)
         else:
             text, tin, tout, provider = _openai(cfg, messages, max_tokens, temperature, schema)
     secs = time.time() - t0

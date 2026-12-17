@@ -261,15 +261,74 @@ def build_brief(inputs):
     return "\n".join(brief)
 
 
+def fallback_design(inputs):
+    """Deterministic 3D scene design used when both Claude and AGY CLIs are exhausted or unreachable.
+    Keeps Mac Blender 3D production running smoothly with varied shots, cameras, and topic-matched edu_graphics."""
+    plan = inputs["motion_plan"]
+    board = inputs["storyboard"]["scenes"]
+    dialogue = plan.get("look", "3d") in ("3d", "dialogue")
+    cameras = ("push-in", "orbit", "pan-right", "pull-out", "pan-left")
+    shots_a = ("ots_a", "closeup_a", "two_shot")
+    shots_b = ("ots_b", "closeup_b", "prop_focus")
+    emotions = ("curious", "explaining", "excited", "thinking", "surprised")
+    scenes_out = []
+    for idx, (b, s) in enumerate(zip(board, plan["scenes"])):
+        text = (b.get("narration") or "").lower()
+        # Pick the most fitting educational graphic based on narration cues
+        if any(k in text for k in ("year", "century", "history", "ago", "first", "then", "19", "20", "timeline")):
+            edu = [{"kind": "timeline", "nodes": 4, "active": min(3, idx % 4), "at": [0.0, 0.5, 2.3], "scale": 0.9}]
+        elif any(k in text for k in ("percent", "%", "billion", "million", "times", "more", "less", "compare", "faster")):
+            edu = [{"kind": "comparison_bars", "values": [0.28, 0.62, 1.0], "active": 2, "at": [0.0, 0.5, 2.1], "scale": 0.9}]
+        elif any(k in text for k in ("step", "how", "mechanism", "process", "because", "causes", "leads")):
+            edu = [{"kind": "flow_steps", "nodes": 3, "active": idx % 3, "at": [0.0, 0.5, 2.3], "scale": 0.9}]
+        elif any(k in text for k in ("earth", "space", "ocean", "distance", "route", "journey", "travel", "map")):
+            edu = [{"kind": "route_map", "at": [0.0, 0.5, 2.3], "scale": 0.9}]
+        else:
+            edu = [{"kind": "scale_comparison", "values": [0.35, 1.0], "at": [0.0, 0.5, 2.3], "scale": 0.9}]
+
+        # Supporting pedestal + animated accent ring so every scene has clear depth and silhouette
+        objs = [
+            {"shape": "cylinder", "at": [0.0, 0.5, 1.65], "size": [1.8, 1.8, 0.16], "color": "secondary", "motion": "none"},
+            {"shape": "ring", "at": [0.0, 0.5, 3.6], "size": [1.2, 1.2, 0.1], "turn": [90, 0, 0], "color": "accent", "glow": True, "motion": "spin", "speed": 0.8},
+        ]
+        spk = s.get("speaker") if s.get("speaker") in ("A", "B") else ("A" if idx % 2 == 0 else "B")
+        shot = "two_shot" if idx == 0 else (shots_a[idx % len(shots_a)] if spk == "A" else shots_b[idx % len(shots_b)])
+        entry = {
+            "scene": b["scene"],
+            "shows": f"Fallback 3D visual for scene {b['scene']}: {edu[0]['kind'].replace('_', ' ')}",
+            "floor": True,
+            "camera": cameras[idx % len(cameras)],
+            "objects": objs,
+            "edu_graphics": edu,
+        }
+        if dialogue:
+            entry["speaker"] = spk
+            entry["shot"] = shot
+            entry["emotion"] = emotions[idx % len(emotions)]
+        scenes_out.append(entry)
+    return {"setting": plan.get("setting") or "cozy_room", "scenes": scenes_out}
+
+
 def design(inputs):
-    """Fills inputs["motion_plan"]["scenes"] with objects and dialogue direction drawn from the script."""
+    """Fills inputs["motion_plan"]["scenes"] with objects and dialogue direction drawn from the script.
+    Falls back to deterministic 3D educational graphics if both Claude and AGY CLIs are exhausted."""
     plan = inputs["motion_plan"]
     board = inputs["storyboard"]["scenes"]
     dialogue = plan.get("look", "3d") in ("3d", "dialogue")
     locked = {s["scene"]: s["speaker"] for s in plan["scenes"] if s.get("speaker") in ("A", "B")}
-    reply_text, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": SYSTEM},
-                                                             {"role": "user", "content": build_brief(inputs)}], schema=SCHEMA)
-    reply = json.loads(reply_text)
+    try:
+        reply_text, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": SYSTEM},
+                                                                 {"role": "user", "content": build_brief(inputs)}], schema=SCHEMA)
+        reply = json.loads(reply_text)
+    except Exception as e:
+        import logging
+        logging.getLogger("scene-design").warning(
+            "Both Claude and AGY CLIs unavailable (%s); using deterministic 3D fallback so production continues",
+            str(e)[:200],
+        )
+        reply = fallback_design(inputs)
+        usage = {"provider": "deterministic-fallback", "model": "edu-3d-fallback", "seconds": 0.0,
+                 "cost_usd": 0, "input_tokens": 0, "output_tokens": 0}
     if dialogue and not plan.get("setting"):
         plan["setting"] = reply.get("setting") if reply.get("setting") in SETTINGS else "cozy_room"
     for scene, made in zip(plan["scenes"], sanitize(reply, [b["scene"] for b in board], inputs["production_id"], dialogue=dialogue, locked_speakers=locked)):

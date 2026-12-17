@@ -247,6 +247,15 @@ def run_job(api, job):
         shutil.rmtree(work)  # only now: verified on the NAS and accepted by the VM
         if cfg.get("staging_is_local"):  # no NAS share on this Mac: the VM has the file, don't fill the disk
             shutil.rmtree(dest.parent, ignore_errors=True)
+        else:
+            # Prune old staging folders (>24h) once accepted by the VM so NAS staging never grows unbounded
+            cutoff = time.time() - 86400
+            try:
+                for pdir in cfg["nas"].iterdir():
+                    if pdir.is_dir() and pdir != dest.parent.parent and pdir.stat().st_mtime < cutoff:
+                        shutil.rmtree(pdir, ignore_errors=True)
+            except OSError:
+                pass
         log.info("job %s done: %s %s MB", job_id, result["production_id"], result["mb"])
         return True
     except Exception as e:

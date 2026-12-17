@@ -192,8 +192,15 @@ def calibrate(conn, channel_id, reasons=(), relax_on_failures=True):
     return after
 
 
-# Topics like ones rejected for being boring or off-niche get score - penalty * similarity.
+# Topics like ones rejected for being boring or off-niche sink (- penalty * similarity),
+# while topics similar to proven winners (7d audience score >= 75 or positively approved) rise (+15 * similarity).
 TOPIC_ORDER_SQL = (
     "t.score - %s * coalesce((SELECT max(similarity(t.normalized, rt.normalized)) FROM feedback f "
     "JOIN productions rp ON rp.id=f.production_id JOIN topics rt ON rt.id=rp.topic_id "
-    "WHERE f.channel_id=t.channel_id AND f.reasons && ARRAY['boring_topic','wrong_niche']), 0)")
+    "WHERE f.channel_id=t.channel_id AND f.reasons && ARRAY['boring_topic','wrong_niche']), 0) "
+    "+ 15.0 * coalesce((SELECT max(similarity(t.normalized, wt.normalized)) FROM productions wp "
+    "JOIN topics wt ON wt.id=wp.topic_id "
+    "LEFT JOIN publications wpu ON wpu.production_id=wp.id "
+    "LEFT JOIN metrics_snapshots wms ON wms.publication_id=wpu.id AND wms.age_bucket='7d' "
+    "WHERE wp.channel_id=t.channel_id AND (wms.score >= 75 OR EXISTS ("
+    "SELECT 1 FROM feedback wf WHERE wf.production_id=wp.id AND wf.decision='approve'))), 0)")

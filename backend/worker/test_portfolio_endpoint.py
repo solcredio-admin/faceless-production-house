@@ -31,7 +31,7 @@ class Connection:
 
     def execute(self, query, _params=None):
         if "FROM channels ORDER BY id" in query:
-            return Cursor([("CH01", "History", "active", None, {}, "narrator")])
+            return Cursor([("CH01", "History", "active", None, {}, "narrator", 2, {})])
         if "FROM feedback f" in query:
             self.reason_query = query
             return Cursor([("CH01", "weak_hook", 1)])

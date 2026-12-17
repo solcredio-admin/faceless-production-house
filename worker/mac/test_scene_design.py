@@ -80,6 +80,34 @@ class Sanitize(unittest.TestCase):
         self.assertIn("[Speaker B: Agy]", brief)
         self.assertIn("LOCKED to 'cozy_room'", brief)
 
+    def test_deterministic_fallback_when_both_clis_exhausted(self):
+        from unittest import mock
+        inputs = {
+            "production_id": "P-2026-12-0099",
+            "motion_plan": {
+                "topic": "Why Voyager 1 Still Sends Signals",
+                "look": "3d",
+                "palette": {"bg": "#0b1020", "accent": "#f59e0b", "secondary": "#38bdf8", "text": "#ffffff"},
+                "scenes": [
+                    {"scene": 1, "start": 0.0, "end": 4.0},
+                    {"scene": 2, "start": 4.0, "end": 8.0},
+                ],
+                "counters": [], "callouts": [],
+            },
+            "storyboard": {"scenes": [
+                {"scene": 1, "narration": "In 1977 NASA launched Voyager 1 into space."},
+                {"scene": 2, "narration": "It is now 100 times farther than Mars."},
+            ]},
+        }
+        with mock.patch("scene_design.claude_cli.complete", side_effect=RuntimeError("claude: limit ; agy: quota exhausted")):
+            usage = scene_design.design(inputs)
+        self.assertEqual(usage["provider"], "deterministic-fallback")
+        self.assertEqual(inputs["motion_plan"]["setting"], "cozy_room")
+        for sc in inputs["motion_plan"]["scenes"]:
+            self.assertGreaterEqual(len(sc["objects"]), 4)
+            self.assertIn(sc["speaker"], ("A", "B"))
+            self.assertIn(sc["camera"], scene_design.CAMERAS)
+
 
 if __name__ == "__main__":
     unittest.main()

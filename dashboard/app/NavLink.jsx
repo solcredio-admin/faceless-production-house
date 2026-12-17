@@ -1,9 +1,27 @@
 "use client";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 
-export default function NavLink({ href, children }) {
+function LinkIndicator() {
+  const { pending } = useLinkStatus();
+  if (!pending) return null;
+  return (
+    <>
+      <span className="nav-pending-dot" aria-hidden="true" />
+      <span className="nav-progress-bar" aria-hidden="true" />
+    </>
+  );
+}
+
+export default function NavLink({ href, children, className }) {
   const path = usePathname();
-  const on = href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`);
-  return <Link href={href} className={on ? "on" : undefined} aria-current={on ? "page" : undefined}>{children}</Link>;
+  const baseHref = typeof href === "string" ? href.split("?")[0] : href;
+  const on = baseHref === "/" ? path === "/" : path === baseHref || path.startsWith(`${baseHref}/`);
+  const cls = [className, on ? "on" : null].filter(Boolean).join(" ") || undefined;
+  return (
+    <Link href={href} prefetch={true} className={cls} aria-current={on ? "page" : undefined}>
+      {children}
+      <LinkIndicator />
+    </Link>
+  );
 }

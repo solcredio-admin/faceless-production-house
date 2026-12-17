@@ -66,14 +66,14 @@ export default function TrendsView({ initial }) {
   return (
     <>
       <section className="panel" style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button type="button" className={tab === "trends" ? "btn" : "chip"} onClick={() => setTab("trends")}>
+        <div role="tablist" aria-label="Trends sections" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button type="button" role="tab" aria-selected={tab === "trends"} className={tab === "trends" ? "tab on" : "tab"} onClick={() => setTab("trends")}>
             Rising Trends ({trends.length})
           </button>
-          <button type="button" className={tab === "formulas" ? "btn" : "chip"} onClick={() => setTab("formulas")}>
+          <button type="button" role="tab" aria-selected={tab === "formulas"} className={tab === "formulas" ? "tab on" : "tab"} onClick={() => setTab("formulas")}>
             Formulas &amp; Win Rates ({formulas.length})
           </button>
-          <button type="button" className={tab === "outliers" ? "btn" : "chip"} onClick={() => setTab("outliers")}>
+          <button type="button" role="tab" aria-selected={tab === "outliers"} className={tab === "outliers" ? "tab on" : "tab"} onClick={() => setTab("outliers")}>
             Educational Outliers ({outliers.length})
           </button>
         </div>

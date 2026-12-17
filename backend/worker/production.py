@@ -91,17 +91,17 @@ def start_production(payload):
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
         if payload.get("topic_id"):
-            row = c.execute("SELECT id, channel_id FROM topics WHERE id=%s", (payload["topic_id"],)).fetchone()
+            row = c.execute("SELECT id, channel_id, formula_id FROM topics WHERE id=%s", (payload["topic_id"],)).fetchone()
         else:
             penalty = c.execute("SELECT (value->>'topic_penalty')::numeric FROM settings WHERE key='feedback'").fetchone()[0]
             row = c.execute(
-                "SELECT t.id, t.channel_id FROM topics t WHERE t.channel_id=%s AND t.status IN ('candidate','research','approved') "
+                "SELECT t.id, t.channel_id, t.formula_id FROM topics t WHERE t.channel_id=%s AND t.status IN ('candidate','research','approved') "
                 "AND (t.qa->>'passed')::boolean AND (t.status='approved' OR (NOT %s AND t.score >= %s)) AND t.id NOT IN (SELECT topic_id FROM productions) "
                 f"ORDER BY (t.status='approved') DESC, {learning.TOPIC_ORDER_SQL} DESC LIMIT 1",  # the owner's picks go first
                 (payload["channel_id"], bool(cfg.get("require_topic_approval")), cfg["min_topic_score"], penalty)).fetchone()
         if not row:
             return {"started": None, "reason": "no eligible topic"}
-        tid, ch = row
+        tid, ch, topic_formula = row[0], row[1], (row[2] if len(row) > 2 else None)
         today = date.today()
         pid = f"P-{today:%Y-%m}-{c.execute('SELECT nextval(%s)', ('production_seq',)).fetchone()[0]:04d}"
         path = WORK / "projects" / f"{today:%Y}" / f"{today:%m}" / pid
@@ -118,7 +118,11 @@ def start_production(payload):
         if cfg.get("formula_arms", True):
             active_f = formulas.active_formulas(c)
             if active_f:
-                formula_id = pick("formula_id", [f["id"] for f in active_f])
+                f_stats = dict(learning.arm_stats(c, ch, "formula_id"))
+                if topic_formula and any(f["id"] == topic_formula for f in active_f):
+                    w, l = f_stats.get(topic_formula, (0, 0))
+                    f_stats[topic_formula] = (w + 1.0, l)  # bias toward the trend-matched formula while keeping bandit exploration
+                formula_id = learning.choose([f["id"] for f in active_f], f_stats)
                 chosen = next((f for f in active_f if f["id"] == formula_id), None)
                 if chosen:
                     bundle = formulas.resolve_bundle(chosen, cfg, strat, available_styles=style_registry.find())

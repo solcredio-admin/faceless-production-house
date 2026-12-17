@@ -71,12 +71,12 @@ export default async function RootLayout({ children }) {
           )}
           <Link href={admin ? "/" : "/review"} className="mark" aria-label="Faceless Production House, home"><Logo /></Link>
           <nav className="corner right" aria-label="Account">
+            {admin && <span className="top-mac"><MacToggle /></span>}
             {user && (
               <UserMenu name={user.username}>
                 <NavLink href="/account">Account settings</NavLink>
                 {admin && <NavLink href="/users">User management</NavLink>}
                 {admin && <NavLink href="/build">Build progress</NavLink>}
-                {admin && <MacToggle />}
                 <ThemeToggle />
                 <SignOut />
               </UserMenu>

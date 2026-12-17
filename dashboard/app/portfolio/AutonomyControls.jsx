@@ -34,8 +34,8 @@ export default function AutonomyControls({ channelId, tier = 2, circuitBreaker =
   }
 
   return (
-    <div style={{ margin: "8px 0", display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
-      <label className="note" style={{ margin: 0, display: "flex", gap: "6px", alignItems: "center" }}>
+    <div className="autonomy-bar">
+      <label className="note">
         Autonomy:
         <select
           aria-label={`Autonomy tier for ${channelId}`}
@@ -50,7 +50,7 @@ export default function AutonomyControls({ channelId, tier = 2, circuitBreaker =
       </label>
       {tripped && (
         <>
-          <span className="error" style={{ margin: 0 }}>
+          <span className="error" role="alert">
             Circuit breaker tripped: {circuitBreaker.reason || "safety pause"}
           </span>
           <button
@@ -63,7 +63,7 @@ export default function AutonomyControls({ channelId, tier = 2, circuitBreaker =
           </button>
         </>
       )}
-      {err && <span className="error" style={{ margin: 0 }}>{err}</span>}
+      {err && <span className="error" role="alert">{err}</span>}
     </div>
   );
 }
