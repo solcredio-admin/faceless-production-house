@@ -1,15 +1,24 @@
 "use client";
 import { useState } from "react";
-import Link from "next/link";
 
 const TABS = [
   ["videos", "Videos"],
   ["stats", "Statistics"],
   ["channels", "Channels"],
-  ["reports", "Reports and alerts"],
+  ["schedule", "Schedule"],
+  ["workers", "Workers"],
+  ["reports", "Alerts"],
 ];
 
-export default function PortfolioTabs({ initialTab = "videos", videosSlot, statsSlot, channelsSlot, reportsSlot }) {
+export default function PortfolioTabs({
+  initialTab = "videos",
+  videosSlot,
+  statsSlot,
+  channelsSlot,
+  scheduleSlot,
+  workersSlot,
+  reportsSlot,
+}) {
   const [tab, setTab] = useState(TABS.some(([k]) => k === initialTab) ? initialTab : "videos");
 
   function selectTab(next) {
@@ -25,6 +34,8 @@ export default function PortfolioTabs({ initialTab = "videos", videosSlot, stats
     videos: videosSlot,
     stats: statsSlot,
     channels: channelsSlot,
+    schedule: scheduleSlot,
+    workers: workersSlot,
     reports: reportsSlot,
   };
 
@@ -45,7 +56,6 @@ export default function PortfolioTabs({ initialTab = "videos", videosSlot, stats
             {label}
           </button>
         ))}
-        <Link href="/schedule" className="tab">Calendar ↗</Link>
       </nav>
       <div
         role="tabpanel"

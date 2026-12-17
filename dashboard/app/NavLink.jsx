@@ -13,10 +13,11 @@ function LinkIndicator() {
   );
 }
 
-export default function NavLink({ href, children, className }) {
+export default function NavLink({ href, matchPrefixes, children, className }) {
   const path = usePathname();
   const baseHref = typeof href === "string" ? href.split("?")[0] : href;
-  const on = baseHref === "/" ? path === "/" : path === baseHref || path.startsWith(`${baseHref}/`);
+  const prefixes = matchPrefixes || [baseHref];
+  const on = prefixes.some((p) => (p === "/" ? path === "/" : path === p || path.startsWith(`${p}/`)));
   const cls = [className, on ? "on" : null].filter(Boolean).join(" ") || undefined;
   return (
     <Link href={href} prefetch={true} className={cls} aria-current={on ? "page" : undefined}>

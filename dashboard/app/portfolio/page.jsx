@@ -2,14 +2,16 @@ import { Suspense } from "react";
 import { worker, TAG_LABELS } from "../../lib/worker";
 import Link from "next/link";
 import ReportsSection from "./ReportsSection";
+import ScheduleSection from "./ScheduleSection";
 import Stats from "./Stats";
 import VideosTable from "./VideosTable";
 import { ChannelQuickActions } from "./OpsActions";
 import AutonomyControls from "./AutonomyControls";
 import PortfolioTabs from "./PortfolioTabs";
-import { KpiGridSkeleton, TablePanelSkeleton, PanelSkeleton } from "../Skeleton";
+import WorkerGuide from "../workers/WorkerGuide";
+import { KpiGridSkeleton, TablePanelSkeleton, PanelSkeleton, SkelBar } from "../Skeleton";
 
-const TABS = [["videos", "Videos"], ["stats", "Statistics"], ["channels", "Channels"], ["reports", "Reports and alerts"]];
+const TABS = [["videos", "Videos"], ["stats", "Statistics"], ["channels", "Channels"], ["schedule", "Schedule"], ["workers", "Workers"], ["reports", "Alerts"]];
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Overview" };
@@ -47,7 +49,7 @@ export default async function Portfolio({ searchParams }) {
     <main>
       <header className="masthead small">
         <h1>Overview</h1>
-        <p className="lede">The whole production house at a glance: what is live, scheduled, earning, and how each channel is learning.</p>
+        <p className="lede">Channels, output, schedule, and live workers.</p>
       </header>
       <dl className="totals">
         <div>
@@ -55,7 +57,7 @@ export default async function Portfolio({ searchParams }) {
           <dd>{d.channels.filter((c) => c.status === "active").length} / {d.channels.length}</dd>
         </div>
         <div>
-          <dt><Link href="/workers">In production</Link></dt>
+          <dt><Link href="/portfolio?tab=workers">In production</Link></dt>
           <dd>{totalInPipe}</dd>
         </div>
         <div>
@@ -63,7 +65,7 @@ export default async function Portfolio({ searchParams }) {
           <dd className={t.awaiting_review > 0 ? "kpi-attention" : undefined}>{t.awaiting_review}</dd>
         </div>
         <div>
-          <dt><Link href="/schedule">Scheduled</Link></dt>
+          <dt><Link href="/portfolio?tab=schedule">Scheduled</Link></dt>
           <dd>{scheduled.length}</dd>
         </div>
         <div>
@@ -71,7 +73,7 @@ export default async function Portfolio({ searchParams }) {
           <dd>{t.ready_last_24h}</dd>
         </div>
         <div>
-          <dt><Link href="/schedule">Published</Link></dt>
+          <dt><Link href="/portfolio?tab=schedule">Published</Link></dt>
           <dd>{t.published}</dd>
         </div>
         <div>
@@ -202,6 +204,24 @@ export default async function Portfolio({ searchParams }) {
             })}
           </div>
         }
+        scheduleSlot={
+          <Suspense
+            fallback={
+              <section className="panel" aria-hidden="true">
+                <div className="skel-calendar">
+                  {Array.from({ length: 14 }).map((_, i) => (
+                    <div key={i} className="skel-cal-cell">
+                      <SkelBar width="1.6rem" height="0.8rem" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            }
+          >
+            <ScheduleSection />
+          </Suspense>
+        }
+        workersSlot={<WorkerGuide />}
         reportsSlot={
           <Suspense fallback={<><PanelSkeleton titleWidth="12rem" rows={4} /><PanelSkeleton titleWidth="10rem" rows={4} /></>}>
             <ReportsSection />

@@ -2,9 +2,10 @@ import { worker } from "../../lib/worker";
 import { isPublicHost } from "../../lib/session";
 import { notFound } from "next/navigation";
 import StyleFromLink from "./StyleFromLink";
+import StudioTabs from "../StudioTabs";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Styles from a reference" };
+export const metadata = { title: "Studio · Styles" };
 
 export default async function StylesPage() {
   if (await isPublicHost()) notFound();
@@ -12,9 +13,10 @@ export default async function StylesPage() {
   return (
     <main>
       <header className="masthead small">
-        <h1>Styles from a reference</h1>
-        <p className="lede">Paste a public video link. The studio measures its pacing, cuts, transitions, colours and sound, and keeps only those numbers. No footage, words or faces are stored.</p>
+        <h1>Studio</h1>
+        <p className="lede">Trends, visual styles, and channel customization.</p>
       </header>
+      <StudioTabs />
       <StyleFromLink drafts={drafts} jobs={jobs} />
     </main>
   );
