@@ -230,6 +230,24 @@ def transients(path, rate=16000):
     return out
 
 
+def shots_detail(f, cuts, kinds, fps=FPS):
+    """Per-shot breakdown (numbers only) for VIDEO.md decomposition."""
+    edges = [0.0, *cuts, round(len(f) / fps, 2)]
+    trans_in = ["start", *kinds]
+    out = []
+    for idx, (a_s, b_s) in enumerate(zip(edges, edges[1:]), 1):
+        i0 = min(max(int(a_s * fps), 0), max(len(f) - 1, 0))
+        i1 = min(max(int(b_s * fps) - 1, i0), max(len(f) - 1, 0))
+        mv = camera_move(f[i0], f[i1]) if len(f) and i1 > i0 else "static"
+        luma = round(float(f[i0:i1 + 1].mean()), 2) if len(f) else 0.0
+        out.append({
+            "shot": idx, "start_s": round(a_s, 2), "end_s": round(b_s, 2),
+            "duration_s": round(b_s - a_s, 2), "transition_in": trans_in[idx - 1],
+            "camera_move": mv, "avg_luma": luma,
+        })
+    return out
+
+
 def analyse(path, folder):
     info = probe(path)
     f = frames(path)
@@ -238,7 +256,8 @@ def analyse(path, folder):
     lengths = [round(b - a, 2) for a, b in zip(edges, edges[1:])]
     colours, clusters = palette(f)
     hits = transients(path) if info["has_audio"] else []
-    return {**info, "shot_lengths": lengths, "cuts_per_minute": round(len(cuts) / info["duration_s"] * 60, 1),
+    return {**info, "shot_lengths": lengths, "shots_detail": shots_detail(f, cuts, kinds),
+            "cuts_per_minute": round(len(cuts) / info["duration_s"] * 60, 1),
             "transitions": collections.Counter(kinds), "motion": motion(f, cuts), "palette": colours, "clusters": clusters,
             "text": text_stats(path, info["duration_s"], folder),
             "loudness": loudness(path) if info["has_audio"] else None,
@@ -310,15 +329,88 @@ def analysis_md(source, a):
             "- NOT measured, left at defaults in style.json: words per minute, fonts, text animations, vfx, voice, render engine.\n")
 
 
-def write_draft(style_id, source, a):
+def video_md(source, a):
+    """rea-video style structured VIDEO.md blueprint (numbers and structural tags only)."""
+    t = a.get("text") or {}
+    loud = a.get("loudness") or {}
+    lines = [
+        "# VIDEO.md (Reference Blueprint)", "",
+        f"- Source: {source}",
+        f"- Frame: {a['width']}x{a['height']}, {a['duration_s']:.1f} s, {a['cuts']} cuts ({a['cuts_per_minute']}/min)",
+        f"- Palette: bg={a['palette']['bg']}, text={a['palette']['text']}, accent={a['palette']['accent']}, secondary={a['palette']['secondary']}",
+        f"- Audio: LUFS={loud.get('integrated_lufs', 'n/a')}, transients/10s={a['transients_per_10s']}, on_cuts={a['transients_on_cuts']}/{a['cuts']}",
+        f"- Text: median_h={t.get('median_height_px', 'none')}px, center_y={t.get('median_center_y', 'n/a')}",
+        "", "## Shot-by-Shot Timeline", "",
+        "| Shot | Start | End | Dur (s) | Transition | Camera | Luma |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for s in (a.get("shots_detail") or [])[:40]:
+        lines.append(f"| {s['shot']} | {s['start_s']}s | {s['end_s']}s | {s['duration_s']} | {s['transition_in']} | {s['camera_move']} | {s['avg_luma']} |")
+    return "\n".join(lines) + "\n"
+
+
+LLM_STYLE_SCHEMA = {
+    "type": "object",
+    "required": ["name", "tempo", "words_per_minute", "look", "transitions", "camera_moves", "text_animations", "vfx", "sfx_pack", "voice_speed", "skill_summary"],
+    "properties": {
+        "name": {"type": "string"},
+        "tempo": {"enum": ["slow", "medium", "fast"]},
+        "words_per_minute": {"type": "integer", "minimum": 110, "maximum": 210},
+        "look": {"enum": ["3d", "dialogue", "flat", "blocks", "marker"]},
+        "transitions": {"type": "array", "minItems": 1, "items": {"enum": ["cut", "crossfade", "wipe", "slide", "zoom", "draw-on"]}},
+        "camera_moves": {"type": "array", "minItems": 1, "items": {"enum": ["static", "push-in", "pull-out", "pan-left", "pan-right", "orbit"]}},
+        "text_animations": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "vfx": {"type": "array", "items": {"type": "string"}},
+        "sfx_pack": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+        "voice_speed": {"type": "number", "minimum": 0.85, "maximum": 1.25},
+        "skill_summary": {"type": "string"},
+    },
+}
+
+
+def draft_style(style_id, a, video_md_text, llm_fn=None):
+    """Build style.json + optional LLM skill summary from VIDEO.md; falls back cleanly to deterministic style_json()."""
+    base = style_json(style_id, a)
+    if not llm_fn:
+        return base, None
+    system = ("You are a motion-design director. Given a VIDEO.md reference blueprint (numbers and shot timeline only), "
+              "output a clean FPHouse style spec JSON. Never use em or en dashes.")
+    try:
+        raw = llm_fn(system, video_md_text, LLM_STYLE_SCHEMA)
+        d = json.loads(raw) if isinstance(raw, str) else raw
+        clean = lambda s: re.sub("[\u2014\u2013]", "-", str(s)).strip()
+        candidate = {
+            **base,
+            "name": clean(d.get("name") or base["name"])[:80],
+            "pacing": {"tempo": d["tempo"], "words_per_minute": int(d["words_per_minute"])},
+            "look": d["look"],
+            "transitions": d["transitions"] or base["transitions"],
+            "camera_moves": d["camera_moves"] or base["camera_moves"],
+            "text_animations": [clean(x) for x in (d.get("text_animations") or base["text_animations"]) if clean(x)][:5] or ["pop-in"],
+            "vfx": [clean(x) for x in (d.get("vfx") or []) if clean(x)][:5],
+            "sfx_pack": d["sfx_pack"] if ID.match(str(d.get("sfx_pack", ""))) else base["sfx_pack"],
+            "voiceover": {**base["voiceover"], "speed": round(float(d["voice_speed"]), 2)},
+        }
+        style_registry.validate(candidate, json.loads((style_registry.STYLES / "schema.json").read_text()))
+        return candidate, clean(d.get("skill_summary") or "")[:200]
+    except Exception:
+        return base, None
+
+
+def write_draft(style_id, source, a, llm_fn=None):
     folder = style_registry.write_dir() / style_id
-    style = style_json(style_id, a)
+    md_video = video_md(source, a)
+    style, summary = draft_style(style_id, a, md_video, llm_fn=llm_fn)
     style_registry.validate(style, json.loads((style_registry.STYLES / "schema.json").read_text()))
     (folder / "motion").mkdir(parents=True)
     (folder / "reference").mkdir()
     (folder / "style.json").write_text(json.dumps(style, indent=2) + "\n")
-    (folder / "SKILL.md").write_text(skill_md(style_id, style, a))
+    sk = skill_md(style_id, style, a)
+    if summary:
+        sk = sk.replace("- TODO: fill in before approving.", f"- {summary}")
+    (folder / "SKILL.md").write_text(sk)
     (folder / "reference" / "analysis.md").write_text(analysis_md(source, a))
+    (folder / "reference" / "VIDEO.md").write_text(md_video)
     (folder / "trends.md").write_text(f"# Trends: {folder.name}\n\nChecked: not yet\n\n## Sources\n\nnone\n\n## SFX presets\n\nnone\n\n## VFX presets\n\nnone\n")
     (folder / "DRAFT").write_text("Awaiting approval. Register with: bin/fph style-approve " + style_id + " --tags a,b\n")
     # the preview: our own sample words at the measured size and height, never anything from the reference

@@ -1,10 +1,36 @@
-"""AI provider abstraction. One function: any OpenAI-compatible endpoint (llama.cpp locally), or Claude through
-the Anthropic SDK when the role's config says "provider": "anthropic".
+"""AI provider abstraction. One function: any OpenAI-compatible endpoint (llama.cpp locally), Claude through
+the Anthropic SDK, or the host-side `claude`/`agy` CLI bridge (`CLI_BRIDGE_URL`) with automatic failover
+to local `llama.cpp` when subscription limits are reached so video production never stalls.
 
 The provider for a role ("writer", later "classifier") comes from settings.llm, so swapping models or
 providers is a settings change. Every call is logged to ai_usage with tokens, seconds and cost.
 """
-import json, os, time, urllib.error, urllib.request
+import json, logging, os, time, urllib.error, urllib.request
+
+log = logging.getLogger("llm")
+
+
+def _cli_bridge(messages, schema, timeout_s=600):
+    """Call host-side `scripts/cli_bridge.py` (round-robin claude <-> agy). Raises on limit/error."""
+    url = (os.environ.get("CLI_BRIDGE_URL") or "").strip().rstrip("/")
+    if not url:
+        raise RuntimeError("CLI_BRIDGE_URL is not configured")
+    headers = {"Content-Type": "application/json"}
+    token = os.environ.get("CLI_BRIDGE_TOKEN") or os.environ.get("WORKER_TOKEN") or ""
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    body = {"messages": messages, "schema": schema, "timeout": int(timeout_s)}
+    req = urllib.request.Request(f"{url}/complete", json.dumps(body).encode(), headers)
+    with urllib.request.urlopen(req, timeout=int(timeout_s) + 15) as r:
+        d = json.loads(r.read())
+    u = d.get("usage") or {}
+    return (
+        d["text"],
+        int(u.get("input_tokens") or 0),
+        int(u.get("output_tokens") or 0),
+        str(u.get("provider") or "cli-bridge"),
+        str(u.get("model") or "cli-bridge"),
+    )
 
 
 
@@ -52,23 +78,38 @@ def _anthropic(cfg, messages, schema):
     return text, r.usage.input_tokens, r.usage.output_tokens, "anthropic"
 
 
-def complete(conn, role, messages, max_tokens=600, production_id=None, task=None, temperature=None, schema=None):
+CLI_TASKS = {"script_revision", "storyboard_edit", "style_draft", "motion_2d"}
+
+
+def complete(conn, role, messages, max_tokens=600, production_id=None, task=None, temperature=None, schema=None, prefer_cli=None):
     cfg = conn.execute("SELECT value->%s FROM settings WHERE key='llm'", (role,)).fetchone()[0]
     if not cfg:
         raise RuntimeError(f"no LLM configured for role {role!r} in settings.llm")
     t0 = time.time()
-    if cfg.get("provider") == "anthropic":
-        text, tin, tout, provider = _anthropic(cfg, messages, schema)
-    else:
-        text, tin, tout, provider = _openai(cfg, messages, max_tokens, temperature, schema)
+    model_used = cfg["model"]
+    want_cli = (prefer_cli if prefer_cli is not None else (task in CLI_TASKS or cfg.get("provider") == "cli_bridge"))
+    use_cli = bool(want_cli and (os.environ.get("CLI_BRIDGE_URL") or "").strip())
+    if use_cli:
+        try:
+            text, tin, tout, provider, model_used = _cli_bridge(messages, schema, timeout_s=cfg.get("timeout_s", 600))
+        except Exception as e:
+            log.warning("CLI bridge failed/limited (%s); falling back to %s", str(e)[:180], cfg.get("provider", "openai"))
+            use_cli = False
+    if not use_cli:
+        if cfg.get("provider") == "anthropic":
+            text, tin, tout, provider = _anthropic(cfg, messages, schema)
+        else:
+            text, tin, tout, provider = _openai(cfg, messages, max_tokens, temperature, schema)
     secs = time.time() - t0
-    cost = tin / 1000 * cfg.get("usd_per_1k_input", 0) + tout / 1000 * cfg.get("usd_per_1k_output", 0)
+    cost = 0.0 if provider in ("claude-code-cli", "agy-cli", "cli-bridge") else (
+        tin / 1000 * cfg.get("usd_per_1k_input", 0) + tout / 1000 * cfg.get("usd_per_1k_output", 0)
+    )
     conn.execute("INSERT INTO ai_usage (production_id, provider, model, task, input_tokens, output_tokens, seconds, cost_usd) "
                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-                 (production_id, provider, cfg["model"], task or role, tin, tout, round(secs, 2), round(cost, 4)))
+                 (production_id, provider, model_used, task or role, tin, tout, round(secs, 2), round(cost, 4)))
     if production_id and cost:
         conn.execute("UPDATE productions SET cost_usd = cost_usd + %s WHERE id=%s", (cost, production_id))
     if isinstance(text, Exception):
         conn.commit()
         raise text
-    return text, {"input_tokens": tin, "output_tokens": tout, "seconds": round(secs, 1), "cost_usd": cost}
+    return text, {"input_tokens": tin, "output_tokens": tout, "seconds": round(secs, 1), "cost_usd": cost, "provider": provider, "model": model_used}

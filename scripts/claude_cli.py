@@ -4,11 +4,11 @@ Both CLIs run on the owner's installed local logins with zero API keys. When Cla
 (or fails/is unavailable), requests automatically fail over to `agy` and remember a cooldown window so
 subsequent jobs go straight to `agy` until Claude's window recovers.
 
-Env controls (optional, set in worker/mac/.env):
-  LLM_CLI_ORDER=claude,agy   # default: Claude primary, agy failover; also supports 'agy,claude' or 'roundrobin'
+Env controls (optional, set in worker/mac/.env or emeruth host env):
+  LLM_CLI_ORDER=roundrobin   # default: alternate claude <-> agy per call; also supports 'claude,agy' or 'agy,claude'
   CLAUDE_MODEL=claude-opus-5-5
   AGY_MODEL=gemini-4-neon-medium
-  CLAUDE_COOLDOWN_S=900      # seconds to route straight to agy after a Claude limit hit (default 15 min)
+  CLAUDE_COOLDOWN_S=900      # seconds to route straight to backup after a limit hit (default 15 min)
   CLI_FALLBACK=always        # 'always' (default), 'limit' (only on rate/quota limits), or 'off'
 """
 import itertools, json, logging, os, re, shutil, subprocess, tempfile, time
@@ -49,7 +49,7 @@ def is_limit_error(text):
 
 
 def _provider_order():
-    raw = os.environ.get("LLM_CLI_ORDER", "claude,agy").strip().lower()
+    raw = os.environ.get("LLM_CLI_ORDER", "roundrobin").strip().lower()
     if raw == "roundrobin":
         first = next(_rr)
         return [first, "agy" if first == "claude" else "claude"]

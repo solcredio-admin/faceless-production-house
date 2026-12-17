@@ -133,6 +133,23 @@ Goal: Close the gap between "automated pipeline with human bottleneck" and **tru
 
 ---
 
+## Phase 11.5: 24/7 Server-First Quality, Round-Robin CLI Bridge & Reference Cloning
+
+Goal: Ensure `emeruth` produces high-quality videos 24/7 even when the MacBook is offline, while keeping the MacBook as an optional 3D Blender boost.
+
+### Implemented Components
+1. **Round-Robin `claude` / `agy` CLI Bridge + Zero-Token Local Fallback (`scripts/claude_cli.py`, `scripts/cli_bridge.py`, `backend/worker/llm.py`):**
+   - `claude_cli.py` defaults to `LLM_CLI_ORDER=roundrobin` (alternating `claude -p` and `agy -p` per call with automatic rate-limit cooldown failover).
+   - Host-side `cli_bridge.py` on `emeruth` (`10.251.30.1:8765`, `WORKER_TOKEN` auth) lets the Dockerized worker use `emeruth`'s logged-in `claude` and `agy` subscriptions for `script_revision`, `storyboard_edit`, `style_draft`, and `motion_2d` decisions, automatically falling back to local `llama.cpp` (Qwen3 4B) if both subscriptions hit limits so production never stalls.
+2. **`rea-video`-Style Reference Cloning (`scripts/style_from_reference.py`, `backend/worker/styles_api.py`):**
+   - `sandbox` extracts a per-shot timeline (`shots_detail`) and `reference/VIDEO.md` blueprint (numbers and structural tags only; media is deleted immediately).
+   - `draft_style()` calls `claude`/`agy` (with deterministic `style_json()` fallback) to fill pacing, WPM, look, transitions, camera moves, text animations, VFX, SFX pack, voice speed, and `SKILL.md` summary.
+3. **2.5D Directed Motion on `emeruth` + `shot-director` Rules (`backend/worker/render.py`, `worker/mac/scene_design.py`):**
+   - `render.footage_filter()` upgrades non-Blender `emeruth` renders with continuous Ken Burns camera motion (`push-in`, `pan-right`, `pull-out`, `pan-left`) and vignette/contrast polish.
+   - `scene_design.py` incorporates `AustinZ21/cinematic-skills` `shot-director` camera motivation and depth-layering rules for when the Mac Blender worker is online.
+
+---
+
 ## Phase 12: Automated Long-Form Educational Engine & Own-Content Shorts Funnel
 
 Goal: Unlock high-RPM educational monetization, YPP watch-hour eligibility, and deeper teaching — using Shorts as an automated discovery funnel back to our own long-form episodes.

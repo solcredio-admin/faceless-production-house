@@ -46,8 +46,13 @@ Visual storytelling for education:
   - {"kind": "timeline", "nodes": 4, "active": 2, "at": [0, 0.5, 2.6]} for historical progressions and turning points.
   - {"kind": "flow_steps", "nodes": 3, "active": 2, "at": [0, 0.5, 2.6]} for step-by-step mechanisms or chain reactions.
   - {"kind": "route_map", "at": [0, 0.5, 2.4]} for geographic journeys and route callouts.
-- Intentional camera storytelling (set "camera" per scene): "push-in" on big reveals, "pan-right" across timelines/flows, "pull-out" for scale shock, "orbit" for 3D mechanisms.
-- Make Scene 1 an immediately arresting focal silhouette that pairs cleanly with the opening hook.
+- Intentional camera storytelling (shot-director discipline; set "camera" per scene, never repeat the same move mechanically across consecutive beats):
+  - "push-in": hook reveals, stakes escalation, and "aha" punchlines.
+  - "pull-out": scale shock, zooming from a detail to the full system/world.
+  - "pan-right": chronological progression across timelines, flows, and step-by-step chains.
+  - "pan-left": contrast, comparison, or historical rewind.
+  - "orbit": 3D mechanisms, architecture, and hero objects with depth.
+- Depth & silhouette: separate foreground hero (y 0..4), midground props (y 5..7), and secondary context (y 8..14). Make Scene 1 an immediately arresting focal silhouette that pairs cleanly with the opening hook.
 
 Talking-head duo direction (used whenever the brief requests a 3D dialogue stage):
 - Two built-in low-poly 3D characters converse across the center table: Speaker A (curious human host at x=-2.45) and Speaker B (expressive companion bot at x=+2.45). Do NOT build the two characters yourself; only build the educational topic props on/above the center table inside x -1.6..1.6, y -0.3..1.4, z 1.5..4.8 so they never collide with the characters.

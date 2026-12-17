@@ -80,7 +80,14 @@ def run_reference(payload):
     finally:
         shutil.rmtree(folder, ignore_errors=True)  # the download dies here; only numbers go on
     a["transitions"], a["motion"] = Counter(a["transitions"]), Counter(a["motion"])
-    sfr.write_draft(style_id, re.sub("[\u2014\u2013]", "-", url), a)
+    def _llm_style(system, prompt, schema):
+        import llm
+        from production import db
+        with db() as c:
+            text, _ = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                                   max_tokens=900, task="style_draft", schema=schema, prefer_cli=True)
+            return text
+    sfr.write_draft(style_id, re.sub("[\u2014\u2013]", "-", url), a, llm_fn=_llm_style)
     return {"style_id": style_id}
 
 

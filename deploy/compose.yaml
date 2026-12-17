@@ -73,6 +73,8 @@ services:
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
       YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}       # optional: measures topic competition
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # only used when settings.content.script_llm is 'claude'
+      CLI_BRIDGE_URL: ${CLI_BRIDGE_URL:-http://10.251.30.1:8765}   # host-side claude <-> agy round-robin bridge on emeruth
+      CLI_BRIDGE_TOKEN: ${CLI_BRIDGE_TOKEN:-}   # defaults to WORKER_TOKEN when unset
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
       YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
     ports:

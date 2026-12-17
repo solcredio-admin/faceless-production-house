@@ -288,8 +288,13 @@ def frame(cfg, fmt):
     return {**cfg, "width": 1920, "height": 1080, "subtitle_margin_v": 90} if fmt == LONG else cfg
 
 
-# (zoom, horizontal, vertical): how each successive shot frames the same clip. 0.5 is centred.
-FRAMINGS = [(1.0, 0.5, 0.5), (1.28, 0.5, 0.35), (1.12, 0.25, 0.5), (1.35, 0.7, 0.4)]
+# (zoom, horizontal, vertical, move): how each successive shot frames and moves across the clip (shot-director pacing).
+FRAMINGS = [
+    (1.08, 0.5, 0.5, "push-in"),
+    (1.28, 0.5, 0.35, "pan-right"),
+    (1.14, 0.25, 0.5, "pull-out"),
+    (1.32, 0.7, 0.4, "pan-left"),
+]
 MAX_SHOT_S = 2.5
 
 
@@ -307,16 +312,32 @@ def shot_frames(start, end, word_starts, fps, max_s=MAX_SHOT_S):
     return [b - a for a, b in zip(cuts, cuts[1:] + [total])]
 
 
-def footage_filter(clip, scene_number, W, H, fps, shot=0, offset=0.0):
-    """Crop a stock clip to the frame and darken it enough for on-screen text.
-    shot picks the framing, so consecutive shots of one clip read as cuts; offset is where in the clip it starts."""
+def footage_filter(clip, scene_number, W, H, fps, shot=0, offset=0.0, dur_s=2.5):
+    """Crop a stock clip to the frame with subtle 2.5D Ken Burns camera motion and darken it for on-screen text.
+    shot picks the framing and camera move, so consecutive shots read as directed cuts; offset is clip start time."""
     # Darken by scaling luma above black, not subtracting: a flat offset crushed dark footage to black (colorlevels segfaults here).
     dim = 0.83 if scene_number == 1 else 0.91  # keep subtitles and timed hook text readable
-    zoom, x, y = FRAMINGS[shot % len(FRAMINGS)]
-    w, h = int(W * zoom) // 2 * 2, int(H * zoom) // 2 * 2
+    zoom, x, y, move = FRAMINGS[shot % len(FRAMINGS)]
+    overscan = max(zoom, 1.14)  # room for smooth pan/push without black edges
+    w, h = int(W * overscan) // 2 * 2, int(H * overscan) // 2 * 2
     start = f"trim=start={offset:.3f},setpts=PTS-STARTPTS," if offset else ""
-    return (f"{start}{letterbox_crop(clip)}scale={w}:{h}:force_original_aspect_ratio=increase,crop={W}:{H}:(in_w-out_w)*{x}:(in_h-out_h)*{y},fps={fps},"
-            f"lutyuv=y=16+(val-16)*{dim},eq=saturation=1.05,setsar=1,format=yuv420p")
+    d = max(float(dur_s), 0.5)
+    prog = f"min(1\\,t/{d:.2f})"
+    if move == "pan-right":
+        cx = f"(iw-ow)*({max(0.0, x - 0.12):.2f}+0.24*{prog})"
+        cy = f"(ih-oh)*{y}"
+    elif move == "pan-left":
+        cx = f"(iw-ow)*({min(1.0, x + 0.12):.2f}-0.24*{prog})"
+        cy = f"(ih-oh)*{y}"
+    elif move == "pull-out":
+        cx = f"(iw-ow)*({x}+0.04*(1-{prog}))"
+        cy = f"(ih-oh)*({y}+0.04*(1-{prog}))"
+    else:  # push-in
+        cx = f"(iw-ow)*({x}-0.03*{prog})"
+        cy = f"(ih-oh)*({y}-0.03*{prog})"
+    return (f"{start}{letterbox_crop(clip)}scale={w}:{h}:force_original_aspect_ratio=increase,"
+            f"crop={W}:{H}:{cx}:{cy},fps={fps},"
+            f"lutyuv=y=16+(val-16)*{dim},eq=saturation=1.08:contrast=1.03,vignette=PI/6,setsar=1,format=yuv420p")
 
 
 def encode_shots(clip, scene_number, start, end, word_starts, cfg, seg, venc):
@@ -324,8 +345,9 @@ def encode_shots(clip, scene_number, start, end, word_starts, cfg, seg, venc):
     out, done = [], 0
     for i, n in enumerate(shot_frames(start, end, word_starts, cfg["fps"], cfg.get("max_shot_s", MAX_SHOT_S))):
         path = seg.with_name(f"{seg.name}-{i}.mp4")
+        dur_s = n / cfg["fps"]
         run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", str(clip), "-frames:v", str(n), "-an",
-             "-vf", footage_filter(str(clip), scene_number, cfg["width"], cfg["height"], cfg["fps"], i, done / cfg["fps"]),
+             "-vf", footage_filter(str(clip), scene_number, cfg["width"], cfg["height"], cfg["fps"], i, done / cfg["fps"], dur_s),
              *venc, str(path)])
         out.append(path)
         done += n
