@@ -22,7 +22,7 @@ function hit(rooms, wallH) { // one merged invisible mesh per room: floor and ba
   return geos.length ? mergeGeometries(geos) : null;
 }
 
-export default function Ground({ town, frame, owners, busyRooms }) {
+export default function Ground({ town, frame, owners, busyRooms, bedColors }) {
   const key = owners.map((o) => `${o.floor}${o.hue}`).join("|");
   const data = useMemo(() => groundData(town, frame, owners), [town, frame, key]); // eslint-disable-line react-hooks/exhaustive-deps
   const hits = useMemo(() => [...data.rooms].map(([room, cells]) => ({ id: room === "quarters" ? "quarters" : `r${room}`, cells, geo: hit(cells) })), [data]);
@@ -45,10 +45,10 @@ export default function Ground({ town, frame, owners, busyRooms }) {
       {data.falls.map((f, i) => <group key={i}><Fall at={[f.x, f.y, f.z]} axis={f.axis} len={f.len} w={f.w} speed={f.speed} /><Puffs at={[f.x, f.y + 0.1, f.z]} count={8} rise={1.1} color="#d8f2ff" size={0.4 * f.w} spread={0.5 * f.w} speed={0.5} /></group>)}
       {data.hero && <HeroTree at={data.hero.p} />}
       {data.beds.map((b) => {
-        const o = owners[b.i];
+        const color = bedColors?.[b.i] || owners[b.i]?.color || "#8b7bd8";
         return (
           <group key={`bed${b.i}`} position={b.p} {...on("quarters")}>
-            <Box p={[-0.42, 0, -0.42]} s={[0.84, 0.18, 0.84]} c={o?.color || "#8b7bd8"} /><Box p={[-0.36, 0.18, -0.36]} s={[0.3, 0.1, 0.55]} c="#fffaf0" />
+            <Box p={[-0.42, 0, -0.42]} s={[0.84, 0.18, 0.84]} c={color} /><Box p={[-0.36, 0.18, -0.36]} s={[0.3, 0.1, 0.55]} c="#fffaf0" />
           </group>
         );
       })}

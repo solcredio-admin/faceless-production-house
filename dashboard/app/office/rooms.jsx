@@ -5,6 +5,9 @@ import { at, Block } from "./scenery";
 const THEMES = [
   ["research", "📚", "plank", ["shelf", "shelf", "globe", "books", "lamp", "plant"]],
   ["topic", "🔍", "checker", ["cabinet", "board", "magnifier", "books", "cabinet", "lamp"]],
+  ["ingest", "🎥", "metal", ["camera", "reel", "mixer", "spotlight", "papers", "coffee"]],
+  ["curated", "✂️", "plank", ["camera", "easel", "reel", "board", "lamp", "papers"]],
+  ["style_reference", "🖌️", "checker", ["easel", "paints", "spotlight", "board", "plant", "lamp"]],
   ["storyboard", "🖼️", "plank", ["board", "easel", "board", "paints", "lamp", "papers"]],
   ["script", "✍️", "plank", ["shelf", "typewriter", "papers", "coffee", "lamp", "plant"]],
   ["assets", "🎞️", "checker", ["camera", "reel", "crate", "spotlight", "reel", "crate"]],

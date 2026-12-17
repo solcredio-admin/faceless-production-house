@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldReturnToQuarters } from "../../lib/worker-room.mjs";
 import { buildTown, hash, key, neighbors, stepBots } from "../../lib/town.mjs";
+import { botPersona, botRoomSpot, JOB, roomLabel, taskBots } from "../world/state.mjs";
 import { DizzyStars, Face } from "./faces";
 import { Asset, at, Block, poly, Shore, Texture } from "./scenery";
 import { useWeather, Weather } from "./weather";
@@ -27,31 +28,16 @@ const LV = 14, SLAB = 18, WALL = 20, STEP_MS = 420, BASE = -LV - SLAB;
 const center = (x, y, z) => at(x + 0.5, y + 0.5, z * LV);
 const WOOD = { top: "#b97a45", left: "#8a552c", right: "#6e4222" };
 
-const ROOM_LABELS = {
-  research: "Research Cabin", topic_qa: "Fact-check Studio", script: "Script Studio", storyboard: "Storyboard Studio",
-  archiver: "Archive Cabin", assets: "Footage Atelier", animate: "Animation Studio",
-  "tts+subtitles": "Voice & Caption Booth", playback_check: "Screening Room", render: "Editing Studio",
-  "schedule+publish+verify": "Publishing Office", start_production: "Production Office",
-  "analytics+portfolio": "Analytics House", "video_qa+metadata+bot_review": "Quality Lab",
-  "watchdog+report": "Operations Watch", noop: "Utility Hut", sleep: "Utility Hut", fail: "Retry Workshop",
-};
-const roomLabel = (kind = "") => ROOM_LABELS[kind] || kind.split("+").map((part) => part.replaceAll("_", " ")).join(" & ") || "Worker Hut";
 // Every worker gets its own accent: golden-angle hues, the first one being the orange of the art.
 const ART_HUE = 32;
-const theme = (i) => { const hue = Math.round(ART_HUE + i * 137.5) % 360; return { hue, color: `hsl(${hue} 92% 54%)` }; };
+const theme = (i, shift = 0) => { const hue = Math.round(ART_HUE + i * 137.5 + shift) % 360; return { hue, color: `hsl(${hue} 92% 54%)` }; };
 
 const BUSY = ["excited", "focused", "intense", "stressed", "dizzy"];
-
-const JOB = {
-  research: "researching", topic_qa: "checking topics", start_production: "starting a video", script: "writing a script",
-  storyboard: "storyboarding", tts: "recording narration", subtitles: "timing subtitles", render: "editing video",
-  video_qa: "checking the video", metadata: "writing titles", assets: "finding footage", animate: "animating",
-  playback_check: "test-playing", schedule: "scheduling", publish: "uploading", verify: "verifying", analytics: "reading analytics", portfolio: "reviewing channels",
-};
 
 export function mood(w) {
   if (w.state === "off") return { mood: "sleepy", face: "😴", say: "switched off, sleeping" };
   if (w.state === "down") return { mood: "broken", face: "🔧", say: "not checking in" };
+  if (w.state === "waiting") return { mood: "focused", face: "⏳", say: `${w.queued || 1} queued, waiting` };
   if (w.state === "working") {
     const job = JOB[w.job_kind] || w.job_kind;
     if ((w.queued || 0) > 25 || (w.job_seconds || 0) > 600) return { mood: "dizzy", face: "😵", say: `${job}, overworked` };
@@ -184,7 +170,8 @@ function tile(town, x, y, owners) {
   } else if (cell.prop) {
     item = <Prop kind={owner.props[Number(cell.prop.slice(1))]} x={x} y={y} z={h} color={owner.color} busy={owner.busy} />;
   } else if (cell.bed != null) {
-    item = <><Block x={x + 0.08} y={y + 0.08} w={0.84} d={0.84} h={3} z={h} top={owners[cell.bed].color} left="#8b5e3c" right="#6e482c" />
+    const bedColor = owners.bedColors?.[cell.bed] || owners[cell.bed]?.color || "#8b7bd8";
+    item = <><Block x={x + 0.08} y={y + 0.08} w={0.84} d={0.84} h={3} z={h} top={bedColor} left="#8b5e3c" right="#6e482c" />
       <Block x={x + 0.14} y={y + 0.14} w={0.3} d={0.55} h={3} z={h + 3} top="#fffaf0" left="#e5d9c3" right="#d6c7ad" /></>;
   }
   return (
@@ -228,29 +215,32 @@ function RoomSign({ room, label, task, color }) {
 
 const facingFor = ([ax, ay], [bx, by]) => (bx > ax ? "se" : by > ay ? "sw" : bx < ax ? "nw" : "ne");
 
-// One tick of the town: decide where each bot is headed, then let them all take a hop without colliding.
-function advance(town, bots, workers, still) {
+// One tick of the town: decide where each task bot is headed, then let them all take a hop without colliding.
+function advance(town, bots, taskBotList, roomCells, still) {
   const taken = new Set(Object.values(bots).map((b) => key(...b.pos)));
-  const plan = workers.map((w, i) => {
-    const asleep = shouldReturnToQuarters(w), home = asleep ? town.beds[i] : town.rooms[i].spot;
-    const bot = bots[w.name];
+  const plan = taskBotList.map((tb) => {
+    const w = tb.w;
+    const room = town.rooms[tb.i];
+    const workSpot = room ? botRoomSpot(room, roomCells[tb.i], tb.j) : [0, 0];
+    const asleep = shouldReturnToQuarters(w);
+    const home = asleep ? (town.beds[tb.botIndex] || town.beds[tb.i] || workSpot) : workSpot;
+    const bot = bots[tb.id];
     if (!bot || still || !town.cells.has(key(...bot.pos))) return { pos: home, target: home, facing: "sw" };
     let target = home;
     if (w.state === "down") target = null;
-    else if (w.state !== "working" && !asleep && town.cells.get(key(...bot.pos)).room === i) {
-      // idle in its own room: finish the stroll it is on, now and then start another
-      target = bot.target && town.cells.get(key(...bot.target))?.room === i ? bot.target : bot.pos;
+    else if (w.state !== "working" && !asleep && town.cells.get(key(...bot.pos)).room === tb.i) {
+      target = bot.target && town.cells.get(key(...bot.target))?.room === tb.i ? bot.target : bot.pos;
       if (key(...target) === key(...bot.pos) && Math.random() < 0.15) {
-        const near = neighbors(town.cells, bot.pos).filter((c) => town.cells.get(key(...c)).room === i && !taken.has(key(...c)));
+        const near = neighbors(town.cells, bot.pos).filter((c) => town.cells.get(key(...c)).room === tb.i && !taken.has(key(...c)));
         target = near[Math.floor(Math.random() * near.length)] || bot.pos;
       }
     }
     return { ...bot, target, atWork: w.state === "working" || asleep };
   });
-  return Object.fromEntries(stepBots(town.cells, plan).map((b, i) => {
+  return Object.fromEntries(stepBots(town.cells, plan).map((b, idx) => {
     const moved = key(...b.from) !== key(...b.pos);
     const facing = moved ? facingFor(b.from, b.pos) : b.atWork && !b.blocked ? "sw" : b.facing;
-    return [workers[i].name, { ...b, facing }];
+    return [taskBotList[idx].id, { ...b, facing }];
   }));
 }
 
@@ -263,16 +253,19 @@ export default function Office() {
   const [positions, setPositions] = useState({});
   const [hover, setHover] = useState(null);
   const wx = useWeather();
-  const workersRef = useRef([]);
+  const taskBotsRef = useRef([]);
   const roster = data?.workers || [];
-  const town = useMemo(() => buildTown(roster.length), [roster.length]);
+  const taskBotList = useMemo(() => taskBots(roster, data?.queued_by_kind || {}), [roster, data?.queued_by_kind]);
+  const town = useMemo(() => buildTown(roster.length, false, false, taskBotList.length), [roster.length, taskBotList.length]);
+  const roomCells = useMemo(() => town.rooms.map((r) => [...town.cells].filter(([, c]) => c.room === r.id && !c.blocked).map(([k]) => k.split(",").map(Number))), [town]);
+  useEffect(() => { taskBotsRef.current = taskBotList; }, [taskBotList]);
   useEffect(() => {
     let alive = true;
     const load = () => fetch("/api/workers").then((r) => r.json())
       .then((d) => {
         if (!alive) return;
         if (d.error) { setError(d.error); return; }
-        workersRef.current = d.workers || [];
+        taskBotsRef.current = taskBots(d.workers || [], d.queued_by_kind || {});
         useWorld.getState().setData(d);
         setData(d);
         setError(null);
@@ -284,36 +277,47 @@ export default function Office() {
   }, []);
   useEffect(() => {
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const step = () => setPositions((bots) => advance(town, bots, workersRef.current, still));
+    const step = () => setPositions((bots) => advance(town, bots, taskBotsRef.current, roomCells, still));
     step();
     const t = setInterval(step, STEP_MS);
     return () => clearInterval(t);
-  }, [town]);
+  }, [town, roomCells]);
 
   const seen = new Map(), totals = new Map();
   for (const w of roster) totals.set(w.kind, (totals.get(w.kind) || 0) + 1);
-  const bots = roster.map((w, i) => {
+  const roomOwners = roster.map((w, i) => {
     const ordinal = (seen.get(w.kind) || 0) + 1;
     seen.set(w.kind, ordinal);
     const label = roomLabel(w.kind || ""), m = mood(w);
-    const here = positions[w.name];
-    const pos = here && town.cells.has(key(...here.pos)) ? here.pos : town.rooms[i].spot;
+    return { ...w, ...m, ...theme(i), role: totals.get(w.kind) > 1 ? `${label} #${ordinal}` : label, ...roomTheme(w.kind || ""), busy: BUSY.includes(m.mood) };
+  });
+  const bots = taskBotList.map((tb) => {
+    const w = tb.w, m = mood(w);
+    const here = positions[tb.id];
+    const workSpot = town.rooms[tb.i] ? botRoomSpot(town.rooms[tb.i], roomCells[tb.i], tb.j) : [0, 0];
+    const pos = here && town.cells.has(key(...here.pos)) ? here.pos : workSpot;
     const from = here && town.cells.has(key(...here.from)) ? here.from : pos;
     const moving = key(...pos) !== key(...from);
-    return { ...w, ...m, ...theme(i), role: totals.get(w.kind) > 1 ? `${label} #${ordinal}` : label, ...roomTheme(w.kind || ""),
+    return {
+      ...w, ...m, ...theme(tb.i, tb.j * 37),
+      name: tb.id,
+      role: `${botPersona(tb.id, taskBotList)} (${tb.taskTitle})`,
+      ...roomTheme(w.kind || ""),
       busy: BUSY.includes(m.mood), pos, from, moving, blocked: Boolean(here?.blocked), facing: here?.facing || "sw",
       z: town.cells.get(key(...pos)).z, fromZ: town.cells.get(key(...from)).z,
-      dream: shouldReturnToQuarters(w) ? dreamOf(w) : null };
+      dream: shouldReturnToQuarters(w) ? dreamOf(w) : null,
+    };
   });
+  roomOwners.bedColors = bots.map((b) => b.color);
   for (const b of bots) b.greeting = b.moving && bots.some((o) => o !== b && o.moving && Math.abs(o.pos[0] - b.pos[0]) + Math.abs(o.pos[1] - b.pos[1]) <= 1);
 
   // Floor tiles only change when a room's owner or busy state does, not on every hop.
-  const looks = bots.map((b) => `${b.kind}:${b.busy}`).join("|");
+  const looks = roomOwners.map((b) => `${b.kind}:${b.busy}`).join("|") + `:${bots.length}`;
   const tiles = useMemo(() => {
-    if (!bots.length) return [];
+    if (!roomOwners.length) return [];
     return [[town.cells, tile], [town.scenery, ground]].flatMap(([map, draw]) => [...map.keys()].map((k) => {
       const [x, y] = k.split(",").map(Number);
-      return { d: x + y, el: <g key={k}>{draw(town, x, y, bots)}</g> };
+      return { d: x + y, el: <g key={k}>{draw(town, x, y, roomOwners)}</g> };
     }));
   }, [town, looks]); // eslint-disable-line react-hooks/exhaustive-deps
   // Painter's order. A hopping bot sorts with the nearer of its two blocks so neither one covers it.
@@ -330,7 +334,7 @@ export default function Office() {
   const hb = bots.find((b) => b.name === hover);
   const tip = hb && (() => {
     const [a, b] = center(hb.pos[0], hb.pos[1], hb.z);
-    const l2 = [hb.say, hb.job_target?.replace(/^P-\d{4}-\d{2}-/, "P-"), hb.dream].filter(Boolean).join(" · ");
+    const l2 = [hb.role, hb.say, hb.job_target?.replace(/^P-\d{4}-\d{2}-/, "P-"), hb.dream].filter(Boolean).join(" · ");
     const w = l2.length * 5.7 + 20;
     return (
       <g pointerEvents="none" transform={`translate(${a},${b - 58})`}>
@@ -340,20 +344,25 @@ export default function Office() {
     );
   })();
 
+  const toggleView = () => setViewMode((m) => (m === "town" ? "workflow" : "town"));
+
   return (
-    <section className="house-screen" onDoubleClick={() => setViewMode((m) => (m === "town" ? "workflow" : "town"))}>
+    <section className="house-screen" onDoubleClick={toggleView}>
       {error && <p className="error">Can't reach the workers right now: {error}</p>}
       {viewMode === "workflow" ? (
-        <WorkflowCanvas workers={roster} jobs={data?.jobs || {}} queuedByKind={data?.queued_by_kind || {}} />
+        <div className="workflow-shell">
+          <button type="button" className="workflow-back-btn" onClick={toggleView}>← Back to 3D Worker Town</button>
+          <WorkflowCanvas workers={roster} jobs={data?.jobs || {}} queuedByKind={data?.queued_by_kind || {}} />
+        </div>
       ) : gl ? (
-        <div className="floor2 town"><World3D onFail={() => setGl(false)} /></div>
+        <div className="floor2 town"><World3D onFail={() => setGl(false)} onToggleWorkflow={toggleView} /></div>
       ) : (
         <div className="floor2 town" data-wx={wx}>
           {roster.length ? (
-            <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="group" aria-label={`Isometric worker town: ${town.rooms.length} worker rooms, ${bots.filter((b) => b.busy).length} workers active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
+            <svg viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`} role="group" aria-label={`Isometric worker town: ${town.rooms.length} worker rooms, ${bots.length} task bots, ${bots.filter((b) => b.busy).length} active, ${data?.jobs?.queued || 0} jobs queued, ${data?.jobs?.dead || 0} need attention.`}>
               {scene.map((item) => item.el)}
               <Weather wx={wx} box={[minX, minY, maxX - minX, maxY - minY]} />
-              {bots.map((b, i) => <RoomSign key={b.name} room={town.rooms[i]} label={`${b.icon} ${b.role}`} color={b.color} task={b.state === "working" ? JOB[b.job_kind] || b.job_kind : null} />)}
+              {roomOwners.map((b, i) => <RoomSign key={b.name} room={town.rooms[i]} label={`${b.icon} ${b.role}`} color={b.color} task={b.state === "working" ? JOB[b.job_kind] || b.job_kind : null} />)}
               <RoomSign room={q} label="Sleeping quarters" color="#8b7bd8" />
               {tip}
             </svg>

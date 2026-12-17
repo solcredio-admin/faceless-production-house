@@ -1,23 +1,80 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hrefFor, roomLabel, summarize, workerLook } from "../app/world/state.mjs";
+import { botPersona, botRoomSpot, hrefFor, roomLabel, summarize, taskBots, workerLook } from "../app/world/state.mjs";
 import { groundData, makeFrame, topY } from "../app/world/groundData.mjs";
 import { buildTown } from "../lib/town.mjs";
 
 test("worker states map to animations and faces without inventing state", () => {
   assert.equal(workerLook({ state: "off" }).anim, "sleeping");
   assert.equal(workerLook({ state: "down" }).face, "broken");
+  assert.equal(workerLook({ state: "waiting", queued: 3 }).anim, "waiting");
   assert.equal(workerLook({ state: "working", job_kind: "script", job_seconds: 60 }).anim, "typing");
   assert.equal(workerLook({ state: "working", job_kind: "render", job_seconds: 5 }).face, "excited");
   assert.equal(workerLook({ state: "idle", last_status: "failed", last_ago_s: 30 }).face, "upset");
   assert.equal(workerLook({ state: "weird" }).face, "unknown");
 });
 
-test("room names and links follow the worker's job kind", () => {
+test("room names and links follow the worker's job kind including archive, curated, and style lab", () => {
   assert.equal(roomLabel("render"), "Editing Studio");
+  assert.equal(roomLabel("archive"), "Archive Cabin");
+  assert.equal(roomLabel("ingest+transcribe+detect+curated_storyboard"), "Curated Studio");
+  assert.equal(roomLabel("style_reference"), "Style Lab");
   assert.equal(roomLabel("render+curated_storyboard"), "render & curated storyboard");
-  assert.equal(hrefFor("analytics+portfolio"), "/portfolio");
+  assert.equal(hrefFor("analytics+portfolio"), "/portfolio?tab=stats");
+  assert.equal(hrefFor("schedule+publish+verify"), "/schedule");
+  assert.equal(hrefFor("style_reference"), "/styles");
   assert.equal(hrefFor("script"), "/workers");
+});
+
+test("every worker and every task gets its own bot with per-task queues, waiting state, and targeted reactions", () => {
+  const workers = [
+    { name: "w-tts", kind: "tts+subtitles", state: "working", job_kind: "tts", job_target: "P-1", queued: 5 },
+    { name: "w-pub", kind: "schedule+publish+verify", state: "idle", last_status: "done", last_ago_s: 15, done_kind: "publish", done_today: 4 },
+    { name: "w-cur", kind: "ingest+transcribe+detect+curated_storyboard", state: "off" },
+    { name: "w-script", kind: "script", state: "idle", last_ago_s: 100 },
+  ];
+  const bots = taskBots(workers, { tts: 2, subtitles: 3, schedule: 0, publish: 1, verify: 0, script: 4 });
+  assert.equal(bots.length, 2 + 3 + 4 + 1);
+  // Multi-task working room: active task is working, sibling with queued jobs is waiting
+  assert.equal(bots[0].task, "tts");
+  assert.equal(bots[0].w.state, "working");
+  assert.equal(bots[0].w.queued, 2);
+  assert.equal(bots[1].task, "subtitles");
+  assert.equal(bots[1].w.state, "waiting");
+  assert.equal(bots[1].w.queued, 3);
+  // Targeted celebration: only the publish bot celebrates, not schedule or verify
+  assert.equal(workerLook(bots[2].w).anim, "idle");
+  assert.equal(workerLook(bots[3].w).anim, "celebrating");
+  assert.equal(workerLook(bots[4].w).anim, "idle");
+  // Switched-off curated room: all 4 task bots sleep
+  for (let k = 5; k < 9; k++) assert.equal(workerLook(bots[k].w).asleep, true);
+  // Every bot gets a unique persona name
+  assert.equal(new Set(bots.map((b) => botPersona(b.id, bots))).size, bots.length);
+});
+
+test("every task bot gets its own bed and unique room work spot reachable over trails", () => {
+  const workers = [
+    { name: "w1", kind: "tts+subtitles", state: "idle" },
+    { name: "w2", kind: "video_qa+metadata+bot_review", state: "idle" },
+    { name: "w3", kind: "ingest+transcribe+detect+curated_storyboard", state: "off" },
+    { name: "w4", kind: "schedule+publish+verify", state: "idle" },
+    { name: "w5", kind: "render", state: "idle" },
+  ];
+  const bots = taskBots(workers);
+  assert.equal(bots.length, 13);
+  const town = buildTown(workers.length, true, false, bots.length);
+  assert.equal(town.beds.length, bots.length);
+  assert.equal(new Set(town.beds.map((b) => b.join())).size, bots.length);
+  for (const wIndex of workers.keys()) {
+    const room = town.rooms[wIndex];
+    const walkable = [...town.cells].filter(([, c]) => c.room === room.id && !c.blocked).map(([k]) => k.split(",").map(Number));
+    const roomBots = bots.filter((b) => b.i === wIndex);
+    const spots = roomBots.map((b) => botRoomSpot(room, walkable, b.j));
+    assert.equal(new Set(spots.map((s) => s.join())).size, roomBots.length, `distinct work spots in room ${wIndex}`);
+    roomBots.forEach((b, j) => {
+      assert.deepEqual(findPath(town.cells, spots[j], town.beds[b.botIndex]).at(-1), town.beds[b.botIndex], `bot ${b.id} reaches its bed`);
+    });
+  }
 });
 
 test("summary counts come from worker rows and job counts only", () => {

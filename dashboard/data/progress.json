@@ -1,6 +1,6 @@
 {
   "project": "Faceless Production House",
-  "updated": "2026-12-15",
+  "updated": "2026-12-17",
   "currentPhase": 8,
   "decisions": [
     {
@@ -453,222 +453,143 @@
     },
     {
       "id": 9,
-      "name": "Brand sponsorships",
-      "goal": "Once channels earn good views, find brands to sponsor them. Planned only, not built yet.",
+      "name": "Trending formula engine",
+      "goal": "Move from Wikipedia-first topics to a multi-signal Trend Radar, educational outlier & formula extractor, and versioned formulas competing in the bandit. See docs/ROADMAP.md.",
       "tasks": [
         {
-          "title": "Sponsor-readiness score per channel (views, retention, niche fit)",
+          "title": "Multi-signal Trend Radar (YouTube charts, RSS, science/history feeds)",
           "status": "todo",
-          "note": "Uses the analytics snapshots from Phase 7."
+          "note": "Always-on pool within YouTube quota; decouple timely topics from mandatory Wikipedia matches."
         },
         {
-          "title": "Find and rank brands that fit each niche",
+          "title": "Educational outlier and structural formula extractor",
           "status": "todo",
-          "note": "Research stage, same pull-based pattern as topic research."
+          "note": "Detect >=3x–5x channel median outliers and extract hook, pacing, packaging, and visual structure."
         },
         {
-          "title": "Draft outreach and sponsor-read scripts for your approval",
+          "title": "Versioned formula registry plugged into the bandit",
           "status": "todo",
-          "note": "Nothing is sent without your approval, like publishing."
+          "note": "Compete complete formulas per channel and transfer winners across channels."
         },
         {
-          "title": "Track deals and sponsorship revenue on the dashboard",
+          "title": "Trends & Formulas tab on Overview",
           "status": "todo",
-          "note": "Adds a sponsorship column next to estimated YouTube revenue."
+          "note": "Shows rising topics, matched formulas, and live formula win rates."
         }
       ]
     },
     {
       "id": 10,
-      "name": "Rights registry and trend radar",
-      "goal": "Know what we may use and what is trending before building new lines. Planned only. See docs/ROADMAP.md.",
+      "name": "Edutainment craft upgrade",
+      "goal": "Make every automated video genuinely entertaining and genuinely educational: dual-value scripts, data-driven Blender visuals, and mood-matched licensed audio.",
       "tasks": [
         {
-          "title": "Rights registry: own, permission, open-license, blocked",
+          "title": "Dual entertainment + educational QA rubric",
           "status": "todo",
-          "note": "Ingestion refuses anything not registered."
+          "note": "3-second curiosity hook, mid-video re-hook, and one verified mental model or mechanism per video."
         },
         {
-          "title": "Trend radar: YouTube charts, comment timestamps, Google Trends, Reddit, podcast and Twitch charts",
+          "title": "Data-driven Blender educational primitives",
           "status": "todo",
-          "note": "Always-on pool, within the YouTube quota."
+          "note": "Animated comparison bars, scale visuals, timelines, flow diagrams, and camera storytelling."
         },
         {
-          "title": "Google Analytics 4 and Search Console connectors",
+          "title": "Mood-matched licensed music and real SFX packs",
           "status": "todo",
-          "note": "For our own sites and newsletter only."
+          "note": "Wire sfx/manifest.json and mood-tagged CC0/licensed music into sound.py and Mac renders."
         },
         {
-          "title": "Meta and TikTok trend and insight connectors",
+          "title": "Optional public-domain visual anchors with attribution",
           "status": "todo",
-          "note": "After app review; TikTok Creative Center read sparingly."
-        },
-        {
-          "title": "Trends tab on Overview",
-          "status": "todo",
-          "note": "Shows what the radar found and what we used."
+          "note": "Wikimedia Commons, NASA media, and Library of Congress for science and history credibility."
         }
       ]
     },
     {
       "id": 11,
-      "name": "Clip engine on our own videos",
-      "goal": "Turn each long-form video into 3 to 6 Shorts. No rights risk. Planned only.",
+      "name": "Multimodal autonomous QA",
+      "goal": "Give the review bot eyes and ears (keyframe + audio inspection), surgical auto-revision, and graduated autonomy with circuit-breakers.",
       "tasks": [
         {
-          "title": "Moment finder scoring hook, stand-alone sense, emotion and retention",
+          "title": "Vision + audio frame inspection for review bot",
           "status": "todo",
-          "note": "Transcript windows ranked by the local LLM."
+          "note": "Check visual-to-narration alignment, caption readability, 3D geometry, and voice-to-music SNR."
         },
         {
-          "title": "9:16 reframe and clip production type",
+          "title": "Targeted single-stage auto-revision loop",
           "status": "todo",
-          "note": "New clip status path through QA, review and publish."
+          "note": "Re-run only script, scene_design, subtitles, or tts (capped at 2 passes) via revise.py."
         },
         {
-          "title": "Animated layer: captions, title card, progress bar, end card",
+          "title": "Graduated channel autonomy tiers (Supervised / Spot-Check / Autonomous)",
           "status": "todo",
-          "note": "Reuses subtitles, Blender motion and sound."
-        },
-        {
-          "title": "Per-clip metadata and parent video link",
-          "status": "todo",
-          "note": "Pinned comment and description."
-        },
-        {
-          "title": "Clip analytics and views to parent click-through",
-          "status": "todo",
-          "note": "Feeds the learning loop."
+          "note": "Per-channel setting with automatic retention and rejection circuit-breakers."
         }
       ]
     },
     {
       "id": 12,
-      "name": "Kids learning channels",
-      "goal": "Alphabet, phonics, how to read, nursery rhymes, counting. Always human review, made for kids. Planned only.",
+      "name": "Long-form & own-content Shorts funnel",
+      "goal": "Automated 16:9 educational explainers (5–10 min) plus an own-content clip engine turning each episode into 3–6 Shorts with zero rights risk.",
       "tasks": [
         {
-          "title": "Curriculum table and word lists",
+          "title": "Automated 16:9 multi-chapter educational pipeline on Mac",
           "status": "todo",
-          "note": "Lessons come from a syllabus, boosted by trend data."
+          "note": "Chunked per-chapter Blender rendering, chapter timestamps, and high-CTR thumbnails."
         },
         {
-          "title": "Kids styles: slow, bright, large type, no flashing",
+          "title": "Own-content 9:16 Shorts clip engine",
           "status": "todo",
-          "note": "Blender renderer on the Mac."
+          "note": "Reframe 16:9 Blender scenes natively to 9:16 with fresh hook cards and parent episode funnel links."
         },
         {
-          "title": "Own melodies and voices for rhymes",
+          "title": "Automated title + thumbnail A/B packaging iteration",
           "status": "todo",
-          "note": "Evaluate synthesized music and licensed services."
-        },
-        {
-          "title": "Kids QA gate: spelling, pace, content, no auto-approve",
-          "status": "todo",
-          "note": "Bot may not approve kids videos."
-        },
-        {
-          "title": "Made-for-kids and AI disclosure compliance check",
-          "status": "todo",
-          "note": "Owner reads the live policy before launch."
+          "note": "Feed packaging winners back into the Formula Bandit."
         }
       ]
     },
     {
       "id": 13,
-      "name": "Podcast and long-form clipping",
-      "goal": "Clip channels from permitted podcasts and open-license talks. Planned only.",
+      "name": "Multi-platform & localization",
+      "goal": "Activate TikTok, Instagram Reels, and Facebook Reels after platform audits, unify cross-platform analytics, and localize winning evergreen episodes.",
       "tasks": [
         {
-          "title": "Source ingestion and long-episode transcription on the Mac",
+          "title": "Activate built TikTok, Instagram, and Facebook Reels adapters",
           "status": "todo",
-          "note": "Benchmark before promising volume."
+          "note": "Platform-native safe zones, captions, and independent upload queues."
         },
         {
-          "title": "Speaker diarization and active-speaker reframe",
+          "title": "Unified cross-platform analytics into Formula Bandit",
           "status": "todo",
-          "note": ""
+          "note": "Normalize YouTube, TikTok, and Instagram metrics into percentile scores."
         },
         {
-          "title": "Permission workflow and takedown pause",
+          "title": "Multilingual localization for top evergreen episodes",
           "status": "todo",
-          "note": ""
-        },
-        {
-          "title": "One channel per show or theme with its own persona",
-          "status": "todo",
-          "note": ""
+          "note": "Translated scripts, captions, and Kokoro/multilingual audio tracks."
         }
       ]
     },
     {
       "id": 14,
-      "name": "Live stream clips",
-      "goal": "Clips of an ongoing live stream within minutes. Planned only.",
+      "name": "Growth loops, assets & sponsorships",
+      "goal": "Progressive learning series, viewer-question loop, brand sponsorships, and companion educational web assets measured with GA4/GSC.",
       "tasks": [
         {
-          "title": "Rolling HLS capture buffer",
+          "title": "Educational series, playlists, and evergreen refreshes",
           "status": "todo",
-          "note": ""
+          "note": "Comment assistant summarizes viewer questions into Phase 9 topics; replies always human-approved."
         },
         {
-          "title": "Chat, audio and transcript spike scoring",
+          "title": "Brand sponsorship readiness score and deal tracker",
           "status": "todo",
-          "note": ""
+          "note": "Research aligned educational sponsors and track deal revenue beside estimated ad revenue."
         },
         {
-          "title": "Fast render lane and one-tap Telegram approval",
+          "title": "Companion study guides, site, and GA4/GSC analytics",
           "status": "todo",
-          "note": "Moment to review-ready in under 5 minutes."
-        }
-      ]
-    },
-    {
-      "id": 15,
-      "name": "Multi-platform and localization",
-      "goal": "Same clips on TikTok, Reels and Facebook, plus other languages. Planned only.",
-      "tasks": [
-        {
-          "title": "Enable TikTok, Instagram and Facebook adapters after approvals",
-          "status": "todo",
-          "note": "Gated today."
-        },
-        {
-          "title": "Per-platform edits and analytics",
-          "status": "todo",
-          "note": ""
-        },
-        {
-          "title": "Translated scripts, captions and multi-language audio",
-          "status": "todo",
-          "note": ""
-        }
-      ]
-    },
-    {
-      "id": 16,
-      "name": "Growth loops and revenue",
-      "goal": "Owned audience, digital products, affiliate. Planned only.",
-      "tasks": [
-        {
-          "title": "Site and newsletter measured with Google Analytics",
-          "status": "todo",
-          "note": ""
-        },
-        {
-          "title": "Printables and transcript pages",
-          "status": "todo",
-          "note": ""
-        },
-        {
-          "title": "Series, playlists, end screens and comment assistant",
-          "status": "todo",
-          "note": "Replies drafted, never auto-posted."
-        },
-        {
-          "title": "Evergreen refresh of top performers",
-          "status": "todo",
-          "note": ""
+          "note": "Owned educational pages and UTM-tracked links."
         }
       ]
     }
@@ -692,6 +613,16 @@
     {
       "id": "CH04",
       "name": "History and documentaries",
+      "status": "active"
+    },
+    {
+      "id": "CH05",
+      "name": "Human behavior and psychology",
+      "status": "active"
+    },
+    {
+      "id": "CH06",
+      "name": "Ask Agy (AI news dialogue)",
       "status": "active"
     }
   ],

@@ -29,15 +29,21 @@ function pose(anim, t) {
 }
 
 const PREP = 0.4, AIR = 0.5, LAND = 0.15, BLOCK = 0.9;
-const LAMP = { working: "#3ddc84", idle: "#ffc233", sleeping: "#6b7280", error: "#ff4d4d" };
-const lampOf = (w, look) => (w.state === "working" ? LAMP.working : w.state === "down" || look.anim === "error" ? LAMP.error : look.asleep ? LAMP.sleeping : LAMP.idle);
+const LAMP = { working: "#3ddc84", waiting: "#ff9f43", idle: "#ffc233", sleeping: "#6b7280", error: "#ff4d4d" };
+const lampOf = (w, look) => (
+  w.state === "working" ? LAMP.working
+    : w.state === "down" || look.anim === "error" ? LAMP.error
+    : w.state === "waiting" ? LAMP.waiting
+    : look.asleep ? LAMP.sleeping
+    : LAMP.idle
+);
 
 export default function Worker({ id, w, look, home, hue, town, frame, roomCells, still }) {
   const root = useRef(), body = useRef(), ant = useRef(), face = useRef(), lamp = useRef();
   const pos = useRef(null);
   const tex = useMemo(() => faceTexture(look.face), [look.face]);
   const accent = useMemo(() => `hsl(${hue}, 92%, 54%)`, [hue]);
-  const lampColor = lampOf(w, look), working = w.state === "working";
+  const lampColor = lampOf(w, look), working = w.state === "working", waiting = w.state === "waiting", errored = w.state === "down" || look.anim === "error";
   const hovered = useWorld((s) => s.hover?.type === "worker" && s.hover.id === id);
   const selected = useWorld((s) => s.selected?.type === "worker" && s.selected.id === id);
   const set = useWorld.getState;
@@ -107,7 +113,7 @@ export default function Worker({ id, w, look, home, hue, town, frame, roomCells,
       }
     }
     if (!p.jump && !walking && !p.route.length) { // resting: the picked bot turns to face the camera as you orbit; the others settle to the default front
-      const want = selected ? Math.atan2(state.camera.position.x - p.x, state.camera.position.z - p.z) : FRONT;
+      const want = selected ? Math.atan2(state.camera.position.x - wx(frame, p.x), state.camera.position.z - wz(frame, p.z)) : FRONT;
       const d = Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw));
       p.yaw += d * Math.min(1, dt * (selected ? 8 : 6));
     }
@@ -121,8 +127,12 @@ export default function Worker({ id, w, look, home, hue, town, frame, roomCells,
     body.current.rotation.set(o.rx || 0, 0, o.rz || 0);
     body.current.scale.y = squash;
     ant.current.rotation.z = o.ant || 0;
-    // status light on the antenna tip: blinks while working (green), steady otherwise (amber idle, grey asleep, red down)
-    lamp.current.emissiveIntensity = working && !reduced ? (Math.sin(t * 7) > 0 ? 2 : 0.15) : 0.5;
+    // status light on the antenna tip: blinks green while working, pulses amber when waiting, blinks red on error, steady amber idle, dim grey asleep
+    lamp.current.emissiveIntensity = reduced ? 0.5
+      : working ? (Math.sin(t * 7) > 0 ? 2.1 : 0.15)
+      : errored ? (Math.sin(t * 9) > 0 ? 2.0 : 0.2)
+      : waiting ? (0.4 + 0.9 * (0.5 + 0.5 * Math.sin(t * 4)))
+      : look.asleep ? 0.15 : 0.55;
     // idle blink
     face.current.scale.y = look.anim === "idle" && !reduced && Math.sin(t * 0.9) > 0.985 ? 0.1 : 1;
   });

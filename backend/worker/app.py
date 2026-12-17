@@ -1105,6 +1105,135 @@ def published_videos(limit: int = 200):
     return [dict(zip(fields, r)) for r in rows]
 
 
+class PublicationPatch(BaseModel):
+    scheduled_for: datetime | None = None
+    cancel: bool = False
+    actor: str = Field(default="admin", min_length=1, max_length=100)
+
+
+@app.get("/schedule", dependencies=[Depends(auth)])
+def schedule_view(days_back: int = 45, days_ahead: int = 90):
+    """Calendar data: scheduled/published posts, approved unscheduled videos, and channel posting cadences."""
+    import publishing
+    with pool.connection() as c:
+        pub_rows = c.execute(
+            "SELECT p.id, p.status, ch.id, ch.name, t.title, pu.id, pa.platform, pa.label, pu.status, "
+            "pu.scheduled_for, pu.published_at, pu.url, pu.error, pu.detail->>'title', pu.detail->>'privacy', ap.reviewer, ap.decided_at, "
+            "ms.age_bucket, ms.metrics, ms.score, p.style, p.source "
+            "FROM publications pu JOIN productions p ON p.id=pu.production_id JOIN channels ch ON ch.id=p.channel_id "
+            "JOIN topics t ON t.id=p.topic_id JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+            "LEFT JOIN approvals ap ON ap.id=pu.approval_id "
+            "LEFT JOIN LATERAL (SELECT age_bucket, metrics, score FROM metrics_snapshots "
+            "WHERE publication_id=pu.id ORDER BY CASE age_bucket WHEN '28d' THEN 1 WHEN '7d' THEN 2 WHEN '48h' THEN 3 ELSE 4 END LIMIT 1) ms ON true "
+            "WHERE pa.platform<>'dryrun' AND pu.status<>'removed' "
+            "AND coalesce(pu.published_at, pu.scheduled_for) >= now() - make_interval(days => %s) "
+            "AND coalesce(pu.published_at, pu.scheduled_for) <= now() + make_interval(days => %s) "
+            "ORDER BY coalesce(pu.scheduled_for, pu.published_at) ASC, pu.id ASC LIMIT 600",
+            (min(max(days_back, 1), 180), min(max(days_ahead, 1), 180)),
+        ).fetchall()
+        unsched_rows = c.execute(
+            "SELECT p.id, ch.id, ch.name, t.title, p.publish_at, p.style, p.source, ap.reviewer, ap.decided_at "
+            "FROM productions p JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id "
+            "LEFT JOIN LATERAL (SELECT reviewer, decided_at FROM approvals WHERE production_id=p.id AND decision='approve' ORDER BY decided_at DESC LIMIT 1) ap ON true "
+            "WHERE p.status='approved' AND NOT EXISTS ("
+            "SELECT 1 FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+            "WHERE pu.production_id=p.id AND pa.platform<>'dryrun' AND pu.status<>'removed') "
+            "ORDER BY coalesce(p.publish_at, ap.decided_at, p.updated_at) ASC LIMIT 100"
+        ).fetchall()
+        ch_rows = c.execute("SELECT id, name, status, daily_quota, strategy FROM channels ORDER BY id").fetchall()
+        acc_rows = c.execute(
+            "SELECT channel_id, platform, label, enabled FROM platform_accounts WHERE platform<>'dryrun' AND removed_at IS NULL ORDER BY id"
+        ).fetchall()
+        now = datetime.now(timezone.utc)
+        channels = []
+        for ch_id, name, status, quota, strat in ch_rows:
+            strat = strat or {}
+            tz = strat.get("timezone", "Asia/Manila")
+            times = strat.get("publish_times", publishing.DEFAULT_PUBLISH_TIMES)
+            taken = publishing.taken_slots(c, ch_id)
+            try:
+                nxt = publishing.next_slot(now, times, tz, taken, quota or 1).isoformat()
+            except (RuntimeError, ValueError):
+                nxt = None
+            platforms = [{"platform": pl, "label": lb, "enabled": en} for cid, pl, lb, en in acc_rows if cid == ch_id]
+            channels.append({
+                "id": ch_id, "name": name, "status": status, "daily_quota": quota or 1,
+                "timezone": tz, "publish_times": times, "next_slot": nxt, "accounts": platforms,
+            })
+    pub_fields = ["production_id", "production_status", "channel_id", "channel", "topic", "publication_id", "platform",
+                  "account", "publication_status", "scheduled_for", "published_at", "url", "error", "video_title", "privacy",
+                  "approved_by", "approved_at", "metrics_bucket", "metrics", "performance_score", "style", "source"]
+    un_fields = ["production_id", "channel_id", "channel", "topic", "publish_at", "style", "source", "approved_by", "approved_at"]
+    return {
+        "publications": [dict(zip(pub_fields, r)) for r in pub_rows],
+        "unscheduled": [dict(zip(un_fields, r)) for r in unsched_rows],
+        "channels": channels,
+    }
+
+
+@app.patch("/publications/{pub_id}", dependencies=[Depends(auth)])
+def update_publication(pub_id: int, b: PublicationPatch):
+    """Reschedule or cancel a scheduled publication from the calendar."""
+    import publishing
+    with pool.connection() as c:
+        row = c.execute(
+            "SELECT pu.production_id, pu.status, pu.platform_account_id, pa.channel_id, pu.scheduled_for "
+            "FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pu.id=%s FOR UPDATE",
+            (pub_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "no such publication")
+        pid, status, acc_id, ch_id, prev_slot = row
+        if status not in ("scheduled", "failed", "blocked"):
+            raise HTTPException(409, f"cannot modify publication with status {status!r}")
+        if b.cancel:
+            c.execute("UPDATE publications SET status='removed', error='cancelled from schedule' WHERE id=%s", (pub_id,))
+            left = c.execute(
+                "SELECT count(*) FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+                "WHERE pu.production_id=%s AND pa.platform<>'dryrun' AND pu.status<>'removed'", (pid,)).fetchone()[0]
+            if left == 0:
+                c.execute("UPDATE productions SET status='approved', updated_at=now() WHERE id=%s AND status='scheduled'", (pid,))
+            event(c, b.actor, "publication", pub_id, "publication_cancelled", {"production_id": pid})
+            return {"id": pub_id, "status": "removed"}
+        if b.scheduled_for is None or b.scheduled_for.tzinfo is None:
+            raise HTTPException(422, "scheduled_for must include a time zone")
+        taken = [r[0] for r in c.execute(
+            "SELECT scheduled_for FROM publications WHERE platform_account_id=%s AND id<>%s AND status NOT IN ('failed','removed','blocked')",
+            (acc_id, pub_id))]
+        bad = publishing.slot_problems(datetime.now(timezone.utc), b.scheduled_for, taken, lead_min=10)
+        if bad:
+            raise HTTPException(422, "publish time " + "; ".join(bad))
+        c.execute("UPDATE publications SET scheduled_for=%s, status='scheduled', error=NULL WHERE id=%s", (b.scheduled_for, pub_id))
+        event(c, b.actor, "publication", pub_id, "publication_rescheduled", {
+            "production_id": pid, "from": prev_slot.isoformat() if prev_slot else None, "to": b.scheduled_for.isoformat(),
+        })
+        return {"id": pub_id, "status": "scheduled", "scheduled_for": b.scheduled_for.isoformat()}
+
+
+@app.post("/publications/{pub_id}/retry", dependencies=[Depends(auth)])
+def retry_publication(pub_id: int, actor: str = "admin"):
+    """Retry a failed or blocked publication if its approval hashes still match."""
+    with pool.connection() as c:
+        row = c.execute(
+            "SELECT pu.production_id, pu.status, ap.render_sha256, ap.metadata_sha256 "
+            "FROM publications pu JOIN approvals ap ON ap.id=pu.approval_id WHERE pu.id=%s FOR UPDATE",
+            (pub_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "no such publication")
+        pid, status, r_sha, m_sha = row
+        if status not in ("failed", "blocked"):
+            raise HTTPException(409, f"publication is {status!r}, not failed or blocked")
+        cur = dict(c.execute(
+            "SELECT DISTINCT ON (kind) kind, sha256 FROM artifacts WHERE production_id=%s AND kind IN ('render','metadata') "
+            "ORDER BY kind, version DESC", (pid,)).fetchall())
+        if cur.get("render") != r_sha or cur.get("metadata") != m_sha:
+            raise HTTPException(409, "approved files changed; review and approve the video again")
+        c.execute("UPDATE publications SET status='scheduled', error=NULL, scheduled_for=greatest(scheduled_for, now()) WHERE id=%s", (pub_id,))
+        event(c, actor, "publication", pub_id, "publication_retried", {"production_id": pid})
+        return {"id": pub_id, "status": "scheduled"}
+
+
 @app.get("/productions/{pid}/detail", dependencies=[Depends(auth)])
 def production_detail(pid: str):
     """Everything the review page shows. File paths are relative to the project folder (= the NAS layout)."""

@@ -16,6 +16,9 @@ const PROP = { // classic furniture name -> prop library name
 const TASK = [
   ["research", ["shelf", "shelf", "globe", "desk", "lamp", "plant", "cabinet", "table", "shelf", "crate", "paints", "lamp"], "board"],
   ["topic", ["cabinet", "flask", "desk", "globe", "cabinet", "lamp", "table", "plant", "shelf", "flask", "crate"], "board"],
+  ["ingest", ["camera", "tablet", "reel", "desk", "multimon", "lamp", "crate", "cabinet", "plant", "table", "camera", "reel"], "monitors"],
+  ["curated", ["camera", "tablet", "easel", "desk", "reel", "lamp", "table", "plant", "crate", "cabinet", "tablet", "easel"], "frames"],
+  ["style_reference", ["easel", "paints", "tablet", "lamp", "desk", "plant", "easel", "paints", "table", "cabinet", "crate"], "frames"],
   ["storyboard", ["tablet", "easel", "tablet", "paints", "tablet", "easel", "lamp", "tablet", "table", "tablet", "easel", "plant", "tablet", "paints", "tablet", "easel"], "frames"],
   ["script", ["desk", "desk", "desk", "desk", "lamp", "desk", "desk", "shelf", "desk", "desk", "plant", "desk", "desk", "lamp", "desk", "shelf"], "board"],
   ["assets", ["multimon", "camera", "multimon", "reel", "multimon", "crate", "multimon", "camera", "lamp", "multimon", "reel", "multimon", "crate", "multimon", "cabinet", "multimon"], "monitors"],

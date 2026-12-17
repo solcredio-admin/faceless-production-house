@@ -74,7 +74,7 @@ const T2_SHAPES = [
 ];
 
 // mode: false = t1 (wide island, flat meadow), true = t2 (its own arrangement + terrain), "t3" = t1's arrangement with every t2 feature
-export function buildTown(count, wide = false, mode = false) {
+export function buildTown(count, wide = false, mode = false, bedCount = count) {
   const t2 = Boolean(mode), own = mode === true; // t2 = the new terrain, water, details and heights; own = t2's own room arrangement
   if (t2) wide = true; // t2 = the second island: taller rooms, hills, connected rivers, still lakes and ponds (t1 is wide without t2)
   const shapes = own ? T2_SHAPES : wide ? WIDE_SHAPES : SHAPES, gaps = own ? [8, 11] : wide ? [9, 12] : [3, 5];
@@ -102,13 +102,14 @@ export function buildTown(count, wide = false, mode = false) {
     room.spot = [room.x + Math.floor(room.w / 2), room.y + Math.floor(room.d / 2)];
   };
 
-  // The hall holds one bed per bot, on every other block.
-  const perRow = Math.max(2, Math.ceil(Math.sqrt(count))), bedRows = Math.max(2, Math.ceil(count / perRow));
+  // The hall holds one bed per bot (including multi-task bots), on every other block.
+  const totalBeds = Math.max(count, bedCount || 0);
+  const perRow = Math.max(2, Math.ceil(Math.sqrt(totalBeds))), bedRows = Math.max(2, Math.ceil(totalBeds / perRow));
   const stride = own ? 3 : 2, hall = { id: "quarters", w: perRow * stride + (own ? 4 : 1), d: bedRows * stride + (own ? 4 : 1), z: t2 ? 3 : wide ? 2 : 1, cut: own ? 2 : 1 };
   hall.x = -Math.floor(hall.w / 2); hall.y = -Math.floor(hall.d / 2);
   fill(hall, outline(hall, rand, !own));
-  const beds = Array.from({ length: count }, (_, i) => [hall.x + (own ? 3 : 1) + (i % perRow) * stride, hall.y + (own ? 3 : 1) + Math.floor(i / perRow) * stride]);
-  beds.forEach(([x, y], i) => { cells.get(key(x, y)).bed = i; });
+  const beds = Array.from({ length: totalBeds }, (_, i) => [hall.x + (own ? 3 : 1) + (i % perRow) * stride, hall.y + (own ? 3 : 1) + Math.floor(i / perRow) * stride]);
+  beds.forEach(([x, y], i) => { const c = cells.get(key(x, y)); if (c) c.bed = i; });
 
   // wide island: a clearing behind the hall for the big cherry tree. Rooms never go behind it (its canopy would hide them) but ring it on the other sides.
   let grove = null;

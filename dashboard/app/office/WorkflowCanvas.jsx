@@ -12,7 +12,7 @@ const STAGES = [
   { title: "Render video", kind: "render", icon: "▣", color: "#4b8fd1", detail: "Edit and export" },
   { title: "Technical QA", kind: "video_qa", icon: "✓", color: "#3d9b73", detail: "Check format and playback" },
   { title: "Write metadata", kind: "metadata", icon: "{ }", color: "#826bd1", detail: "Titles, description, tags" },
-  { title: "NAS playback", kinds: ["playback_check", "archiver"], icon: "▷", color: "#4b8fd1", detail: "Archive and test the render" },
+  { title: "NAS playback", kinds: ["playback_check", "archive", "archiver"], icon: "▷", color: "#4b8fd1", detail: "Archive and test the render" },
   { title: "Review bot", kind: "bot_review", icon: "✧", color: "#e5a13c", detail: "Feedback-guided quality review" },
   { title: "Approve + schedule", kind: "schedule", icon: "✓", color: "#3d9b73", detail: "Approval required before upload" },
   { title: "Publish video", kind: "publish", icon: "↑", color: "#3d9b73", detail: "Upload to the connected channel" },

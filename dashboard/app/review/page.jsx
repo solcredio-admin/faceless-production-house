@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { currentUser, isPublicHost } from "../../lib/session";
 import { worker, STATUS_LABELS } from "../../lib/worker";
+import { channelColor } from "../../lib/calendar.mjs";
 import ReviewBotToggle from "./ReviewBotToggle";
 import Topics from "../topics/Topics";
 
@@ -18,7 +19,7 @@ const formatDate = (value) => new Date(value).toLocaleString("en-PH", {
 });
 
 export default async function ReviewQueue({ searchParams }) {
-  const { status = "awaiting_review" } = await searchParams;
+  const { status = "awaiting_review", channel = "" } = await searchParams;
   const user = await currentUser();
   const botAdmin = user?.role === "admin" && !(await isPublicHost());
   const topicsTab = botAdmin && status === "topics";
@@ -39,10 +40,24 @@ export default async function ReviewQueue({ searchParams }) {
       botError = e.message;
     }
   }
+
+  const channels = !topicsTab
+    ? [...new Set(items.map((p) => p.channel_id).filter(Boolean))].sort()
+    : [];
+  const filtered = channel ? items.filter((p) => p.channel_id === channel) : items;
+
   return (
     <main>
       <header className="masthead small">
-        <h1>{status === "posted" ? "Posted videos" : topicsTab ? "Topics" : "Review videos"}</h1>
+        <div className="panel-head">
+          <h1>{status === "posted" ? "Posted videos" : topicsTab ? "Topics" : "Review videos"}</h1>
+          {status === "awaiting_review" && filtered.length > 0 && (
+            <Link className="btn compact" href={`/review/${filtered[0].id}?autoplay=1`}>Start reviewing ({filtered.length}) →</Link>
+          )}
+          {status === "posted" && botAdmin && (
+            <Link className="btn ghost compact" href="/schedule">Open Publishing Calendar →</Link>
+          )}
+        </div>
         <p className="lede">{topicsTab ? "Approved topics are produced first. Rejected topics are never produced." : status === "posted"
           ? "Approved videos by channel and publishing destination, with posting status and available performance data."
           : "Rendered videos appear here as soon as they pass QA. When enabled, the quality bot waits five minutes for your review, then makes its approve or reject decision."}</p>
@@ -53,19 +68,30 @@ export default async function ReviewQueue({ searchParams }) {
       <nav className="tabs" aria-label="Filter">
         {(botAdmin ? [...TABS, "topics"] : TABS).map((t) => (
           <Link key={t} href={`/review?status=${t}`} className={t === status ? "tab on" : "tab"} aria-current={t === status ? "page" : undefined}>
-            {LABELS[t]}
+            {LABELS[t]}{t === status && !topicsTab ? ` (${items.length})` : ""}
           </Link>
         ))}
       </nav>
+      {!topicsTab && channels.length > 1 && (
+        <div className="chips" style={{ marginTop: "0.85rem" }} role="group" aria-label="Filter by channel">
+          <Link href={`/review?status=${status}`} className={!channel ? "chip on" : "chip"}>All ({items.length})</Link>
+          {channels.map((ch) => (
+            <Link key={ch} href={`/review?status=${status}&channel=${ch}`} className={channel === ch ? "chip on" : "chip"}>
+              <i className="ch-dot" style={{ background: channelColor(ch) }} />
+              {ch} ({items.filter((p) => p.channel_id === ch).length})
+            </Link>
+          ))}
+        </div>
+      )}
       {error && <p className="error">Couldn't reach the worker: {error}. Check that the fphouse worker container is running.</p>}
       {topicsTab && queue && <Topics required={queue.required} topics={queue.topics} />}
-      {!error && !topicsTab && items.length === 0 && (
+      {!error && !topicsTab && filtered.length === 0 && (
         <p className="note">{status === "awaiting_review" ? "Nothing waiting. New videos arrive here and in Telegram as soon as they pass QA." :
           status === "posted" ? "No approved or posted videos yet." : "None yet."}</p>
       )}
       {topicsTab ? null : status === "posted" ? (
         <ul className="posted-list">
-          {items.map((p) => (
+          {filtered.map((p) => (
             <li className="panel posted-item" key={`${p.production_id}-${p.publication_id || "approved"}`}>
               <header>
                 <h2><Link href={`/review/${p.production_id}`}>{p.video_title || p.topic}</Link></h2>
@@ -74,7 +100,10 @@ export default async function ReviewQueue({ searchParams }) {
                   {p.publication_status || p.production_status.replaceAll("_", " ")}
                 </span>
               </header>
-              <p className="note">{p.channel} ({p.channel_id}) · {p.production_id} · {p.platform || "No destination scheduled"}{p.account ? ` · ${p.account}` : ""}</p>
+              <p className="note">
+                <i className="ch-dot" style={{ background: channelColor(p.channel_id) }} />
+                {p.channel} ({p.channel_id}) · {p.production_id} · {p.platform || "No destination scheduled"}{p.account ? ` · ${p.account}` : ""}
+              </p>
               <p className="note">
                 {p.published_at ? `Posted ${formatDate(p.published_at)}` :
                   p.scheduled_for ? `Scheduled ${formatDate(p.scheduled_for)}` :
@@ -98,10 +127,10 @@ export default async function ReviewQueue({ searchParams }) {
         </ul>
       ) : (
         <ul className="queue">
-          {items.map((p) => (
+          {filtered.map((p) => (
             <li key={p.id} className="queue-item">
               <Link href={`/review/${p.id}`} className="queue-link">
-                <span className="q-channel">{p.channel_id}</span>
+                <span className="q-channel"><i className="ch-dot" style={{ background: channelColor(p.channel_id) }} />{p.channel_id}</span>
                 <span className="q-title">{p.source !== "auto" && <span className="status s-hold">Curated</span>} {p.topic}</span>
                 <span className="q-meta">{p.id} · {p.template} · {p.hook_type}{status === "awaiting_review" ? ` · arrived ${formatDate(p.updated_at)}` : ""}</span>
               </Link>
