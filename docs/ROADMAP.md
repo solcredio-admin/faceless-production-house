@@ -15,7 +15,7 @@ Build in this order. Each phase removes a concrete bottleneck identified in [SYS
 
 | Phase | Name | Size | Goal |
 |---|---|---|---|
-| **0** | **Unblock & Activate Built Quality** | S | Pass YouTube API audit, verify CH01–CH05, replace placeholder synth audio with licensed tracks, and activate already-built quality switches (`script_revision`, `style_arms`). |
+| **0** | **Unblock & Activate Built Quality** | S | **DONE (2026-12-17).** Public YouTube uploads live across CH01–CH06, real CC0 SFX + owned mood music library deployed on `emeruth`, and `script_revision` + `style_arms` enabled. |
 | **9** | **Trending Formula Engine** | M | Move from Wikipedia-first topics to a multi-signal Trend Radar + Outlier/Formula Extractor + versioned `formulas` registry competing in the bandit. |
 | **10** | **Edutainment Craft Upgrade** | M | Upgrade scripts, visuals, and audio so every video both hooks/entertains and teaches a clear, verifiable concept (diagrams/charts/timelines, mood-matched audio, TTS speech polish). |
 | **11** | **Multimodal Autonomous QA & Self-Correction** | M | Give the review bot eyes and ears (keyframe + audio inspection), wire targeted single-stage auto-revision, and introduce graduated channel autonomy with circuit-breakers. |
@@ -33,17 +33,14 @@ Build in this order. Each phase removes a concrete bottleneck identified in [SYS
 
 ---
 
-## Phase 0: Unblock & Activate Built Quality (do now)
+## Phase 0: Unblock & Activate Built Quality — COMPLETE (2026-12-17)
 
 Goal: Remove operational locks and turn on the quality features that already exist in code.
 
-- **YouTube API audit:** Complete Google's API Services audit so automated uploads go public cleanly instead of being forced private. Request a YouTube Data API quota increase before Phase 9 trend collection scales.
-- **Channel readiness (CH01–CH05):** Confirm YouTube accounts for all active channels (including CH04 and CH05), confirm distinct styles/voices/angles, set a Wikipedia User-Agent contact to lift 429 throttling, and transition out of stress-test caps (`max_in_flight_per_channel`) to sustainable daily volume.
-- **Activate built quality switches:**
-  - Validate and enable `script_revision` (5-part Hook → Turn → Problem → Solution → Close with claim citations) by either raising llama.cpp context capacity or routing script revision through Claude within a tracked `ai_usage` budget.
-  - Enable `style_arms` on Mac-rendered channels so visual styles compete in the bandit on real retention.
-  - Evaluate `edit_decisions` on a pilot channel to measure retention lift vs. token cost.
-- **Real audio library:** Drop licensed / CC0 background music tracks into `/work/library/music` on emeruth (immediately picked up by `sound.py`) and curate initial CC0 SFX packs via `bin/fph sfx-add`.
+- [x] **Public YouTube uploads & analytics:** Verified live public YouTube uploads and 0%-error Analytics API snapshots (24h/48h/7d retention curves collecting). *(YouTube Data API quota bump intentionally deferred — Phase 9 will use alternative trend data sources.)*
+- [x] **Channel readiness (CH01–CH06):** All 6 active channels (`CH01`–`CH05` + `CH06` Ask Agy) connected to enabled YouTube accounts on `/accounts`, distinct styles/voices/angles live, Wikimedia UA default deployed, steady in-flight caps (`2` base, `+2` dynamic boost when Mac renderer is online).
+- [x] **Built quality switches activated:** Enabled `script_revision: true` (5-part arc + claim citations with local 4B fact compaction) and `style_arms: true` (registered visual styles competing in the bandit while respecting `lock_style` channels like `CH06`) in `settings.content` on `emeruth`.
+- [x] **Real audio library deployed:** Populated `/work/library/music` on `emeruth` with 6 studio-mastered owned stereo mood tracks (`curious/`, `tense/`, `warm/`, `upbeat/` + defaults) and `/work/library/sfx/crisp/` + `sfx/manifest.json` with 11 verified Kenney CC0-1.0 SFX (`impact`, `whoosh`, `pop`, `click`, `riser`).
 
 **Exit criteria:** Public YouTube uploads verified across active channels; first 30+ public videos with 7-day retention curves; zero placeholder 2-chord synth audio on active channels; baseline retention and approval metrics recorded.
 
