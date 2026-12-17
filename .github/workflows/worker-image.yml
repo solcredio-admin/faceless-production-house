@@ -9,6 +9,7 @@ on:
       - "styles/**"
       - "schemas/**"
       - "prompts/**"
+      - "sfx/**"
       - "scripts/style_from_reference.py"
       - ".github/workflows/worker-image.yml"
   workflow_dispatch:
