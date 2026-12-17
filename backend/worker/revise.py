@@ -227,3 +227,57 @@ def revert(c, pid, version, actor="owner"):
               (actor, pid, Jsonb({"to_version": version, "from_version": before, "restored": restored, "baseline": baseline})))
     set_status(c, pid, "video_qa", {"reverted_to": version})  # re-checked, re-staged, back in the review queue
     return {"project": pid, "reverted_to": version, "restored": restored}
+
+
+SURGICAL_TARGETS = {
+    "script": ("scripting", []),
+    "audio": ("tts", ["tts", "subtitles", "render"]),
+    "subtitles": ("subtitles", ["subtitles", "render"]),
+    "motion": ("animating", ["animate", "render"]),
+}
+
+
+def surgical_auto_revise(c, pid, target_kind, reason_note, max_auto_revisions=2, actor="quality-bot"):
+    """Phase 11: Trigger a targeted single-stage self-correction pass, skipping unchanged stages.
+    Returns revision detail dict if triggered, or None if cap reached / unsupported target."""
+    if target_kind not in SURGICAL_TARGETS:
+        return None
+    done = c.execute(
+        "SELECT count(*) FROM events WHERE entity='production' AND entity_id=%s AND action='auto_revision'",
+        (pid,),
+    ).fetchone()[0]
+    if int(done or 0) >= int(max_auto_revisions):
+        return None
+    row = c.execute("SELECT status, channel_id FROM productions WHERE id=%s", (pid,)).fetchone()
+    if not row:
+        return None
+    status, channel = row
+    restart_status, forced = SURGICAL_TARGETS[target_kind]
+    before = snapshot(c, pid, f"auto-revise ({target_kind}): {reason_note}"[:200])
+    baseline = {stage: input_hash(c, pid, stage) for stage in INPUTS}
+    if target_kind == "script":
+        c.execute(
+            "INSERT INTO feedback (production_id, channel_id, decision, notes, reviewer, stage) "
+            "VALUES (%s,%s,'revise',%s,%s,%s)",
+            (pid, channel, f"Auto-revision ({target_kind}): {reason_note}"[:500], actor, status),
+        )
+    c.execute("UPDATE jobs SET status='failed' WHERE status IN ('dead','queued') AND payload->>'production_id'=%s", (pid,))
+    detail = {
+        "target": target_kind,
+        "restart_status": restart_status,
+        "reason": reason_note[:400],
+        "attempt": int(done or 0) + 1,
+        "from_version": before,
+        "baseline": baseline,
+        "forced": forced,
+    }
+    c.execute(
+        "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s,'production',%s,'revision',%s)",
+        (actor, pid, Jsonb(detail)),
+    )
+    c.execute(
+        "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s,'production',%s,'auto_revision',%s)",
+        (actor, pid, Jsonb({"target": target_kind, "attempt": detail["attempt"], "reason": reason_note[:400]})),
+    )
+    set_status(c, pid, restart_status, {"auto_revision": target_kind, "attempt": detail["attempt"]})
+    return detail

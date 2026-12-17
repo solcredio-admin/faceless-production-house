@@ -1495,11 +1495,36 @@ def stats_view(range: str = "24h"):
         return stats.build(c, range)
 
 
+class AutonomyIn(BaseModel):
+    autonomy_tier: int | None = Field(default=None, ge=1, le=3)
+    reset_circuit_breaker: bool = False
+    actor: str = Field(default="admin", min_length=1, max_length=100)
+
+
+@app.patch("/channels/{channel_id}/autonomy", dependencies=[Depends(auth)])
+def update_channel_autonomy(channel_id: str, body: AutonomyIn):
+    """Phase 11: Set per-channel autonomy tier (1=Supervised, 2=Spot-Check, 3=Autonomous) or reset a tripped circuit-breaker."""
+    with pool.connection() as c:
+        row = c.execute(
+            "SELECT coalesce(autonomy_tier, 2), coalesce(circuit_breaker, '{}'::jsonb) FROM channels WHERE id=%s",
+            (channel_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, f"no channel {channel_id}")
+        cur_tier, cur_cb = row
+        new_tier = int(body.autonomy_tier) if body.autonomy_tier is not None else int(cur_tier)
+        new_cb = {"tripped": False, "reset_at": datetime.now(timezone.utc).isoformat(), "reset_by": body.actor} if body.reset_circuit_breaker else cur_cb
+        c.execute("UPDATE channels SET autonomy_tier=%s, circuit_breaker=%s WHERE id=%s", (new_tier, Jsonb(new_cb), channel_id))
+        event(c, body.actor, "channel", channel_id, "autonomy_updated",
+              {"autonomy_tier": new_tier, "reset_circuit_breaker": body.reset_circuit_breaker})
+    return {"channel_id": channel_id, "autonomy_tier": new_tier, "circuit_breaker": new_cb}
+
+
 @app.get("/portfolio", dependencies=[Depends(auth)])
 def portfolio_view():
     """One read for the Portfolio page: production, review, learning and (when it exists) audience data per channel."""
     with pool.connection() as c:
-        chans = c.execute("SELECT id, name, status, pause_reason, strategy->'qa', voice_profile->>'voice' FROM channels ORDER BY id").fetchall()
+        chans = c.execute("SELECT id, name, status, pause_reason, strategy->'qa', voice_profile->>'voice', coalesce(autonomy_tier, 2), coalesce(circuit_breaker, '{}'::jsonb) FROM channels ORDER BY id").fetchall()
         prod = c.execute("SELECT channel_id, status, count(*) FROM productions GROUP BY 1, 2").fetchall()
         fb = c.execute("SELECT channel_id, decision, count(*) FROM feedback GROUP BY 1, 2").fetchall()
         reasons = c.execute(
@@ -1529,7 +1554,7 @@ def portfolio_view():
         content = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
         import formulas as _formulas
         active_formula_ids = [f["id"] for f in _formulas.active_formulas(c)]
-        for ch, name, status, why, qa, voice in chans:
+        for ch, name, status, why, qa, voice, tier, cb in chans:
             strat = c.execute("SELECT strategy FROM channels WHERE id=%s", (ch,)).fetchone()[0]
             options = {"template": content["templates"], "hook_type": content["hooks"], "persona": [p["id"] for p in strat.get("personas", [])]}
             if active_formula_ids:
@@ -1538,6 +1563,7 @@ def portfolio_view():
             for col, opts in options.items():
                 best[col] = learning.summarize_arms(learning.arm_stats(c, ch, col), opts)
             out.append({"id": ch, "name": name, "status": status, "pause_reason": why, "qa": qa, "voice": voice,
+                        "autonomy_tier": int(tier), "circuit_breaker": cb or {"tripped": False},
                         "productions": {s: n for c_, s, n in prod if c_ == ch}, "decisions": {d: n for c_, d, n in fb if c_ == ch},
                         "reasons": [[r, n] for c_, r, n in reasons if c_ == ch][:6], "learning": best, "topics_ready": topics.get(ch, 0),
                         "review": dict(zip(["class", "reasons", "stats", "at"], review[ch])) if ch in review else None,

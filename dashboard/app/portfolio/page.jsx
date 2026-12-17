@@ -4,6 +4,7 @@ import ReportsSection from "./ReportsSection";
 import Stats from "./Stats";
 import VideosTable from "./VideosTable";
 import { ChannelQuickActions } from "./OpsActions";
+import AutonomyControls from "./AutonomyControls";
 
 const TABS = [["videos", "Videos"], ["stats", "Statistics"], ["channels", "Channels"], ["reports", "Reports and alerts"]];
 
@@ -133,6 +134,7 @@ export default async function Portfolio({ searchParams }) {
                   <>
                     <p className="note">{niche.id} · style {niche.default_style}{niche.description ? ` · ${niche.description}` : ""}</p>
                     <ChannelQuickActions channelId={c.id} status={c.status} />
+                    <AutonomyControls channelId={c.id} tier={c.autonomy_tier} circuitBreaker={c.circuit_breaker} />
                     <h3>Top videos ({niche.uploaded} uploaded)</h3>
                     {niche.top.length ? (
                       <ol className="plain small">

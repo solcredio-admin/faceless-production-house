@@ -6,6 +6,8 @@ from psycopg.types.json import Jsonb
 
 from production import db, latest
 import llm
+import multimodal_qa
+import revise
 from notifications import notify_bot_decision
 
 MIN_CONFIDENCE = 0.98
@@ -167,16 +169,22 @@ def review(payload):
 
         row = c.execute(
             "SELECT p.status, p.channel_id, ch.name, t.title, t.score, "
-            "p.updated_at <= now() - interval '5 minutes' FROM productions p "
+            "p.updated_at <= now() - interval '5 minutes', "
+            "coalesce(ch.autonomy_tier, 2), coalesce(ch.circuit_breaker, '{}'::jsonb) "
+            "FROM productions p "
             "JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)
         ).fetchone()
         if not row:
             raise RuntimeError(f"{pid}: production not found")
-        status, channel_id, channel_name, topic, topic_score, review_due = row
+        status, channel_id, channel_name, topic, topic_score, review_due = row[:6]
+        autonomy_tier = row[6] if len(row) > 6 else 2
+        circuit_breaker = row[7] if len(row) > 7 else {}
         if status != "awaiting_review":
             return {"production_id": pid, "decision": "skipped", "status": status}
         if not review_due:
             return {"production_id": pid, "decision": "waiting", "reason": "human review window"}
+        autonomy_cfg_row = c.execute("SELECT value FROM settings WHERE key='autonomy'").fetchone()
+        autonomy_cfg = autonomy_cfg_row[0] if autonomy_cfg_row else {}
 
         render_sha = c.execute(
             "SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)
@@ -201,10 +209,25 @@ def review(payload):
         ).fetchone()
         subtitle_qa = subtitle_row[0] if subtitle_row else {}
         blocker = approval_gate(qa[0] if qa else False, qa[1] if qa else {}, subtitle_qa)
+        mm_report = multimodal_qa.inspect_production(c, pid) if autonomy_cfg.get("vision_enabled", True) else {"inspected": False}
         if blocker:
             judgment = {"decision": "reject", "confidence": 1.0, "reasons": ["subtitles" if blocker.startswith("Subtitle") else "other"],
                         "notes": blocker}
             model = "technical-gate"
+        elif mm_report.get("inspected") and not mm_report.get("ok"):
+            mm_issues = (
+                (mm_report.get("visual", {}).get("issues") or [])
+                + (mm_report.get("audio", {}).get("issues") or [])
+                + (mm_report.get("vision", {}).get("issues") or [])
+            )
+            mm_reason = "bad_voice" if (mm_report.get("audio", {}).get("issues") or []) else "bad_visuals"
+            judgment = {
+                "decision": "reject",
+                "confidence": 1.0,
+                "reasons": [mm_reason],
+                "notes": "Multimodal QA flagged: " + "; ".join(mm_issues[:3]),
+            }
+            model = "multimodal-gate"
         else:
             script = latest(c, pid, "script")[0].read_text()
             board = json.loads(latest(c, pid, "storyboard")[0].read_text())
@@ -220,6 +243,7 @@ def review(payload):
                             "asset_query": s.get("asset_query"), "on_screen_text": s.get("on_screen_text")}
                            for s in board.get("scenes", [])[:12]],
                 "technical_qa": qa[1], "subtitle_qa": subtitle_qa,
+                "multimodal_qa": mm_report,
                 "stock_asset_queries": [{"scene": k, "query": m.get("query")} for k, m in scene_assets],
             }
             training = c.execute(
@@ -252,37 +276,62 @@ def review(payload):
             return {"production_id": pid, "decision": "skipped", "reason": "render or metadata changed during review"}
 
         inserted = c.execute(
-            "INSERT INTO bot_reviews (production_id, render_sha256, decision, confidence, reasons, notes, model) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (production_id, render_sha256) DO NOTHING RETURNING id",
-            (pid, render_sha, judgment["decision"], judgment["confidence"], judgment["reasons"], judgment["notes"], model),
+            "INSERT INTO bot_reviews (production_id, render_sha256, decision, confidence, reasons, notes, model, multimodal_qa) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (production_id, render_sha256) DO NOTHING RETURNING id",
+            (pid, render_sha, judgment["decision"], judgment["confidence"], judgment["reasons"], judgment["notes"], model, Jsonb(mm_report)),
         ).fetchone()
         if not inserted:
             return {"production_id": pid, "decision": "already_reviewed"}
 
+        cb_tripped = bool((circuit_breaker or {}).get("tripped"))
+        auto_revised = None
+        held_for_human = None
+
         if judgment["decision"] == "approve":
-            c.execute(
-                "INSERT INTO approvals (production_id, decision, reviewer, render_sha256, metadata_sha256, notes) "
-                "VALUES (%s,'approve','quality-bot',%s,%s,%s)",
-                (pid, render_sha, metadata_sha, judgment["notes"]),
-            )
-            c.execute("UPDATE productions SET status='approved', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
+            if cb_tripped:
+                held_for_human = "circuit_breaker_tripped"
+            elif int(autonomy_tier) == 1:
+                held_for_human = "tier_1_supervised"
+            elif int(autonomy_tier) == 2 and multimodal_qa.should_spot_check(pid, int(autonomy_cfg.get("spot_check_sample_pct", 10))):
+                held_for_human = "tier_2_spot_check"
+            else:
+                c.execute(
+                    "INSERT INTO approvals (production_id, decision, reviewer, render_sha256, metadata_sha256, notes) "
+                    "VALUES (%s,'approve','quality-bot',%s,%s,%s)",
+                    (pid, render_sha, metadata_sha, judgment["notes"]),
+                )
+                c.execute("UPDATE productions SET status='approved', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
         elif judgment["decision"] == "reject":
-            # only a sure verdict from the model may retire a topic or tighten a channel's script checks
-            sure = judgment["reasons"] if model != "technical-gate" and judgment["confidence"] >= MIN_CONFIDENCE else []
-            c.execute("UPDATE productions SET status='rejected', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
-            if {"boring_topic", "wrong_niche"} & set(sure):
-                c.execute("UPDATE topics SET status='rejected' WHERE id=(SELECT topic_id FROM productions WHERE id=%s)", (pid,))
-            import learning
-            learning.calibrate(c, channel_id, sure, relax_on_failures=False)
+            # Phase 11: Attempt surgical self-correction before blunt rejection (capped per video).
+            target_kind, _ = multimodal_qa.diagnose_surgical_target(judgment["reasons"], judgment["notes"], mm_report)
+            if target_kind:
+                auto_revised = revise.surgical_auto_revise(
+                    c, pid, target_kind, judgment["notes"],
+                    max_auto_revisions=int(autonomy_cfg.get("max_auto_revisions", 2)),
+                )
+            if not auto_revised:
+                # only a sure verdict from the model may retire a topic or tighten a channel's script checks
+                sure = judgment["reasons"] if model not in ("technical-gate", "multimodal-gate") and judgment["confidence"] >= MIN_CONFIDENCE else []
+                c.execute("UPDATE productions SET status='rejected', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
+                if {"boring_topic", "wrong_niche"} & set(sure):
+                    c.execute("UPDATE topics SET status='rejected' WHERE id=(SELECT topic_id FROM productions WHERE id=%s)", (pid,))
+                import learning
+                learning.calibrate(c, channel_id, sure, relax_on_failures=False)
         c.execute(
             "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES "
             "('quality-bot','production',%s,%s,%s)",
             (pid, f"bot_review_{judgment['decision']}", Jsonb({
                 "confidence": judgment["confidence"], "reasons": judgment["reasons"], "notes": judgment["notes"],
+                "autonomy_tier": int(autonomy_tier), "held_for_human": held_for_human,
+                "auto_revised": auto_revised["target"] if auto_revised else None,
             })),
         )
-        result = {"production_id": pid, **judgment}
-        if judgment["decision"] in ("approve", "reject"):
+        result = {
+            "production_id": pid, **judgment,
+            "held_for_human": held_for_human,
+            "auto_revised": auto_revised["target"] if auto_revised else None,
+        }
+        if judgment["decision"] in ("approve", "reject") and not held_for_human:
             notification = (pid, channel_name, topic, judgment)
     if notification:
         notify_bot_decision(*notification)

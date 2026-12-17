@@ -6,8 +6,9 @@ reports:  daily (production, decisions, reasons, learning, storage, cost) and we
           best arms, throughput). Saved in `reports`, shown on the dashboard, sent to Telegram.
 """
 import json, os, shutil, urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+from psycopg.types.json import Jsonb
 
 from production import WORK, db
 
@@ -85,6 +86,69 @@ def transitions(current, opened):
     return to_open, to_resolve
 
 
+def evaluate_circuit_breakers(c):
+    """Phase 11: Evaluate automatic safety circuit-breakers for Tier 2/3 autonomous channels."""
+    import multimodal_qa
+    row = c.execute("SELECT value FROM settings WHERE key='autonomy'").fetchone()
+    cfg = row[0] if row else {}
+    tripped_now = []
+    channels = c.execute(
+        "SELECT id, name, coalesce(autonomy_tier, 2), coalesce(circuit_breaker, '{}'::jsonb) "
+        "FROM channels WHERE status='active' AND coalesce(autonomy_tier, 2) >= 2"
+    ).fetchall()
+    for ch_id, ch_name, tier, cb in channels:
+        if (cb or {}).get("tripped"):
+            continue
+        # 1. Recent 7-day retention vs rolling median
+        rec = c.execute(
+            "SELECT avg((ms.metrics->>'avg_view_pct')::float), count(*) FROM metrics_snapshots ms "
+            "JOIN publications pu ON pu.id=ms.publication_id JOIN productions p ON p.id=pu.production_id "
+            "WHERE p.channel_id=%s AND ms.age_bucket='7d' AND ms.metrics->>'avg_view_pct' IS NOT NULL "
+            "AND ms.collected_at > now() - interval '14 days'",
+            (ch_id,),
+        ).fetchone()
+        roll = c.execute(
+            "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY (ms.metrics->>'avg_view_pct')::float), count(*) "
+            "FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id JOIN productions p ON p.id=pu.production_id "
+            "WHERE p.channel_id=%s AND ms.age_bucket='7d' AND ms.metrics->>'avg_view_pct' IS NOT NULL",
+            (ch_id,),
+        ).fetchone()
+        # 2. Recent multimodal QA rejection rate (last 72h)
+        br = c.execute(
+            "SELECT count(*), count(*) FILTER (WHERE br.decision='reject') FROM bot_reviews br "
+            "JOIN productions p ON p.id=br.production_id "
+            "WHERE p.channel_id=%s AND br.created_at > now() - interval '72 hours'",
+            (ch_id,),
+        ).fetchone()
+        n_br, n_rej = int(br[0] or 0), int(br[1] or 0)
+        # 3. Platform strikes / policy warnings (last 7d)
+        strikes = c.execute(
+            "SELECT count(*) FROM events WHERE entity='channel' AND entity_id=%s "
+            "AND action IN ('platform_strike','policy_warning') AND at > now() - interval '7 days'",
+            (ch_id,),
+        ).fetchone()[0]
+        metrics = {
+            "recent_7d_retention": float(rec[0]) if rec and rec[0] is not None else None,
+            "recent_7d_count": int(rec[1] or 0) if rec else 0,
+            "rolling_median_retention": float(roll[0]) if roll and roll[0] is not None else None,
+            "rolling_count": int(roll[1] or 0) if roll else 0,
+            "recent_reviews": n_br,
+            "recent_rejection_rate_pct": round(100.0 * n_rej / n_br, 1) if n_br > 0 else 0.0,
+            "platform_strikes": int(strikes or 0),
+        }
+        trip, reason = multimodal_qa.check_circuit_breaker(metrics, cfg)
+        if trip:
+            state = {"tripped": True, "reason": reason, "tripped_at": datetime.now(timezone.utc).isoformat(), "metrics": metrics}
+            c.execute("UPDATE channels SET circuit_breaker=%s WHERE id=%s", (Jsonb(state), ch_id))
+            c.execute(
+                "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('watchdog','channel',%s,'circuit_breaker_tripped',%s)",
+                (ch_id, Jsonb(state)),
+            )
+            telegram(f"FPHouse CIRCUIT BREAKER tripped on {ch_id} ({ch_name}): {reason}. Autonomous approvals paused.\n{DASH}/portfolio")
+            tripped_now.append({"channel_id": ch_id, "reason": reason})
+    return tripped_now
+
+
 def watchdog(payload):
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='ops'").fetchone()[0]
@@ -101,7 +165,8 @@ def watchdog(payload):
         for k in to_resolve:
             c.execute("UPDATE alerts SET state='resolved', updated_at=now() WHERE key=%s", (k,))
             telegram(f"FPHouse resolved: {k.replace('_', ' ')} is back to normal")
-        return {"problems": [k for k, m in now.items() if m], "opened": list(to_open), "resolved": to_resolve}
+        tripped = evaluate_circuit_breakers(c)
+        return {"problems": [k for k, m in now.items() if m], "opened": list(to_open), "resolved": to_resolve, "circuit_breakers_tripped": tripped}
 
 
 # ---------- reports ----------
