@@ -16,12 +16,32 @@ STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 LIMIT = 10 ** (-2.0 / 20)   # -2 dBTP: AAC encoding overshoots the limiter slightly
 AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".ogg"}
 # Map pipeline cue kinds to sfx/manifest.json kinds.
-MANIFEST_KIND = {"sfx_hit": "impact", "sfx_pop": "pop", "sfx_whoosh": "whoosh", "sfx_riser": "riser"}
+MANIFEST_KIND = {
+    "sfx_hit": "impact",
+    "sfx_pop": "pop",
+    "sfx_whoosh": "whoosh",
+    "sfx_riser": "riser",
+    "sfx_click": "click",
+}
+# Map rich edutainment formula moods onto the owned mood folders in MUSIC_DIR.
+MOOD_MAP = {
+    "curious": "curious",
+    "wonder": "curious",
+    "discovery": "curious",
+    "tense": "tense",
+    "tension": "tense",
+    "upbeat": "upbeat",
+    "upbeat_curiosity": "upbeat",
+    "warm": "warm",
+    "documentary": "warm",
+}
 # (lavfi source, filters, gain in the mix)
 SFX = {
     "sfx_hit": ("aevalsrc=0.8*sin(2*PI*(110-90*t)*t)*exp(-8*t):d=0.5", "lowpass=f=900", -8),
     "sfx_pop": ("aevalsrc=0.6*sin(2*PI*660*t)*exp(-30*t):d=0.2", "lowpass=f=3000", -12),
     "sfx_whoosh": ("anoisesrc=d=0.35:c=pink:a=0.7:r=48000", "highpass=f=500,lowpass=f=5000,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.15", -14),
+    "sfx_riser": ("anoisesrc=d=0.6:c=pink:a=0.6:r=48000", "highpass=f=300,lowpass=f=4500,afade=t=in:d=0.45,afade=t=out:st=0.5:d=0.1", -13),
+    "sfx_click": ("aevalsrc=0.5*sin(2*PI*1200*t)*exp(-45*t):d=0.12", "highpass=f=600", -14),
 }
 CHORDS = [(220.0, 261.63, 329.63), (196.0, 246.94, 293.66), (174.61, 220.0, 261.63), (207.65, 261.63, 311.13)]
 
@@ -33,7 +53,8 @@ def library_track(seed, mood=""):
         return None
     tracks = []
     if mood:
-        slug = "".join(c for c in mood.lower() if c.isalnum() or c in "-_")
+        raw_slug = "".join(c for c in mood.lower() if c.isalnum() or c in "-_")
+        slug = MOOD_MAP.get(raw_slug, raw_slug)
         if slug:
             sub = folder / slug
             if sub.is_dir():
@@ -84,8 +105,13 @@ def synth_bed(seed, seconds, out):
 
 
 def cue_times(times, accent_times=()):
-    """A hit on the first frame, a whoosh leading into each new scene, and pops on count-ups/callouts. Pure."""
-    out = [("sfx_hit", 0.0)] + [("sfx_whoosh", round(max(start - 0.15, 0), 3)) for start, _ in times[1:]]
+    """A hit on the first frame, a subtle riser into the midpoint turn, a whoosh into other scenes, and pops on callouts. Pure."""
+    mid_idx = len(times) // 2 if len(times) >= 4 else -1
+    out = [("sfx_hit", 0.0)]
+    for idx, (start, _) in enumerate(times[1:], start=1):
+        kind = "sfx_riser" if idx == mid_idx else "sfx_whoosh"
+        offset = 0.45 if kind == "sfx_riser" else 0.15
+        out.append((kind, round(max(start - offset, 0), 3)))
     taken = [at for _, at in out]
     for at in sorted(float(t) for t in accent_times if t and float(t) > 0.4):
         at = round(at, 3)

@@ -68,5 +68,6 @@ REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "t
             "ingest": _lazy("curated_stages", "ingest"), "transcribe": _lazy("curated_stages", "transcribe"),
             "detect": _lazy("curated_stages", "detect"), "curated_storyboard": _lazy("curated_stages", "server_storyboard"),
             "style_reference": _lazy("styles_api", "run_reference"), "schedule": _lazy("publishing", "schedule"), "publish": _lazy("publishing", "publish"), "verify": _lazy("publishing", "verify"),
+            "trend_radar": _lazy("trends", "run_radar"), "outlier_scan": _lazy("trends", "run_outliers"),
             "analytics": _lazy("analytics", "collect"), "portfolio": _lazy("analytics", "portfolio"),
             "watchdog": _lazy("ops", "watchdog"), "report": _lazy("ops", "report")}

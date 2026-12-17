@@ -8,6 +8,8 @@ import claude_cli
 
 SHAPES = ("box", "sphere", "cylinder", "cone", "ring")
 MOTIONS = ("none", "bob", "spin", "grow", "drop", "move", "pulse", "sway")
+CAMERAS = ("push-in", "pull-out", "pan-left", "pan-right", "orbit")
+EDU_GRAPHICS = ("comparison_bars", "scale_comparison", "timeline", "flow_steps", "route_map")
 SPEAKERS = ("A", "B", "both", "none")
 SHOTS = ("two_shot", "ots_a", "ots_b", "closeup_a", "closeup_b", "prop_focus")
 EMOTIONS = ("curious", "excited", "skeptical", "thinking", "explaining", "surprised")
@@ -20,7 +22,12 @@ SCHEMA = {"type": "object", "required": ["scenes"], "properties": {
     "scenes": {"type": "array", "items": {
         "type": "object", "required": ["scene", "shows", "floor", "objects"], "properties": {
             "scene": {"type": "integer"}, "shows": {"type": "string"}, "floor": {"type": "boolean"},
+            "camera": {"enum": list(CAMERAS)},
             "speaker": {"enum": list(SPEAKERS)}, "shot": {"enum": list(SHOTS)}, "emotion": {"enum": list(EMOTIONS)},
+            "edu_graphics": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {
+                "kind": {"enum": list(EDU_GRAPHICS)}, "at": _vec, "scale": {"type": "number"},
+                "values": {"type": "array", "items": {"type": "number"}},
+                "nodes": {"type": "integer"}, "active": {"type": "integer"}, "color": {"type": "string"}}}},
             "objects": {"type": "array", "items": {"type": "object", "required": ["shape", "at", "size", "color"], "properties": {
                 "shape": {"enum": list(SHAPES)}, "at": _vec, "size": _vec, "turn": _vec, "color": {"type": "string"},
                 "glow": {"type": "boolean"}, "motion": {"enum": list(MOTIONS)}, "speed": {"type": "number"}, "delay": {"type": "number"},
@@ -33,9 +40,13 @@ mechanisms and actions it mentions, composed from several parts each (a ship is 
 a wheel and bolts). Never a generic backdrop. A recurring hero subject keeps the same colours and proportions across scenes. No text or letters.
 
 Visual storytelling for education:
-- For scale, money, or numbers: build rising comparison bars, stacked coins/blocks, or side-by-side size contrasts using "grow" with staggered "delay".
-- For mechanisms or systems: show interlocking gears, orbits, flows, or cutaways using "spin", "move", and selective "glow": true on the active part.
-- For history or progression: arrange landmarks left-to-right along x as a visual timeline or journey.
+- You may include structured "edu_graphics" entries on any scene (expanded automatically into animated 3D assemblies):
+  - {"kind": "comparison_bars", "values": [0.25, 0.6, 1.0], "active": 2, "at": [0, 0.5, 2.0]} for rising comparison bars.
+  - {"kind": "scale_comparison", "values": [0.2, 1.0], "at": [0, 0.5, 2.6]} for side-by-side size contrasts.
+  - {"kind": "timeline", "nodes": 4, "active": 2, "at": [0, 0.5, 2.6]} for historical progressions and turning points.
+  - {"kind": "flow_steps", "nodes": 3, "active": 2, "at": [0, 0.5, 2.6]} for step-by-step mechanisms or chain reactions.
+  - {"kind": "route_map", "at": [0, 0.5, 2.4]} for geographic journeys and route callouts.
+- Intentional camera storytelling (set "camera" per scene): "push-in" on big reveals, "pan-right" across timelines/flows, "pull-out" for scale shock, "orbit" for 3D mechanisms.
 - Make Scene 1 an immediately arresting focal silhouette that pairs cleanly with the opening hook.
 
 Talking-head duo direction (used whenever the brief requests a 3D dialogue stage):
@@ -67,6 +78,93 @@ def _xyz(v, lo, hi, default=(0.0, 0.0, 0.0)):
     return [_num(x, lo, hi, d) for x, d in zip(v, default)] if isinstance(v, list) and len(v) == 3 else list(default)
 
 
+def _color(c, default="accent"):
+    return c if isinstance(c, str) and (c in ("accent", "secondary", "text") or re.fullmatch(r"#[0-9a-fA-F]{6}", c)) else default
+
+
+def expand_edu_graphic(spec):
+    """Expand a structured educational graphic macro into bounded 3D primitives. Pure, unit-tested."""
+    if not isinstance(spec, dict) or spec.get("kind") not in EDU_GRAPHICS:
+        return []
+    kind = spec["kind"]
+    cx, cy, cz = _xyz(spec.get("at"), -10, 10, (0.0, 0.5, 2.4))
+    sc = _num(spec.get("scale"), 0.4, 2.0, 1.0)
+    col = _color(spec.get("color"), "accent")
+    objs = []
+
+    def add(shape, at, size, color=col, motion="grow", delay=0.0, glow=False, turn=(0, 0, 0), to=None):
+        item = {
+            "shape": shape, "at": list(at), "size": list(size), "turn": list(turn),
+            "color": color, "glow": glow, "motion": motion, "axis": "z", "speed": 1.0,
+            "delay": round(delay, 2), "pivot": list(at), "to": list(to) if to else list(at),
+        }
+        objs.append(item)
+
+    if kind == "comparison_bars":
+        raw = [max(0.05, float(v)) for v in (spec.get("values") or [0.3, 0.65, 1.0])[:6] if isinstance(v, (int, float))]
+        vals = raw or [0.3, 0.65, 1.0]
+        mx = max(vals) or 1.0
+        n = len(vals)
+        active = int(_num(spec.get("active"), 0, n - 1, n - 1))
+        span = 2.6 * sc
+        bar_w = min(0.55 * sc, span / max(n * 1.4, 1))
+        add("box", [cx, cy, cz - 0.1 * sc], [span + 0.6 * sc, 0.35 * sc, 0.12 * sc], color="secondary", motion="none")
+        for i, v in enumerate(vals):
+            h = (0.35 + 2.1 * (v / mx)) * sc
+            x = cx - span / 2 + (span * i / max(n - 1, 1) if n > 1 else 0)
+            add("box", [x, cy, cz + h / 2], [bar_w, bar_w, h], color=col if i == active else "secondary",
+                motion="grow", delay=0.12 * i, glow=(i == active))
+    elif kind == "scale_comparison":
+        raw = [max(0.08, float(v)) for v in (spec.get("values") or [0.25, 1.0])[:3] if isinstance(v, (int, float))]
+        vals = raw or [0.25, 1.0]
+        mx = max(vals) or 1.0
+        n = len(vals)
+        span = 2.4 * sc
+        for i, v in enumerate(vals):
+            r = (0.35 + 1.15 * (v / mx)) * sc
+            x = cx - span / 2 + (span * i / max(n - 1, 1) if n > 1 else 0)
+            add("cylinder", [x, cy, cz - 0.12 * sc], [r * 1.1, r * 1.1, 0.14 * sc], color="secondary", motion="none")
+            add("sphere", [x, cy, cz + r * 0.55], [r, r, r], color=col if i == n - 1 else "text",
+                motion="grow", delay=0.18 * i, glow=(i == n - 1))
+    elif kind == "timeline":
+        n = int(_num(spec.get("nodes"), 2, 6, 4))
+        active = int(_num(spec.get("active"), 0, n - 1, n - 1))
+        span = 3.0 * sc
+        add("box", [cx, cy, cz], [span + 0.3 * sc, 0.12 * sc, 0.12 * sc], color="secondary", motion="grow", delay=0.0)
+        for i in range(n):
+            x = cx - span / 2 + span * i / max(n - 1, 1)
+            is_act = i == active
+            stem_h = (0.9 if is_act else 0.5) * sc
+            add("cylinder", [x, cy, cz + stem_h / 2], [0.09 * sc, 0.09 * sc, stem_h], color="text", motion="grow", delay=0.12 * i)
+            add("sphere", [x, cy, cz + stem_h + 0.18 * sc], [0.36 * sc if is_act else 0.24 * sc] * 3,
+                color=col if is_act else "secondary", motion="pulse" if is_act else "grow", delay=0.14 * i, glow=is_act)
+            if is_act:
+                add("ring", [x, cy, cz + stem_h + 0.18 * sc], [0.65 * sc, 0.65 * sc, 0.08 * sc],
+                    color=col, motion="spin", delay=0.15 * i, glow=True, turn=(90, 0, 0))
+    elif kind == "flow_steps":
+        n = int(_num(spec.get("nodes"), 2, 5, 3))
+        active = int(_num(spec.get("active"), 0, n - 1, n - 1))
+        span = 3.0 * sc
+        for i in range(n):
+            x = cx - span / 2 + span * i / max(n - 1, 1)
+            is_act = i == active
+            add("box", [x, cy, cz + 0.15 * i * sc], [0.62 * sc, 0.45 * sc, 0.52 * sc],
+                color=col if is_act else "secondary", motion="grow", delay=0.16 * i, glow=is_act)
+            if i < n - 1:
+                nx = cx - span / 2 + span * (i + 1) / max(n - 1, 1)
+                add("cone", [(x + nx) / 2, cy, cz + 0.15 * (i + 0.5) * sc], [0.22 * sc, 0.22 * sc, 0.36 * sc],
+                    color="text", motion="grow", delay=0.16 * i + 0.08, turn=(0, 90, 0))
+    elif kind == "route_map":
+        w, d = 3.0 * sc, 1.8 * sc
+        add("box", [cx, cy, cz], [w, d, 0.14 * sc], color="secondary", motion="none", turn=(12, 0, 0))
+        start = [cx - 1.0 * sc, cy - 0.2 * sc, cz + 0.35 * sc]
+        end = [cx + 1.0 * sc, cy + 0.25 * sc, cz + 0.45 * sc]
+        add("cone", start, [0.26 * sc, 0.26 * sc, 0.5 * sc], color="text", motion="drop", delay=0.05, turn=(180, 0, 0))
+        add("cone", end, [0.32 * sc, 0.32 * sc, 0.6 * sc], color=col, motion="drop", delay=0.25, glow=True, turn=(180, 0, 0))
+        add("sphere", start, [0.24 * sc, 0.24 * sc, 0.24 * sc], color=col, motion="move", delay=0.2, glow=True, to=end)
+    return objs
+
+
 def sanitize(reply, scenes, rng_seed=0, dialogue=False, locked_speakers=None):
     """The reply as one flat, bounded object list per scene. Raises when a scene came back empty.
     locked_speakers: optional {scene_num: 'A'|'B'} from a two-voice script so mouth animation always matches the voice."""
@@ -96,9 +194,15 @@ def sanitize(reply, scenes, rng_seed=0, dialogue=False, locked_speakers=None):
                 item["pivot"] = _xyz(o["pivot"], -30, 30) if "pivot" in o else item["at"]
                 item["to"] = [a + s for a, s in zip(_xyz(o["to"], -30, 30), shift)] if "to" in o else item["at"]
                 objects.append(item)
+        for g in design.get("edu_graphics") or []:
+            for item in expand_edu_graphic(g):
+                if len(objects) < MAX_OBJECTS:
+                    objects.append(item)
         if not objects:
             raise RuntimeError(f"the scene design has nothing to show for scene {number}")
         entry = {"floor": design.get("floor") is not False, "shows": str(design.get("shows", ""))[:200], "objects": objects}
+        if design.get("camera") in CAMERAS:
+            entry["camera"] = design["camera"]
         if dialogue or number in locked or design.get("speaker") in SPEAKERS or design.get("shot") in SHOTS:
             spk = locked.get(number) or (design.get("speaker") if design.get("speaker") in SPEAKERS else ("A" if idx % 2 == 0 else "B"))
             shot = design.get("shot") if design.get("shot") in SHOTS else None

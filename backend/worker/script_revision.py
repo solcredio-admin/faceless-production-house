@@ -57,12 +57,15 @@ def messages(sheet, persona, style, profile, target_words, lessons=(), feedback=
         f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
         f"Write narration for a 60-second vertical video in the \"{style['name']}\" style ({style['pacing']['tempo']} tempo).\n"
         f"Length: the five parts together must be {profile['min_words']} to {profile['max_words']} words, aim for {target_words}.\n"
+        "Dual-value edutainment rubric (every video MUST deliver BOTH):\n"
+        "1) Entertainment craft: 3-second curiosity hook, a mid-video re-hook / pattern interrupt around 40-50% elapsed, clear tension-to-payoff arc, tight spoken rhythm with zero filler or meta narration.\n"
+        "2) Educational depth: state and prove ONE concrete mental model, mechanism, or verifiable takeaway (never a random list of dates or trivia).\n"
         "Reply with JSON holding these parts, in spoken order:\n"
         f"- hook: one sentence of at most {hook_limit(style, profile)} words, heard in the first 3 seconds, opening a concrete curiosity gap or surprise\n"
-        "- turn: flip what the viewer expects or add a mid-story twist that creates real stakes\n"
+        "- turn: mid-story pattern interrupt or twist (at least 8 words) that raises the stakes around 40-50% through the video\n"
         "- problem: what went wrong, stood in the way, or puzzled people\n"
-        "- solution: explain the actual mechanism, cause, or resolution clearly so the viewer genuinely learns how or why it happened, only from the fact sheet\n"
-        "- close: one sharp closing takeaway that ties back to the hook\n"
+        "- solution: explain the actual mechanism, mental model, or cause clearly (at least 18 words) so the viewer genuinely learns how or why it works, only from the fact sheet\n"
+        "- close: one sharp closing takeaway (at least 6 words) that ties back to the hook\n"
         "- claims: one entry for every factual statement in the five parts. \"claim\" is copied word for word from your "
         "narration, \"fact\" is the bracketed number of the fact-sheet line that supports it.\n"
         "Rules: use ONLY facts from the fact sheet. Never add a number, date or name that is not in it. "
@@ -87,7 +90,7 @@ def _numbers(text):
     return {n.replace(",", "") for n in NUM.findall(text)}
 
 
-def parse(reply, sheet, max_hook):
+def parse(reply, sheet, max_hook, *, strict_rubric=False):
     """(script, parts, claims, checks). A reply that is not the asked JSON fails every check."""
     try:
         d = json.loads(re.search(r"\{.*\}", reply, re.S).group(0))
@@ -109,12 +112,17 @@ def parse(reply, sheet, max_hook):
         "claim_numbers_match": all(_numbers(c["claim"]) <= _numbers(c["line"] or "") for c in claims),
         "numbers_claimed": all(any(n in _numbers(c["claim"]) for c in claims) for s in numbered for n in _numbers(s)),
     }
+    if strict_rubric:
+        checks["mid_rehook"] = len(parts["turn"].split()) >= 6
+        checks["clear_takeaway"] = len(parts["solution"].split()) >= 12 and len(parts["close"].split()) >= 5
     return script, parts, claims, checks
 
 
 HINTS = {
     "structure": "reply with the JSON object and fill all five parts",
     "hook_3s": "shorten the hook",
+    "mid_rehook": "make the turn a punchy mid-video re-hook of at least 6 words",
+    "clear_takeaway": "make solution explain the clear mechanism (at least 12 words) and close deliver a sharp takeaway (at least 5 words)",
     "claims_cited": "give every claim a real fact line number",
     "claims_in_script": "copy each claim word for word from your narration",
     "claim_numbers_match": "cite the fact line that actually contains the claim's number",
@@ -125,10 +133,25 @@ HINTS = {
 }
 
 
+def effective_role(conn, cfg):
+    """Route script generation by quality ROI while enforcing a strict daily Claude call cap tracked in ai_usage."""
+    role = cfg.get("script_llm", "writer")
+    cap = cfg.get("script_claude_daily_cap")
+    if role == "claude" and cap is not None:
+        used = conn.execute(
+            "SELECT count(*) FROM ai_usage WHERE task='script_revision' AND provider='claude' AND at > now() - interval '24 hours'"
+        ).fetchone()[0]
+        if int(used or 0) >= int(cap):
+            return "writer"
+    return role
+
+
 def generate(conn, sheet, persona, style_id, cfg, profile, target_words, *, role="writer", attempts=3,
              lessons=(), similarity=lambda text: 0, production_id=None, angle_hint="", audience=()):
     style = style_registry.load(style_id)
     limit = hook_limit(style, profile)
+    if role == "claude" and cfg.get("script_claude_daily_cap") is not None:
+        role = effective_role(conn, cfg)
     max_facts = LOCAL_MAX_FACTS if role == "writer" else None
     feedback, log = "", []
     for attempt in range(attempts):
@@ -138,7 +161,7 @@ def generate(conn, sheet, persona, style_id, cfg, profile, target_words, *, role
                      max_facts=max_facts, angle_hint=angle_hint, audience=audience),
             max_tokens=1400 if role == "writer" else 1600, production_id=production_id, task="script_revision",
             temperature=persona.get("temperature") if persona else None, schema=SCHEMA)
-        script, parts, claims, extra = parse(reply, sheet, limit)
+        script, parts, claims, extra = parse(reply, sheet, limit, strict_rubric=True)
         _, checks, stray = script_qa(script, sheet, cfg, similarity(script), profile)
         checks.update(extra)
         log.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(script.split()),

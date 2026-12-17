@@ -461,7 +461,13 @@ def render(payload):
             accents = [x["start"] for x in plan["counters"]] + [x["start"] for x in plan["callouts"]]
         except Exception:
             pass
-        music, sfx = sound.prepare(c, pid, times, cfg, accent_times=accents, mood=board.get("music_mood") or "")
+        formula_mood = ""
+        try:
+            fm = c.execute("SELECT f.audio_mood FROM productions p JOIN formulas f ON f.id=p.formula_id WHERE p.id=%s", (pid,)).fetchone()
+            formula_mood = (fm[0] or "") if fm else ""
+        except Exception:
+            pass
+        music, sfx = sound.prepare(c, pid, times, cfg, accent_times=accents, mood=board.get("music_mood") or formula_mood)
         inputs = []
         if pres_file:
             inputs += ["-f", "concat", "-safe", "0", "-i", str(pres_file)]
@@ -614,11 +620,14 @@ def metadata(payload):
     with db() as c:
         script_text = latest(c, pid, "script")[0].read_text()
         sheet = json.loads(latest(c, pid, "factsheet")[0].read_text())
-        ch, ch_name, niche, strategy = c.execute("SELECT p.channel_id, ch.name, ch.niche, ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        ch, ch_name, niche, strategy, formula_id = c.execute("SELECT p.channel_id, ch.name, ch.niche, ch.strategy, p.formula_id FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
         rules = captions.rules(strategy)
+        import formulas as _formulas
+        formula_hint = _formulas.title_prompt_hint(_formulas.get_formula(c, formula_id)) if formula_id else ""
+        formula_line = f"\n{formula_hint}" if formula_hint else ""
         text, _ = llm.complete(c, "writer", [
             {"role": "system", "content": "You write honest, specific YouTube Shorts titles. No clickbait that the video does not deliver."},
-            {"role": "user", "content": f"Script:\n{script_text}\n\nWrite 3 alternative titles, each under 60 characters, one per line, no numbering, no quotes, no emojis, no hashtags." + captions.style_hint(rules)}],
+            {"role": "user", "content": f"Script:\n{script_text}\n\nWrite 3 alternative titles, each under 60 characters, one per line, no numbering, no quotes, no emojis, no hashtags.{formula_line}" + captions.style_hint(rules)}],
             max_tokens=120, production_id=pid, task="titles", temperature=0.7)
         titles = [no_dashes(re.sub(r'^[\s\-\d.)"\']+|["\']+$', "", t).strip()) for t in text.splitlines()]
         titles = [t for t in titles if 10 <= len(t) <= 70][:3] or [no_dashes(sheet["topic"])[:60]]

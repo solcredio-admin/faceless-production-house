@@ -524,15 +524,24 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
         video = "motion"
     graph.append(f"[{video}]ass=subs.ass{fonts},format=yuv420p[vout]")
     cues = sfx_cues(inputs)
-    if cues:  # the speaker as recorded, then the effects on top (synthesised here, nothing downloaded)
+    if cues:  # the speaker as recorded, then licensed CC0 SFX from manifest (with synth fallback)
+        import shutil
         import sound
         base = 1 + len(inputs["broll"]) + (1 if overlay else 0)
+        sfx_files = {}
         for kind in dict.fromkeys(k for k, _ in cues):
-            sound.synth(*sound.SFX[kind][:2], work / f"{kind}.wav")
+            lib = sound.library_sfx(inputs.get("production_id", "curated"), kind)
+            if lib:
+                dst = work / f"{kind}{lib.suffix.lower()}"
+                shutil.copy2(lib, dst)
+                sfx_files[kind] = dst.name
+            else:
+                sound.synth(*sound.SFX[kind][:2], work / f"{kind}.wav")
+                sfx_files[kind] = f"{kind}.wav"
         mix = ["[voice]"]
         graph.append("[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[voice]")
         for i, (kind, at) in enumerate(cues):
-            cmd += ["-i", f"{kind}.wav"]
+            cmd += ["-i", sfx_files[kind]]
             graph.append(f"[{base + i}:a]aformat=channel_layouts=stereo,volume={sound.SFX[kind][2] - SFX_TRIM_DB}dB,adelay={round(at * 1000)}:all=1[sfx{i}]")
             mix.append(f"[sfx{i}]")
         graph.append(f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,aresample=192000,alimiter=limit=0.794:level=disabled,aresample=48000[aout]")

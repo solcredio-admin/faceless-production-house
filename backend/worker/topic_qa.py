@@ -24,6 +24,7 @@ def check(title, breakdown, n_sources, rules):
             n_sources >= 2
             or (breakdown.get("source") in ("wikipedia", "youtube") and _bytes(comps) >= rules["min_article_bytes"])
             or (breakdown.get("source") == "rss" and bool(breakdown.get("direct_news")) and len(breakdown.get("news_summary") or "") >= 80)
+            or (breakdown.get("source") == "trend_radar" and (len(breakdown.get("trusted_sources") or []) >= 2 or len(breakdown.get("trend_summary") or "") >= 80))
         ),
         "not_sensitive": not hit(rules["sensitive"]),
         "advertiser_friendly": not hit(rules["not_advertiser_friendly"]),

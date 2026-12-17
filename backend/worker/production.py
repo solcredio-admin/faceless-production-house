@@ -11,6 +11,7 @@ from pathlib import Path
 import psycopg
 from psycopg.types.json import Jsonb
 
+import formulas
 import learning
 import style_registry
 import llm
@@ -109,15 +110,28 @@ def start_production(payload):
         speeds = [float(x) for x in strat.get("voice_speeds", [1.0])]
         pick = lambda col, opts: learning.choose(opts, learning.arm_stats(c, ch, col))  # each channel learns its own arms
         style = strat.get("style")
+        template = pick("template", cfg["templates"])
+        hook_type = pick("hook_type", cfg["hooks"])
+        formula_id = None
         if cfg.get("style_arms") and not strat.get("lock_style"):  # every registered style competes unless channel locks its unified look
             style = pick("style", strat.get("styles") or style_registry.find())
-        c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path, style) "
-                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s,%s)",
-                  (pid, ch, tid, pick("template", cfg["templates"]), pick("hook_type", cfg["hooks"]),
-                   pick("persona", personas), pick("voice_speed", speeds), str(path), style))
+        if cfg.get("formula_arms", True):
+            active_f = formulas.active_formulas(c)
+            if active_f:
+                formula_id = pick("formula_id", [f["id"] for f in active_f])
+                chosen = next((f for f in active_f if f["id"] == formula_id), None)
+                if chosen:
+                    bundle = formulas.resolve_bundle(chosen, cfg, strat, available_styles=style_registry.find())
+                    template, hook_type = bundle["template"], bundle["hook_type"]
+                    if bundle["style"]:
+                        style = bundle["style"]
+        c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path, style, formula_id) "
+                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s,%s,%s)",
+                  (pid, ch, tid, template, hook_type,
+                   pick("persona", personas), pick("voice_speed", speeds), str(path), style, formula_id))
         c.execute("UPDATE topics SET status='used' WHERE id=%s", (tid,))
-        set_status(c, pid, "scripting", {"topic_id": tid})
-        return {"started": pid, "topic_id": tid}
+        set_status(c, pid, "scripting", {"topic_id": tid, "formula_id": formula_id})
+        return {"started": pid, "topic_id": tid, "formula_id": formula_id}
 
 
 # ---------- script ----------
@@ -149,6 +163,8 @@ SECOND_SOURCES = ("britannica.com", "nationalgeographic.com", "smithsonianmag.co
 NEWS_SOURCES = (
     "technologyreview.com", "arstechnica.com", "techcrunch.com", "theverge.com",
     "venturebeat.com", "wired.com", "openai.com", "anthropic.com", "blog.google", "deepmind.google",
+    "arxiv.org", "nature.com", "science.org", "sciencedaily.com", "scientificamerican.com",
+    "quantamagazine.org", "reuters.com", "apnews.com", "bbc.com", "bbc.co.uk", "npr.org", "pbs.org",
 )
 
 
@@ -188,8 +204,27 @@ def _fetch_article_facts(url, limit=18):
 
 def fact_sheet(title, article, bd=None):
     """Facts come only from sources we fetched, never from the model's memory.
-    Supports both Wikipedia subjects and direct curated AI news items (with article + summary + optional background)."""
+    Supports Wikipedia subjects, direct curated AI news items, and multi-source Trend Radar topics."""
     bd = bd or {}
+    if bd.get("source") == "trend_radar" and not article:
+        urls = [u for u in (bd.get("trusted_sources") or []) if trusted(u, NEWS_SOURCES + SECOND_SOURCES)]
+        summary_facts = sentences(bd.get("trend_summary") or "")
+        if not summary_facts and (bd.get("trend_summary") or "").strip():
+            summary_facts = [(bd.get("trend_summary") or "").strip()[:400]]
+        primary_facts = _fetch_article_facts(urls[0], limit=20) if urls else []
+        second_facts = _fetch_article_facts(urls[1], limit=14) if len(urls) >= 2 else []
+        facts = list(dict.fromkeys(summary_facts + primary_facts + second_facts))[:40]
+        if len(facts) < 3:
+            raise RuntimeError(f"not enough trusted trend source material for {title!r} ({len(facts)} sentences)")
+        return {
+            "topic": title,
+            "article": title,
+            "source_url": urls[0] if urls else "https://trends.google.com/",
+            "second_url": urls[1] if len(urls) >= 2 else None,
+            "second_count": len(second_facts),
+            "facts": facts,
+            "numbers": sorted({n.replace(",", "") for f in facts for n in NUM.findall(f)}),
+        }
     if bd.get("direct_news"):
         news_url = bd.get("news_url") or ""
         summary_facts = sentences(bd.get("news_summary") or "")
@@ -416,10 +451,11 @@ def script(payload):
     pid = payload["production_id"]
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
-        ch, title, bd, template, hook, status, persona_id, strat = c.execute(
-            "SELECT p.channel_id, t.title, t.score_breakdown, p.template, p.hook_type, p.status, p.persona, ch.strategy FROM productions p "
+        ch, title, bd, template, hook, status, persona_id, strat, formula_id = c.execute(
+            "SELECT p.channel_id, t.title, t.score_breakdown, p.template, p.hook_type, p.status, p.persona, ch.strategy, p.formula_id FROM productions p "
             "JOIN topics t ON t.id=p.topic_id JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
         persona = next((x for x in strat.get("personas", []) if x["id"] == persona_id), None)
+        formula = formulas.get_formula(c, formula_id) if formula_id else None
         if status != "scripting":
             return {"skipped": f"status is {status}"}
         article = (bd or {}).get("article") or title
@@ -439,6 +475,8 @@ def script(payload):
 
         facts = "\n".join(f"- {f}" for f in sheet["facts"])
         guidance = learning.channel_lessons(c, ch)
+        if formula:
+            guidance = formulas.formula_prompt_block(formula) + guidance
         quality_profile, target_words = generation_targets(cfg, strat.get("qa"))
         rev = c.execute("SELECT notes, reasons FROM feedback WHERE production_id=%s AND decision='revise' ORDER BY created_at DESC LIMIT 1", (pid,)).fetchone()
         if rev:

@@ -18,25 +18,56 @@ ABBREV_END = re.compile(r"(?:^|\s)(?:(?:[A-Za-z]\.)+|(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|
 _COMPOUND_UNITS = [
     (re.compile(r"\bUS\$\s*(\d+(?:[.,]\d+)?)\s*(thousand|million|billion|trillion)\b", re.I), r"\1 \2 US dollars"),
     (re.compile(r"\bUS\$\s*(\d+(?:[.,]\d+)?)\b"), r"\1 US dollars"),
+    (re.compile(r"\$\s*(\d+(?:[.,]\d+)?)\s*(thousand|million|billion|trillion)\b", re.I), r"\1 \2 dollars"),
+    (re.compile(r"\$\s*(\d+(?:[.,]\d+)?)\b"), r"\1 dollars"),
+    (re.compile(r"€\s*(\d+(?:[.,]\d+)?)\b"), r"\1 euros"),
+    (re.compile(r"£\s*(\d+(?:[.,]\d+)?)\b"), r"\1 pounds"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*%"), r"\1 percent"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*[x×]\b"), r"\1 times"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*km/h\b"), r"\1 kilometers per hour"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*km/s\b"), r"\1 kilometers per second"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*m/s\b"), r"\1 meters per second"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*mph\b", re.I), r"\1 miles per hour"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*kWh\b"), r"\1 kilowatt hours"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*GHz\b"), r"\1 gigahertz"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*MHz\b"), r"\1 megahertz"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*Hz\b"), r"\1 hertz"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*TB\b"), r"\1 terabytes"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*GB\b"), r"\1 gigabytes"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*MB\b"), r"\1 megabytes"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*GW\b"), r"\1 gigawatts"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*MW\b"), r"\1 megawatts"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*kW\b"), r"\1 kilowatts"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*dB\b"), r"\1 decibels"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*nm\b"), r"\1 nanometers"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*AU\b"), r"\1 astronomical units"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(?:sq\s*km|km²)\b"), r"\1 square kilometers"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(?:sq\s*mi|mi²)\b"), r"\1 square miles"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*km\b"), r"\1 kilometers"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*cm\b"), r"\1 centimeters"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*mm\b"), r"\1 millimeters"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*kg\b"), r"\1 kilograms"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*lbs?\b"), r"\1 pounds"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*ft\b"), r"\1 feet"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*°C\b"), r"\1 degrees Celsius"),
     (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*°F\b"), r"\1 degrees Fahrenheit"),
+    (re.compile(r"\bCO2\b"), "C O 2"),
+    (re.compile(r"\bH2O\b"), "H 2 O"),
 ]
 _TOKEN_UNITS = {
     "au": "astronomical units", "km/h": "kilometers per hour", "km/s": "kilometers per second",
     "m/s": "meters per second", "mph": "miles per hour", "kwh": "kilowatt hours",
-    "km": "kilometers", "cm": "centimeters", "mm": "millimeters", "kg": "kilograms",
+    "ghz": "gigahertz", "mhz": "megahertz", "hz": "hertz",
+    "tb": "terabytes", "gb": "gigabytes", "mb": "megabytes",
+    "gw": "gigawatts", "mw": "megawatts", "kw": "kilowatts",
+    "db": "decibels", "nm": "nanometers", "km": "kilometers", "cm": "centimeters",
+    "mm": "millimeters", "kg": "kilograms", "lb": "pounds", "lbs": "pounds", "ft": "feet",
 }
 _ERA_UNITS = {"BC": "B C", "BCE": "B C E", "AD": "A D", "CE": "C E"}
+_SPELLED_ACRONYMS = {
+    "AI": "A I", "API": "A P I", "LLM": "L L M", "DNA": "D N A", "RNA": "R N A",
+    "CPU": "C P U", "GPU": "G P U", "MRI": "M R I", "UK": "U K", "EU": "E U",
+}
 
 
 def split_sentences(text):
@@ -55,11 +86,12 @@ def split_sentences(text):
 
 
 def spoken_text(text):
-    """Rewrite print units/abbreviations into natural spoken English for TTS without altering display scripts."""
+    """Rewrite print units/abbreviations/acronyms into natural spoken English for TTS without altering display scripts."""
     out = text
     for pat, repl in _COMPOUND_UNITS:
         out = pat.sub(repl, out)
     out = re.sub(r"\b(BCE|BC|CE|AD)\b", lambda m: _ERA_UNITS[m.group(1)], out)
+    out = re.sub(r"\b(" + "|".join(_SPELLED_ACRONYMS) + r")\b", lambda m: _SPELLED_ACRONYMS[m.group(1)], out)
     return out
 
 
@@ -69,10 +101,22 @@ def _spoken_subtokens(word, prev_word=""):
     prev_has_num = bool(re.search(r"\d$", re.sub(r"[,.;:!?]+$", "", prev_word)))
     if bare in _ERA_UNITS:
         return _ERA_UNITS[bare].split()
+    if bare in _SPELLED_ACRONYMS:
+        return _SPELLED_ACRONYMS[bare].split()
+    if bare == "CO2":
+        return ["C", "O", "2"]
+    if bare == "H2O":
+        return ["H", "2", "O"]
     if prev_has_num and bare.lower() in _TOKEN_UNITS:
         return _TOKEN_UNITS[bare.lower()].split()
     if re.fullmatch(r"US\$\d+(?:[.,]\d+)?", bare):
         return [bare[3:], "US", "dollars"]
+    if re.fullmatch(r"\$\d+(?:[.,]\d+)?", bare):
+        return [bare[1:], "dollars"]
+    if re.fullmatch(r"\d+(?:[.,]\d+)?%", bare):
+        return [bare[:-1], "percent"]
+    if re.fullmatch(r"\d+(?:[.,]\d+)?[x×]", bare):
+        return [bare[:-1], "times"]
     return [part for part in re.split(r"[\u2014\u2013\-]+", word) if _key(part)]
 
 

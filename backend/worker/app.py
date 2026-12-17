@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 import curated
 import curated_api
 import styles_api
+import trends_api
 import curated_stages
 import handlers
 import remote
@@ -49,6 +50,9 @@ if "style_reference" not in ENABLED:  # its own runner: a long download never de
 if "curated_storyboard" not in ENABLED:  # WORKER_KINDS may name ingest yet predate the server-side storyboard
     KINDS["curated_storyboard"] = 1
     ENABLED.add("curated_storyboard")
+if "trend_radar" not in ENABLED:  # Phase 9: Trend Radar + Outlier Extractor share one lightweight runner
+    KINDS["trend_radar+outlier_scan"] = 1
+    ENABLED |= {"trend_radar", "outlier_scan"}
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
@@ -330,6 +334,11 @@ STAGES += [
                   "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='analytics' AND j.payload->>'publication_id'=pu.id::text "
                   "    AND j.payload->>'bucket'=b.key AND j.created_at > now() - interval '6 hours')"),
     ("portfolio", "SELECT '{}'::jsonb WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind='portfolio' AND created_at > now() - interval '24 hours')"),
+    # Phase 9: Multi-signal Trend Radar + Educational Outlier Extractor on strict quota schedules
+    ("trend_radar", "SELECT '{}'::jsonb FROM settings t WHERE t.key='trends' AND NOT EXISTS (SELECT 1 FROM jobs WHERE kind='trend_radar' "
+                    "AND created_at > now() - make_interval(hours => coalesce((t.value->>'radar_interval_hours')::int, 4)))"),
+    ("outlier_scan", "SELECT '{}'::jsonb FROM settings t WHERE t.key='trends' AND NOT EXISTS (SELECT 1 FROM jobs WHERE kind='outlier_scan' "
+                     "AND created_at > now() - make_interval(hours => coalesce((t.value->>'outlier_interval_hours')::int, 12)))"),
     # Phase 8: watchdog every N minutes; daily and weekly reports at local time, once per period
     ("watchdog", "SELECT '{}'::jsonb FROM settings o WHERE o.key='ops' AND NOT EXISTS (SELECT 1 FROM jobs WHERE kind='watchdog' "
                  "AND created_at > now() - make_interval(mins => (o.value->>'watchdog_minutes')::int))"),
@@ -343,9 +352,9 @@ STAGES += [
 ]
 
 # Deterministic checks give the same answer on retry; don't burn CPU repeating them.
-MAX_ATTEMPTS = {"style_reference": 1, "video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2}
+MAX_ATTEMPTS = {"style_reference": 1, "video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2, "trend_radar": 2, "outlier_scan": 2}
 
-PRIORITY = {"style_reference": 120, "watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"style_reference": 120, "watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "trend_radar": 145, "outlier_scan": 155, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 JOB_TIMEOUT_S = {"style_reference": 1800, "ingest": 2400, "render": 3600, "publish": 3600}   # a 10 minute upload takes longer than the 30 minute default allows
@@ -585,6 +594,7 @@ def set_mac_render(b: MacRender):
         return mac_state(c)
 app.include_router(curated_api.router(pool, auth))
 app.include_router(styles_api.router(pool, auth, lambda j: create_job(j), lambda **k: JobIn(**k)))
+app.include_router(trends_api.router(pool, auth, lambda j: create_job(j), lambda **k: JobIn(**k)))
 
 
 class ReviewIn(BaseModel):
@@ -996,13 +1006,13 @@ def review(pid: str, r: ReviewIn):
         if r.decision != "approve" and positive and len(positive) == len(r.reasons) and not r.notes:
             raise HTTPException(422, "a revise/reject needs at least one 'what's wrong' reason or a comment")
         row = c.execute(
-            "SELECT p.channel_id, p.status, p.template, p.hook_type, p.topic_id, p.persona, p.voice_speed, ch.name, t.title, p.style, p.source "
+            "SELECT p.channel_id, p.status, p.template, p.hook_type, p.topic_id, p.persona, p.voice_speed, ch.name, t.title, p.style, p.source, p.formula_id "
             "FROM productions p JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s",
             (pid,),
         ).fetchone()
         if not row:
             raise HTTPException(404, "no such production")
-        ch, status, template, hook, topic_id, persona, speed, channel_name, topic, style, source = row
+        ch, status, template, hook, topic_id, persona, speed, channel_name, topic, style, source, formula_id = row
         curated_item = source != "auto"
         if r.publish_at is not None:
             if r.decision != "approve" or r.publish_at.tzinfo is None:
@@ -1012,8 +1022,8 @@ def review(pid: str, r: ReviewIn):
             if bad:
                 raise HTTPException(422, "publish time " + "; ".join(bad))
             c.execute("UPDATE productions SET publish_at=%s WHERE id=%s", (r.publish_at, pid))
-        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id, style) "
-                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id, style))
+        c.execute("INSERT INTO feedback (production_id, channel_id, decision, reasons, notes, reviewer, stage, template, hook_type, persona, voice_speed, user_id, style, formula_id) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", (pid, ch, r.decision, r.reasons, r.notes, r.reviewer, status, template, hook, persona, speed, r.user_id, style, formula_id))
         topic_problem = bool({"boring_topic", "wrong_niche"} & set(r.reasons))
         if r.decision == "reject" or (r.decision == "revise" and topic_problem and not curated_item):
             new = "rejected"
@@ -1284,7 +1294,7 @@ def get_lessons(channel: str):
     import learning
     with pool.connection() as c:
         return {"lessons": learning.channel_lessons(c, channel),
-                **{col: learning.arm_stats(c, channel, col) for col in ("template", "hook_type", "persona", "voice_speed")}}
+                **{col: learning.arm_stats(c, channel, col) for col in ("template", "hook_type", "persona", "voice_speed", "formula_id")}}
 
 
 @app.post("/productions", dependencies=[Depends(auth)], status_code=201)
@@ -1517,9 +1527,13 @@ def portfolio_view():
     out = []
     with pool.connection() as c:
         content = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
+        import formulas as _formulas
+        active_formula_ids = [f["id"] for f in _formulas.active_formulas(c)]
         for ch, name, status, why, qa, voice in chans:
             strat = c.execute("SELECT strategy FROM channels WHERE id=%s", (ch,)).fetchone()[0]
             options = {"template": content["templates"], "hook_type": content["hooks"], "persona": [p["id"] for p in strat.get("personas", [])]}
+            if active_formula_ids:
+                options["formula_id"] = active_formula_ids
             best = {}
             for col, opts in options.items():
                 best[col] = learning.summarize_arms(learning.arm_stats(c, ch, col), opts)
