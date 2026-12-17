@@ -53,13 +53,15 @@ def style_for(c, pid):
                      "JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
 
 
-MAC_BLENDER_BACKLOG = 2  # Blender videos allowed in flight at once; the rest are drawn on this server with stock footage
+# Blender videos allowed in flight at once while Mac is online (higher throughput when Mac connector is on).
+MAC_BLENDER_BACKLOG = int(os.environ.get("MAC_BLENDER_BACKLOG", "6"))
 
 
 def draws_with_blender(c, pid):
     """Blender or stock for this production. Decided once, when first asked (the assets stage), then kept.
-    Blender only while render.visuals is 'blender', the production has a style, the Mac renderer is on and was heard
-    from in the last 5 minutes, and fewer than MAC_BLENDER_BACKLOG Blender videos are waiting for it."""
+    Blender while render.visuals is 'blender', the production has a style, the Mac renderer is on and was heard
+    from in the last 5 minutes, and fewer than MAC_BLENDER_BACKLOG Blender videos are waiting for it
+    (channels with lock_style=true like CH06 Ask Agy get extra priority headroom)."""
     kept = c.execute("SELECT visuals FROM productions WHERE id=%s", (pid,)).fetchone()[0]
     if kept:
         return kept == "blender"
@@ -68,7 +70,8 @@ def draws_with_blender(c, pid):
         "SELECT s.value->>'visuals' = 'blender' AND coalesce(p.style, ch.strategy->>'style') IS NOT NULL "
         "AND coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_render'), 'true') = 'true' "
         "AND EXISTS (SELECT 1 FROM workers w WHERE w.host<>%s AND 'render' = ANY(string_to_array(w.kind, '+')) AND w.heartbeat_at > now() - interval '5 minutes') "
-        "AND (SELECT count(*) FROM productions q WHERE q.visuals='blender' AND q.status IN ('assets','animating','rendering')) < %s "
+        "AND (SELECT count(*) FROM productions q WHERE q.visuals='blender' AND q.status IN ('assets','animating','rendering')) < "
+        "    (%s + CASE WHEN coalesce((ch.strategy->>'lock_style')::boolean, false) THEN 3 ELSE 0 END) "
         "FROM settings s, productions p JOIN channels ch ON ch.id=p.channel_id WHERE s.key='render' AND p.id=%s",
         (host, MAC_BLENDER_BACKLOG, pid)).fetchone()[0] is True
     c.execute("UPDATE productions SET visuals=%s WHERE id=%s", ("blender" if blender else "stock", pid))
@@ -106,7 +109,7 @@ def start_production(payload):
         speeds = [float(x) for x in strat.get("voice_speeds", [1.0])]
         pick = lambda col, opts: learning.choose(opts, learning.arm_stats(c, ch, col))  # each channel learns its own arms
         style = strat.get("style")
-        if cfg.get("style_arms"):  # every registered style competes unless the channel lists its own
+        if cfg.get("style_arms") and not strat.get("lock_style"):  # every registered style competes unless channel locks its unified look
             style = pick("style", strat.get("styles") or style_registry.find())
         c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path, style) "
                   "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s,%s)",
@@ -119,12 +122,101 @@ def start_production(payload):
 
 # ---------- script ----------
 
+ABBREV_END = re.compile(r"(?:^|\s)(?:(?:[A-Za-z]\.)+|(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|Inc|Ltd|No)\.)[\"')\u201d]*$")
+
+
+def split_sentences(text):
+    """Split narration/source text into sentences without breaking initials or titles ('John J. Ray III', 'Dr. Price')."""
+    raw = re.split(r"(?<=[.!?])\s+|(?<=[.!?][\"'\u201d)])\s+", text.strip())
+    out = []
+    for part in raw:
+        part = part.strip()
+        if not part:
+            continue
+        if out and ABBREV_END.search(out[-1]):
+            out[-1] = f"{out[-1]} {part}"
+        else:
+            out.append(part)
+    return out
+
+
 def sentences(text):
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", text) if 20 <= len(s.strip()) <= 400]
+    return [s for s in split_sentences(text) if 20 <= len(s) <= 400]
 
 
-def fact_sheet(title, article):
-    """Facts come only from sources we fetched, never from the model's memory."""
+# Publishers whose pages may back up Wikipedia or supply direct AI news facts.
+SECOND_SOURCES = ("britannica.com", "nationalgeographic.com", "smithsonianmag.com", "history.com", "gov", "edu")
+NEWS_SOURCES = (
+    "technologyreview.com", "arstechnica.com", "techcrunch.com", "theverge.com",
+    "venturebeat.com", "wired.com", "openai.com", "anthropic.com", "blog.google", "deepmind.google",
+)
+
+
+def trusted(url, allow=SECOND_SOURCES):
+    u = urllib.parse.urlparse(url)
+    host = u.hostname or ""
+    return u.scheme == "https" and not u.path.lower().endswith(".pdf") and any(host == d or host.endswith("." + d) for d in allow)
+
+
+class TrustedRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is refused before it is requested, not after: it could point inside our network."""
+    allow = SECOND_SOURCES
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, newurl) if trusted(newurl, self.allow) else None
+
+
+class NewsRedirects(TrustedRedirects):
+    allow = NEWS_SOURCES + SECOND_SOURCES
+
+
+def _fetch_article_facts(url, limit=18):
+    if not trusted(url, NEWS_SOURCES + SECOND_SOURCES):
+        return []
+    try:
+        with urllib.request.build_opener(NewsRedirects).open(
+            urllib.request.Request(url, headers={"User-Agent": "FPHouse-research/1.0"}), timeout=12
+        ) as r:
+            if "html" not in r.headers.get("Content-Type", ""):
+                return []
+            page = Paragraphs()
+            page.feed(r.read(600_000).decode("utf-8", "replace"))
+    except Exception:
+        return []
+    return [s for p in page.out for s in sentences(" ".join(p.split()))][:limit]
+
+
+def fact_sheet(title, article, bd=None):
+    """Facts come only from sources we fetched, never from the model's memory.
+    Supports both Wikipedia subjects and direct curated AI news items (with article + summary + optional background)."""
+    bd = bd or {}
+    if bd.get("direct_news"):
+        news_url = bd.get("news_url") or ""
+        summary_facts = sentences(bd.get("news_summary") or "")
+        if not summary_facts and (bd.get("news_summary") or "").strip():
+            summary_facts = [(bd.get("news_summary") or "").strip()[:400]]
+        article_facts = _fetch_article_facts(news_url) if news_url else []
+        facts = list(dict.fromkeys(summary_facts + article_facts))
+        second_url, extra = None, []
+        if article:
+            d = wiki({"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "plain", "titles": article})
+            pages = d.get("query", {}).get("pages", [])
+            extra = sentences(((pages[0].get("extract") or "") if pages else "")[:4000])[:10]
+            if extra:
+                second_url = f"https://en.wikipedia.org/wiki/{article.replace(' ', '_')}"
+        if len(facts) + len(extra) < 3:
+            # Ground the psychological context in a verified Wikipedia article on automation/AI psychology when a feed blocks scraping.
+            d = wiki({"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "plain", "titles": "Automation bias"})
+            pages = d.get("query", {}).get("pages", [])
+            extra += sentences(((pages[0].get("extract") or "") if pages else "")[:3000])[:8]
+            second_url = second_url or "https://en.wikipedia.org/wiki/Automation_bias"
+        facts = (facts + extra)[:40]
+        if len(facts) < 3:
+            raise RuntimeError(f"not enough news source material for {title!r} ({len(facts)} sentences)")
+        return {"topic": title, "article": article or title, "source_url": news_url or second_url, "second_url": second_url,
+                "second_count": len(extra), "facts": facts,
+                "numbers": sorted({n.replace(",", "") for f in facts for n in NUM.findall(f)})}
+
     d = wiki({"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "plain", "titles": article})
     pages = d.get("query", {}).get("pages", [])
     text = (pages[0].get("extract") or "") if pages else ""
@@ -136,22 +228,6 @@ def fact_sheet(title, article):
     facts += more
     return {"topic": title, "article": article, "source_url": url, "second_url": second_url, "second_count": len(more), "facts": facts,
             "numbers": sorted({n.replace(",", "") for f in facts for n in NUM.findall(f)})}
-
-
-# Publishers whose pages may back up Wikipedia. Only pages the article itself cites are read.
-SECOND_SOURCES = ("britannica.com", "nationalgeographic.com", "smithsonianmag.com", "history.com", "gov", "edu")
-
-
-def trusted(url):
-    u = urllib.parse.urlparse(url)
-    host = u.hostname or ""
-    return u.scheme == "https" and not u.path.lower().endswith(".pdf") and any(host == d or host.endswith("." + d) for d in SECOND_SOURCES)
-
-
-class TrustedRedirects(urllib.request.HTTPRedirectHandler):
-    """A redirect is refused before it is requested, not after: it could point inside our network."""
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return super().redirect_request(req, fp, code, msg, headers, newurl) if trusted(newurl) else None
 
 
 class Paragraphs(HTMLParser):
@@ -305,6 +381,37 @@ def with_hook(script_text, hook_line):
     return f"{hook_line} {rest[1]}" if len(rest) > 1 else script_text
 
 
+def parse_dialogue(raw, partner_name="Agy"):
+    """Parse 'HOST: ...' / 'AGY: ...' lines into clean spoken text and speaker-tagged turns. Pure, unit-tested."""
+    partner_pat = re.escape(partner_name)
+    label_re = re.compile(rf"^\s*\*?\*?(HOST|HUMAN|SPEAKER\s*A|A|{partner_pat}|AI|SPEAKER\s*B|B)\*?\*?\s*:\s*(.+)$", re.I)
+    turns = []
+    for ln in (raw or "").strip().splitlines():
+        m = label_re.match(ln.strip())
+        if not m:
+            continue
+        who = m.group(1).upper().replace(" ", "")
+        spk = "A" if who in ("HOST", "HUMAN", "SPEAKERA", "A") else "B"
+        txt = clean_script(m.group(2))
+        if not txt:
+            continue
+        if turns and turns[-1]["speaker"] == spk:
+            turns[-1]["text"] = f"{turns[-1]['text']} {txt}"
+        else:
+            turns.append({"speaker": spk, "name": "Host" if spk == "A" else partner_name, "text": txt})
+    full = " ".join(t["text"] for t in turns).strip()
+    return full, turns
+
+
+def dialogue_ok(turns, partner_name="Agy"):
+    """Require genuine back-and-forth conversation between Host (A) and partner (B), addressing partner by name."""
+    if len(turns) < 4:
+        return False
+    speakers = {t["speaker"] for t in turns}
+    full = " ".join(t["text"] for t in turns).lower()
+    return speakers == {"A", "B"} and partner_name.lower() in full
+
+
 def script(payload):
     pid = payload["production_id"]
     with db() as c:
@@ -315,11 +422,12 @@ def script(payload):
         persona = next((x for x in strat.get("personas", []) if x["id"] == persona_id), None)
         if status != "scripting":
             return {"skipped": f"status is {status}"}
-        article = bd.get("article") or title
-        sheet = fact_sheet(title, article)
+        article = (bd or {}).get("article") or title
+        sheet = fact_sheet(title, article, bd=bd)
         save_artifact(c, pid, "factsheet", "script/factsheet-v{v}.json", sheet)
         c.execute("DELETE FROM claims WHERE production_id=%s", (pid,))
-        src = c.execute("INSERT INTO sources (url, publisher) VALUES (%s,'en.wikipedia.org') ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id", (sheet["source_url"],)).fetchone()[0]
+        src_pub = urllib.parse.urlparse(sheet["source_url"]).netloc or "en.wikipedia.org"
+        src = c.execute("INSERT INTO sources (url, publisher) VALUES (%s,%s) ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id", (sheet["source_url"], src_pub)).fetchone()[0]
         second = sheet.get("second_url")
         src2 = c.execute("INSERT INTO sources (url, publisher) VALUES (%s,%s) ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id",
                          (second, urllib.parse.urlparse(second).netloc)).fetchone()[0] if second else None
@@ -348,13 +456,16 @@ def script(payload):
             return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
 
         feedback, attempts = "", []
-        revising = cfg.get("script_revision")
+        audience = learning.retention_lessons(c, ch)
+        dialogue_mode = bool(strat.get("dialogue"))
+        partner_name = strat.get("partner_name") or "Agy"
+        revising = cfg.get("script_revision") and not dialogue_mode
         if revising:
             import script_revision  # imports this module, so not at the top
             ok, attempts = script_revision.generate(
                 c, sheet, persona, style_for(c, pid), cfg, quality_profile, target_words,
                 role=cfg.get("script_llm", "writer"), attempts=cfg["script_attempts"], lessons=guidance,
-                similarity=similarity, production_id=pid)
+                similarity=similarity, production_id=pid, angle_hint=strat.get("angle", ""), audience=audience)
             if ok:
                 last = attempts[-1]
                 return accept(last["script"], last["checks"], attempts, parts=last["parts"], claims=last["claims"])
@@ -362,46 +473,75 @@ def script(payload):
         used_angles = {r[0] for r in c.execute("SELECT a.meta->>'angle' FROM artifacts a JOIN productions p ON p.id=a.production_id "
                                               "WHERE a.kind='script' AND p.channel_id=%s ORDER BY a.created_at DESC LIMIT 2", (ch,))}
         angle = random.choice([a for a in ANGLES if a not in used_angles])
-        audience = learning.retention_lessons(c, ch)
         first_line = None
-        if not revising:
+        if not revising and not dialogue_mode:
             reply, _ = llm.complete(c, "writer", [
-                {"role": "system", "content": "You write opening lines that stop people scrolling past short videos."},
+                {"role": "system", "content": "You write opening lines that stop people scrolling past short educational videos."},
                 {"role": "user", "content": f"FACT SHEET about \"{sheet['topic']}\":\n{facts}\n\nWrite 5 different opening lines, one per line, numbered. "
-                 f"Each is one sentence of 4 to {quality_profile['max_hook_words']} words. {HOOKS[hook]} Use only facts from the sheet. "
+                 f"Each is one sentence of 4 to {quality_profile['max_hook_words']} words that opens a concrete curiosity gap or surprise. {HOOKS[hook]} Use only facts from the sheet. "
                  "Never announce the video. No em dashes or en dashes." + "".join(f"\n{x}" for x in audience)}],
                 max_tokens=200, production_id=pid, task="hooks", temperature=0.9)
             first_line = pick_hook(reply, sheet, cfg, quality_profile["max_hook_words"])
         for attempt in range(0 if revising else cfg["script_attempts"]):
-            prompt = (f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
-                      f"Write narration for a 60-second vertical video, aim for {target_words} words "
-                      f"(between {quality_profile['min_words']} and {quality_profile['max_words']}). "
-                      f"Keep the first sentence to at most {quality_profile['max_hook_words']} words. "
-                      f"Include at least {quality_profile['min_specificity']} concrete-detail points per 100 words, "
-                      "using only names and numbers supported by the fact sheet.\n"
-                      + (f"Begin with exactly this sentence: \"{first_line}\"\n" if first_line else f"Hook: {HOOKS[hook]}\n")
-                      + f"Structure: {TEMPLATES[template]}\nAngle: {ANGLES[angle]}\n"
-                      + (f"This channel's point of view: {strat['angle']}\n" if strat.get("angle") else "") +
-                      "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
-                      "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
-                      "Tell the story itself: never describe the video or what the viewer will learn (no 'you'll learn', 'you'd see', 'today we'). "
-                      "Never use em dashes or en dashes. End with one memorable closing line." + "".join(f"\n{x}" for x in audience) + lessons_txt + feedback)
-            system = "You write accurate, engaging narration for short educational videos."
+            if dialogue_mode:
+                prompt = (
+                    f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
+                    f"Write a punchy 60-second two-person conversation between HOST (curious human) and {partner_name.upper()} (an articulate AI companion explaining the topic), "
+                    f"aiming for {target_words} spoken words total (between {quality_profile['min_words']} and {quality_profile['max_words']} words, excluding speaker labels).\n"
+                    f"Format strictly as alternating lines starting with 'HOST:' or '{partner_name.upper()}:' (5 to 7 turns total).\n"
+                    f"- Line 1 MUST be HOST asking or reacting directly to {partner_name} by name in at most {quality_profile['max_hook_words']} words (a sharp 3-second hook).\n"
+                    f"- {partner_name.upper()} clearly explains what the leading AI tool or breakthrough does using concrete verified facts from the fact sheet (how it genuinely helps).\n"
+                    f"- HOST pushes back or asks what the catch is (mid-video turn to hold retention).\n"
+                    f"- {partner_name.upper()} injects the human psychology angle: the cognitive habit, emotional dependency, automation bias, or quiet unease hidden beneath that convenience, ending on one sharp memorable closing line.\n"
+                    f"Structure: {TEMPLATES[template]}\nAngle: {ANGLES[angle]}\n"
+                    + (f"This channel's point of view: {strat['angle']}\n" if strat.get("angle") else "")
+                    + f"Include at least {quality_profile['min_specificity']} concrete-detail points per 100 words using ONLY names and numbers from the fact sheet. "
+                    "Plain spoken English. No timestamps, emojis, stage directions, markdown, or em/en dashes. Never describe the video."
+                    + "".join(f"\n{x}" for x in audience) + lessons_txt + feedback
+                )
+                system = f"You write gripping, educational two-voice AI & psychology dialogues between a human Host and an AI explainer named {partner_name}."
+            else:
+                prompt = (f"FACT SHEET about \"{sheet['topic']}\" (source: {sheet['source_url']}):\n{facts}\n\n"
+                          f"Write narration for a 60-second vertical edutainment video, aim for {target_words} words "
+                          f"(between {quality_profile['min_words']} and {quality_profile['max_words']}). "
+                          f"Keep the first sentence to at most {quality_profile['max_hook_words']} words. "
+                          f"Include at least {quality_profile['min_specificity']} concrete-detail points per 100 words, "
+                          "using only names and numbers supported by the fact sheet.\n"
+                          + (f"Begin with exactly this sentence: \"{first_line}\"\n" if first_line else f"Hook: {HOOKS[hook]}\n")
+                          + f"Structure: {TEMPLATES[template]}\nAngle: {ANGLES[angle]}\n"
+                          + (f"This channel's point of view: {strat['angle']}\n" if strat.get("angle") else "") +
+                          "Edutainment craft: after the hook, include a mid-story turn or contrast that holds attention, teach one clear mechanism, cause, or mental model (not a dry list of trivia), and end with one sharp takeaway that ties back to the hook.\n"
+                          "Rules: use ONLY facts from the fact sheet. Do not add any number, date or name that is not in it. "
+                          "Plain spoken English. No headings, labels, timestamps, emojis or stage directions. "
+                          "Tell the story itself: never describe the video or what the viewer will learn (no 'you'll learn', 'you'd see', 'today we'). "
+                          "Never use em dashes or en dashes." + "".join(f"\n{x}" for x in audience) + lessons_txt + feedback)
+                system = "You write gripping, accurate edutainment narration for short videos that both entertain and teach one clear concept."
             if persona:
                 system += f" Your voice: {persona['style']}."
-            text, usage = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                                       max_tokens=450, production_id=pid, task="script",
-                                       temperature=persona.get("temperature") if persona else None)
-            text = with_hook(clean_script(text), first_line)
-            ok, checks, stray = script_qa(text, sheet, cfg, similarity(text), quality_profile)
+            raw_text, usage = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                                           max_tokens=550 if dialogue_mode else 450, production_id=pid, task="script",
+                                           temperature=persona.get("temperature") if persona else None)
+            turns = []
+            if dialogue_mode:
+                text, turns = parse_dialogue(raw_text, partner_name=partner_name)
+                ok, checks, stray = script_qa(text, sheet, cfg, similarity(text), quality_profile)
+                checks["dialogue"] = dialogue_ok(turns, partner_name=partner_name)
+                ok = all(checks.values())
+            else:
+                text = with_hook(clean_script(raw_text), first_line)
+                ok, checks, stray = script_qa(text, sheet, cfg, similarity(text), quality_profile)
             attempts.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(text.split()),
                              "specificity": specificity(text), **usage})
             if ok:
-                return accept(text, checks, attempts, angle=angle)
+                extra = {"angle": angle}
+                if dialogue_mode:
+                    extra.update({"turns": turns, "partner_name": partner_name})
+                return accept(text, checks, attempts, **extra)
             failed = [k for k, v in checks.items() if not v]
             hints = {"no_meta_narration": "stop describing what the viewer will learn; state the facts directly as a story",
                      "specific": "name more concrete facts (names, places, numbers) from the fact sheet",
                      "short_hook": f"make the first sentence at most {(strat.get('qa') or {}).get('max_hook_words', 25)} words",
+                     "dialogue": f"use 5 to 7 alternating HOST: and {partner_name.upper()}: lines and address {partner_name} by name in line 1",
                      "length": "stay inside the word range"}
             feedback = f"\n\nYour previous draft failed these checks: {', '.join(hints.get(k, k) for k in failed)}."
             if stray:
@@ -426,25 +566,43 @@ def storyboard(payload):
     pid = payload["production_id"]
     with db() as c:
         path, meta = latest(c, pid, "script")
-        sents = re.split(r"(?<=[.!?])\s+", path.read_text().strip())
-        # Owner feedback: footage must follow what is being said. One scene per sentence (very short ones merge
-        # with the next), so each clip cuts in exactly when its sentence starts.
-        scenes, cur = [], []
-        for s in sents:
-            cur.append(s)
-            if len(" ".join(cur).split()) >= 7:
-                scenes.append(" ".join(cur)); cur = []
-        if cur:
-            if scenes and len(" ".join(cur).split()) < 7:
-                scenes[-1] += " " + " ".join(cur)
-            else:
-                scenes.append(" ".join(cur))
+        turns = (meta or {}).get("turns") or []
+        scene_items = []  # [(text, speaker_or_None, speaker_name_or_None)]
+        if turns:
+            for turn in turns:
+                sents = split_sentences(turn["text"])
+                cur = []
+                for s in sents:
+                    cur.append(s)
+                    if len(" ".join(cur).split()) >= 14:
+                        scene_items.append((" ".join(cur), turn["speaker"], turn.get("name")))
+                        cur = []
+                if cur:
+                    if scene_items and scene_items[-1][1] == turn["speaker"] and len(" ".join(cur).split()) < 7:
+                        prev_t, prev_s, prev_n = scene_items[-1]
+                        scene_items[-1] = (prev_t + " " + " ".join(cur), prev_s, prev_n)
+                    else:
+                        scene_items.append((" ".join(cur), turn["speaker"], turn.get("name")))
+        else:
+            sents = split_sentences(path.read_text())
+            # Owner feedback: footage must follow what is being said. One scene per sentence (very short ones merge
+            # with the next), so each clip cuts in exactly when its sentence starts.
+            cur = []
+            for s in sents:
+                cur.append(s)
+                if len(" ".join(cur).split()) >= 7:
+                    scene_items.append((" ".join(cur), None, None)); cur = []
+            if cur:
+                if scene_items and len(" ".join(cur).split()) < 7:
+                    scene_items[-1] = (scene_items[-1][0] + " " + " ".join(cur), None, None)
+                else:
+                    scene_items.append((" ".join(cur), None, None))
         board = []
-        for i, text in enumerate(scenes, 1):
+        for i, (text, spk, spk_name) in enumerate(scene_items, 1):
             words = re.findall(r"[A-Za-z][A-Za-z\-']+", text)
             proper = [w for w in words if w[0].isupper() and w.lower() not in ("the", "a", "an", "it", "this", "that", "and", "but", "so", "imagine")]
             keywords = list(dict.fromkeys(proper + sorted(words, key=len, reverse=True)))[:4]
-            board.append({
+            entry = {
                 "scene": i, "narration": text,
                 "est_duration_s": round(len(text.split()) / 2.6, 1),          # replaced by real TTS timing at render
                 "visual": f"Stock footage of: {', '.join(keywords)}",
@@ -455,7 +613,11 @@ def storyboard(payload):
                 "highlight_words": keywords[:2],
                 "transition": "cut" if i % 3 else "crossfade",
                 "sfx": "whoosh" if i == 1 else None,
-            })
+            }
+            if spk:
+                entry["speaker"] = spk
+                entry["speaker_name"] = spk_name or ("Host" if spk == "A" else "Agy")
+            board.append(entry)
         # Owner feedback: visuals must match each scene's context. Ask the local LLM for a concrete, filmable
         # stock-footage search per scene; keep the keyword query as a fallback.
         try:

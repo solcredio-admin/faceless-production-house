@@ -1,44 +1,44 @@
-# Accounts needed for publishing (Phase 6)
+# Accounts & platform sign-in (updated 2026-12-17)
 
-Nothing here is created yet. Check that each name is free on YouTube, TikTok and Instagram, and run a quick trademark search before you commit to it. The suggestions are original names chosen to fit each niche; they don't reference any existing creator or brand.
+Platform app keys and per-channel OAuth connections are managed directly on the admin **Accounts** page (`/accounts`) in the dashboard (`backend/worker/accounts.py`). Never store tokens or client secrets in git or the Obsidian vault.
 
-## Channel names (pick one per channel)
+## Channel lineup & naming ideas
 
-| Channel | First choice | Handle | Alternatives |
-|---|---|---|---|
-| CH01 Applied AI and technology | **Signal & Circuit** | @signalandcircuit | Practical Machines, Byte Explained |
-| CH02 Business and financial education | **Ledger Lore** | @ledgerlore | How Money Moves, Margin Notes |
-| CH03 Science and engineering | **Scale of Things** | @scaleofthings | Curious Orbit, Built & Observed |
-| CH04 History and documentaries | **Gears of the Past** | @gearsofthepast | Forgotten Engines, Long Ago, Explained |
+Check that each name is free on YouTube, TikTok and Instagram, and run a quick trademark search before committing. Each channel has its own brand palette, Blender style, editorial angle, and Kokoro voice:
 
-Keep the same handle on every platform per channel. Each channel's colours are already set in the render brand palette (CH01 blue, CH02 green/gold, CH03 purple/pink, CH04 amber).
+| Channel | Focus | First choice | Handle | Style / Voice |
+|---|---|---|---|---|
+| CH01 | Applied AI and technology | **Signal & Circuit** | @signalandcircuit | `blender-3d` / `am_adam` |
+| CH02 | Business and financial education | **Ledger Lore** | @ledgerlore | `flat-2d` / `bm_george` |
+| CH03 | Science and engineering | **Scale of Things** | @scaleofthings | `stick-figure` / `am_michael` |
+| CH04 | History and documentaries | **Gears of the Past** | @gearsofthepast | `vox-explainer` / `bm_lewis` |
+| CH05 | Human behaviour / psychology | *(configured in niches UI)* | *(TBD)* | `vox-explainer` / `af_heart` |
+| CH06 | AI news, leading tools & human psychology | **Ask Agy: AI & The Mind** | @askagyai *(TBD)* | `dialogue-3d` (`agy_antigravity`) / `am_michael` (Host) + `bf_emma` (Agy) |
 
-## What to create, in order
+Keep the same handle on every platform per channel.
 
-1. **One Google account for the business**, for example `fphouse.media@gmail.com` or an address on your domain. Turn on 2-step verification; the YouTube Partner Program requires it.
-2. **Four YouTube channels as brand accounts** under that Google account (YouTube → Settings → Add or manage channels), named as above.
-3. **Google Cloud project** `fphouse-publisher`:
+## Connecting YouTube (live; audit needed for public uploads)
+
+1. **Google Cloud project** (`fphouse-publisher`):
    - Enable **YouTube Data API v3** and **YouTube Analytics API**.
-   - OAuth consent screen: app name **FPHouse Publisher**, user type External, add yourself as a test user.
-   - Credentials → **OAuth client ID → Desktop app**. Put the client ID and secret in emeruth's `.env` as `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET`.
-   - Submit the **YouTube API Services audit** early. Until it passes, every API upload is forced to private.
-4. **Authorize each channel once** on your Mac:
-   ```
-   YOUTUBE_CLIENT_ID=... YOUTUBE_CLIENT_SECRET=... python3 scripts/youtube_auth.py CH03
-   scp secrets/youtube-CH03.json emeruth:compose/fphouse/secrets/
-   ```
-   Then tell me, and I'll enable that channel's YouTube account in the database.
+   - OAuth consent screen: keep status **In production** (or refresh tokens expire every 7 days).
+   - Credentials → **OAuth client ID → Web application**, adding the redirect URI shown on `/accounts` (`https://fphouse.solcredio.net/api/accounts/callback`).
+   - Save the client ID and secret on `/accounts` (stored in emeruth `secrets/apps/youtube.json`, `chmod 600`; legacy `.env` `YOUTUBE_CLIENT_ID`/`SECRET` also works).
+   - Submit the **YouTube API Services audit** (Phase 0 top priority). Until it passes, API uploads are forced private.
+2. **Connect each channel** on `/accounts` → Add account → **Connect** (completes OAuth in the browser and writes `secrets/youtube-<channel>-<id>.json`). The CLI helper `scripts/youtube_auth.py` remains available as a fallback.
+3. Ensure remaining channels (e.g., CH04, CH05, and CH06 Ask Agy) have connected YouTube accounts enabled.
 
-## Later platforms (adapters exist, switched off)
+## TikTok, Instagram, and Facebook (adapters built for TikTok & Instagram)
 
-| Platform | Account | Approval needed |
-|---|---|---|
-| TikTok | One TikTok account per channel (same handle) | TikTok for Developers app with `video.publish`, then the Content Posting API audit (until then posts are private-only, max 5 users) |
-| Instagram | Instagram **professional** account per channel, linked to a Facebook Page | Meta app review for `instagram_business_content_publish` |
-| Facebook | One Facebook Page per channel | Meta app review for the Reels Publishing API |
+| Platform | Code status | Account setup | Approval needed for public publishing |
+|---|---|---|---|
+| **TikTok** | **Built** (`TikTok` adapter + `/accounts` OAuth) | One TikTok account per channel; save app keys on `/accounts` with Login Kit + Content Posting API (`user.info.basic`, `video.publish`) | TikTok Content Posting API audit (until approved, posts are forced `SELF_ONLY` and max 5 users/24 h) |
+| **Instagram** | **Built** (`Instagram` adapter + `/accounts` OAuth, resumable upload via `rupload.facebook.com`) | Instagram **professional** account per channel; save Meta Instagram Login app keys on `/accounts` (`instagram_business_basic`, `instagram_business_content_publish`) | Meta app review. Instagram has no private posts: account privacy must be explicitly set to `public` before publishing |
+| **Facebook** | **Stubbed** (`NotYetApproved`, Phase 13) | One Facebook Page per channel | Meta app review for the Reels Publishing API |
 
 ## Where secrets live
 
-- `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET`: emeruth `~/compose/fphouse/.env` (chmod 600).
-- Per-channel refresh tokens: emeruth `~/compose/fphouse/secrets/youtube-CHxx.json` (chmod 600), mounted read-only into the worker.
-- Never in git, never in the Obsidian vault. Keep a copy in your password manager.
+- Platform app keys: emeruth `~/compose/fphouse/secrets/apps/<platform>.json` (`chmod 600`).
+- Per-account OAuth tokens: emeruth `~/compose/fphouse/secrets/<credential_ref>.json` (`chmod 600`), mounted into the worker.
+- Legacy/optional env keys: emeruth `~/compose/fphouse/.env` (`chmod 600`).
+- Never in git, never in the Obsidian vault. Keep a backup copy of credentials in your password manager.

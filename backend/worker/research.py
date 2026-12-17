@@ -14,7 +14,10 @@ from email.utils import parsedate_to_datetime
 import psycopg
 from psycopg.types.json import Jsonb
 
-UA = os.environ.get("WIKI_USER_AGENT", "FPHouse-research/0.1 (low-volume research bot)")
+UA = os.environ.get(
+    "WIKI_USER_AGENT",
+    "FPHouse-research/1.0 (https://github.com/solcredio-admin/faceless-production-house; low-volume research bot)",
+)
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 PV_API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user"
 _last = [0.0]
@@ -124,12 +127,41 @@ def search_article(q):
     return hits[0]["title"] if hits else None
 
 
+def clean_query(headline):
+    """Strip YouTube/news clickbait wrappers so Wikipedia search finds the core subject. Pure."""
+    q = re.sub(r"#\w+", " ", headline)
+    q = re.sub(r"[\[(][^\]()]{1,40}[\])]", " ", q)
+    q = re.split(r"\s*[|—–]\s*", q, maxsplit=1)[0]
+    q = re.sub(r"^(?:why|how|what really happened (?:at|to|in)|what happened (?:at|to|in)|the truth about|the real story of|explained\s*:|watch\s*:)\s+", "", q.strip(), flags=re.I)
+    q = re.sub(r"\b(?:explained|in \d+ (?:seconds|minutes)|you need to know|changed everything)\b.*$", "", q, flags=re.I)
+    q = re.sub(r"[^\w\s'-]+", " ", q)
+    q = " ".join(q.split())
+    return q or headline.strip()
+
+
+def lookup_article(headline):
+    """Find a verified Wikipedia article matching a noisy headline, trying the cleaned subject first."""
+    cleaned = clean_query(headline)
+    art = search_article(cleaned)
+    if art and mapping_ok(headline, art):
+        return art
+    if cleaned != headline.strip():
+        art = search_article(headline)
+        if art and mapping_ok(headline, art):
+            return art
+    return None
+
+
 def pageviews(title, days=60):
     end = date.today() - timedelta(days=1)
     start = end - timedelta(days=days - 1)
     t = urllib.parse.quote(title.replace(" ", "_"), safe="")
     b = fetch(f"{PV_API}/{t}/daily/{start:%Y%m%d}00/{end:%Y%m%d}00")
     return [i["views"] for i in json.loads(b)["items"]] if b else []
+
+
+def _strip_html(text):
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", text or "")).split())
 
 
 def rss_items(url, max_age_days=14):
@@ -143,17 +175,35 @@ def rss_items(url, max_age_days=14):
         if tag not in ("item", "entry"):
             continue
         get = lambda name: next((c for c in it if c.tag.split("}")[-1] == name), None)
-        title = (get("title").text or "").strip() if get("title") is not None else ""
+        title = _strip_html(get("title").text) if get("title") is not None else ""
         link_el = get("link")
         link = (link_el.text or link_el.get("href") or "").strip() if link_el is not None else ""
+        desc_el = get("description") if get("description") is not None else get("summary") if get("summary") is not None else get("content")
+        summary = _strip_html(desc_el.text)[:700] if desc_el is not None and desc_el.text else ""
         d = get("pubDate") if get("pubDate") is not None else get("published") if get("published") is not None else get("updated")
         try:
             pub = parsedate_to_datetime(d.text).date() if d is not None and "," in d.text else date.fromisoformat(d.text[:10]) if d is not None else None
         except Exception:
             pub = None
         if title and link and (pub is None or pub >= cutoff):
-            items.append((title, link, pub))
+            items.append((title, link, pub, summary))
     return items
+
+
+AI_NEWS_SIGNALS = re.compile(
+    r"\b(?:ai|llm|agent|agents|gpt|claude|gemini|openai|anthropic|deepmind|copilot|model|reasoning|"
+    r"assistant|chatbot|voice|video|coding|automation|neural|memory|privacy|deepfake|companion|brain|mind|psycholog\w*)\b",
+    re.I,
+)
+
+
+def direct_news_scores(title, summary, pub):
+    """Recency and AI-relevance scores for direct curated news items that predate Wikipedia articles. Pure."""
+    age = max(0, (date.today() - pub).days) if pub else 3
+    trend = 95.0 if age <= 2 else 85.0 if age <= 5 else 72.0
+    hits = len(set(m.group(0).lower() for m in AI_NEWS_SIGNALS.finditer(f"{title} {summary}")))
+    demand = round(clamp(56.0 + min(hits, 5) * 6.5 + (6.0 if age <= 2 else 0.0)), 1)
+    return demand, trend, age
 
 
 # ---------- scoring (pure functions, unit-tested) ----------
@@ -241,6 +291,14 @@ def youtube_trending(query, auth):
              date.fromisoformat(i["snippet"]["publishedAt"][:10])) for i in found]
 
 
+def youtube_popular(category_id, auth, region="US"):
+    """1-unit YouTube mostPopular chart for a video category (e.g. '28' Science & Tech, '27' Education)."""
+    found = youtube_get("videos", {"part": "snippet", "chart": "mostPopular", "videoCategoryId": str(category_id),
+                                   "regionCode": region, "maxResults": 25}, auth).get("items", [])
+    return [(html.unescape(i["snippet"]["title"]), f"https://www.youtube.com/watch?v={i['id']}",
+             date.fromisoformat(i["snippet"]["publishedAt"][:10])) for i in found]
+
+
 def youtube_top_views(title, auth):
     ids = [i["id"]["videoId"] for i in youtube_search(title, auth, 90, part="id", maxResults=10)]
     if not ids:
@@ -297,22 +355,31 @@ def run(payload):
     ranked = sorted((t for t, v in views_by_title.items() if sum(v) >= floor), key=lambda t: -sum(views_by_title[t]))
     for t in ranked[: int(payload.get("sample", cfg["per_run_wikipedia_sample"]))]:
         cands.append((t, "wikipedia", t, f"https://en.wikipedia.org/wiki/{urllib.parse.quote(t.replace(' ', '_'))}", None))
+    rss_days = int(strat.get("rss_max_age_days", 14))
     for feed in strat.get("rss", []):
-        for title, link, pub in rss_items(feed):
+        for item in rss_items(feed, max_age_days=rss_days):
+            title, link, pub, summary = item if len(item) == 4 else (*item, "")
             if norm(title) not in known:
-                cands.append((title, "rss", None, link, pub))
+                cands.append((title, "rss", None, link, pub, summary))
     youtube_note = None
     categories = strat.get("wikipedia_categories", [])
+    yt_queries = strat.get("youtube_queries") or categories[:4]
     with psycopg.connect(os.environ["DATABASE_URL"]) as c:
         auth = youtube_auth(c)
-    if auth and categories:
+    if auth and yt_queries:
         try:   # 100 quota units per channel run
-            cands += [(t, "youtube", None, link, pub) for t, link, pub in youtube_trending("|".join(categories[:4]), auth)]
+            cands += [(t, "youtube", None, link, pub, "") for t, link, pub in youtube_trending("|".join(yt_queries[:4]), auth)]
         except Exception as e:
             youtube_note = f"trending not read ({type(e).__name__})"
+    if auth and strat.get("youtube_category_id"):
+        try:   # 1 quota unit: cheap popular chart for the channel's YouTube category
+            seen_links = {cand[3] for cand in cands}
+            cands += [(t, "youtube", None, link, pub, "") for t, link, pub in youtube_popular(strat["youtube_category_id"], auth) if link not in seen_links]
+        except Exception:
+            pass
 
     excluded = [w.lower() for w in strat.get("excluded", [])]
-    lengths = page_lengths([a for _, k, a, _, _ in cands if a])
+    lengths = page_lengths([cand[2] for cand in cands if cand[2]])
     stats = {"channel": ch_id, "candidates": len(cands), "inserted": 0, "duplicates": 0, "excluded": 0, "no_data": 0, "by_class": {},
              "fresh_articles": len(fresh), "pool_checked": len(pool), "above_audience_bar": len(ranked),
              "youtube": youtube_note or ("read" if auth else "not connected")}
@@ -331,11 +398,12 @@ def run(payload):
 
 
 def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_title=None):
-            title, kind, article, src, pub = cand
+            title, kind, article, src, pub, summary = cand if len(cand) == 6 else (*cand, "")
             trending = None
+            direct_news = False
             if kind == "youtube":   # the topic is the encyclopedic subject, not the video's clickbait title
-                article = search_article(title)
-                if not article or LIST_ARTICLE.match(article) or not mapping_ok(title, article):
+                article = lookup_article(title)
+                if not article or LIST_ARTICLE.match(article):
                     stats["no_data"] += 1
                     return
                 trending = src
@@ -353,39 +421,53 @@ def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_ti
                 stats["duplicates"] += 1
                 return
             if kind == "rss":
-                article = search_article(title)
-                if article and not mapping_ok(title, article):
-                    article = None  # wrong match would borrow someone else's demand; leave unmeasured
+                article = lookup_article(title)
             if article and article not in lengths:
                 lengths.update(page_lengths([article]))
             views = (views_by_title or {}).get(article) or (pageviews(article) if article else [])
             if not views:
-                stats["no_data"] += 1
-                return
+                if kind == "rss" and strat.get("direct_news") and (summary or len(title) >= 20):
+                    direct_news = True
+                else:
+                    stats["no_data"] += 1
+                    return
+            if direct_news:
+                dem, tr, age = direct_news_scores(title, summary, pub)
+                demand_comp = {"score": dem, "evidence": f"curated AI news ({age}d old, {len(summary)} chars summary)", "measured": True}
+                trend_comp = {"score": tr, "evidence": f"published {pub.isoformat() if pub else 'recently'}", "measured": True}
+                rel_comp = {"score": 75.0, "evidence": f"curated publisher feed ({len(summary)} bytes summary)", "measured": True}
+            else:
+                demand_comp = {"score": demand_score(sum(views)), "evidence": f"{sum(views):,} Wikipedia views in 60 days ({article})", "measured": True}
+                trend_comp = {"score": trend_score(views), "evidence": f"last 14 days avg {sum(views[-14:]) / 14:.0f}/day vs prior {sum(views[:-14]) / max(len(views) - 14, 1):.0f}/day", "measured": True}
+                rel_comp = {"score": clamp(lengths.get(article, 0) / 1000) if kind != "rss" else 70.0,
+                            "evidence": f"article length {lengths.get(article, 0):,} bytes" if kind != "rss" else "curated publisher feed", "measured": kind != "rss"}
             comps = {
-                "demand": {"score": demand_score(sum(views)), "evidence": f"{sum(views):,} Wikipedia views in 60 days ({article})", "measured": True},
-                "trend": {"score": trend_score(views), "evidence": f"last 14 days avg {sum(views[-14:]) / 14:.0f}/day vs prior {sum(views[:-14]) / max(len(views) - 14, 1):.0f}/day", "measured": True},
+                "demand": demand_comp,
+                "trend": trend_comp,
                 "competition": competition(c, title),
                 "monetization": {"score": float(strat.get("monetization", 50)), "evidence": "channel-level estimate from Phase 1 desk research", "measured": False},
                 "evergreen": {"score": 80.0 if kind == "wikipedia" else 40.0, "evidence": "encyclopedic subject" if kind == "wikipedia" else "news item", "measured": False},
                 "originality": {"score": round(100 * (1 - sim), 1), "evidence": f"max similarity to existing topics {sim:.2f}", "measured": True},
                 "feasibility": {"score": 70.0, "evidence": "default for explainer format", "measured": False},
-                "reliability": {"score": clamp(lengths.get(article, 0) / 1000) if kind != "rss" else 70.0,
-                                "evidence": f"article length {lengths.get(article, 0):,} bytes" if kind != "rss" else "curated publisher feed", "measured": kind != "rss"},
+                "reliability": rel_comp,
             }
             score = total(comps, cfg["weights"])
             if kind in ("youtube", "rss"):   # something moving right now goes ahead of an evergreen of equal merit
                 score = round(clamp(score + cfg.get("trending_bonus", 8)), 2)
             cls = classify(score, cfg["thresholds"])
             st = {"reject": "archived", "research_further": "research"}.get(cls, "candidate")  # never auto-approve
+            bd_obj = {"class": cls, "components": comps, "source": kind, "article": article, "trending_video": trending}
+            if direct_news or (kind == "rss" and summary):
+                bd_obj.update({"direct_news": direct_news, "news_url": src, "news_summary": summary,
+                               "published_at": pub.isoformat() if pub else None})
             tid = c.execute(
                 "INSERT INTO topics (channel_id, title, normalized, status, score, score_breakdown) VALUES (%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT (channel_id, normalized) DO NOTHING RETURNING id",
-                (ch_id, title, n, st, score, Jsonb({"class": cls, "components": comps, "source": kind, "article": article, "trending_video": trending}))).fetchone()
+                (ch_id, title, n, st, score, Jsonb(bd_obj))).fetchone()
             if not tid:
                 stats["duplicates"] += 1
                 return
-            urls = [(src, pub)] + ([(f"https://en.wikipedia.org/wiki/{urllib.parse.quote(article.replace(' ', '_'))}", None)] if kind == "rss" else [])
+            urls = [(src, pub)] + ([(f"https://en.wikipedia.org/wiki/{urllib.parse.quote(article.replace(' ', '_'))}", None)] if kind == "rss" and article else [])
             for u, p in urls:
                 sid = c.execute("INSERT INTO sources (url, published_at, publisher) VALUES (%s,%s,%s) ON CONFLICT (url) DO UPDATE SET retrieved_at=now() RETURNING id",
                                 (u, p, urllib.parse.urlparse(u).netloc)).fetchone()[0]

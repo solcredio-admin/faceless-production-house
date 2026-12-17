@@ -90,3 +90,46 @@ class Competition(unittest.TestCase):
         with mock.patch.object(research, "youtube_get", return_value={"items": [hit]}):
             self.assertEqual(research.youtube_trending("history", {}),
                              [("Rome's fall", "https://www.youtube.com/watch?v=abc", date(2026, 12, 1))])
+
+    def test_clean_query_strips_clickbait_and_popular_reads_chart(self):
+        from datetime import date
+        from unittest import mock
+        import research
+        self.assertEqual(research.clean_query("Why the Voyager 1 Probe Changed Everything! (Explained) #shorts"),
+                         "the Voyager 1 Probe")
+        self.assertEqual(research.clean_query("The Antikythera Mechanism [4K] | Ancient Tech"),
+                         "The Antikythera Mechanism")
+        hit = {"id": "xyz", "snippet": {"title": "James Webb&#39;s New Discovery", "publishedAt": "2026-12-10T00:00:00Z"}}
+        with mock.patch.object(research, "youtube_get", return_value={"items": [hit]}):
+            self.assertEqual(research.youtube_popular("28", {}),
+                             [("James Webb's New Discovery", "https://www.youtube.com/watch?v=xyz", date(2026, 12, 10))])
+
+    def test_direct_news_channel_scores_fresh_ai_rss_without_wikipedia(self):
+        from datetime import date
+        from unittest import mock
+        import research
+        saved = []
+
+        class Db:
+            def execute(self, sql, args=None):
+                if sql.startswith("INSERT INTO topics"):
+                    saved.append((args[1], args[4], args[5].obj))
+                return mock.Mock(fetchone=lambda: (0,))
+
+            def commit(self):
+                pass
+
+        cfg = {"duplicate_similarity": 0.6, "weights": {"demand": 20, "trend": 15, "reliability": 5},
+               "thresholds": {"priority": 85, "approved": 70, "research": 55}, "trending_bonus": 8}
+        stats = {"inserted": 0, "no_data": 0, "excluded": 0, "duplicates": 0, "by_class": {}}
+        cand = ("New AI Agent Memory Feature Changes How People Trust Assistants", "rss", None,
+                "https://www.technologyreview.com/2026/12/17/ai-agent-memory", date.today(),
+                "A leading AI assistant now remembers every work session across tools, boosting productivity by 40% while raising psychology questions about human over-reliance.")
+        with mock.patch.object(research, "lookup_article", return_value=None), \
+             mock.patch.object(research, "competition", return_value={"score": 60.0}):
+            research._score_one(Db(), cand, "CH06", {"direct_news": True}, cfg, [], {}, stats)
+        self.assertEqual(stats["inserted"], 1)
+        title, score, bd = saved[0]
+        self.assertTrue(bd["direct_news"])
+        self.assertIn("40%", bd["news_summary"])
+        self.assertGreaterEqual(score, 70)

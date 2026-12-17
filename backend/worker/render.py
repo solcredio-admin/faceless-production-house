@@ -416,7 +416,8 @@ def render(payload):
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
         words = json.loads(latest(c, pid, "words")[0].read_text())
         wav, nmeta = latest(c, pid, "narration")
-        brand = c.execute("SELECT ch.strategy->'brand' FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        channel_id, strat = c.execute("SELECT p.channel_id, ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        brand = strat["brand"]
         root = Path(c.execute("SELECT storage_path FROM productions WHERE id=%s", (pid,)).fetchone()[0])
         audio_s = float(nmeta["duration_s"])
         times = scene_times(board["scenes"], words, audio_s)
@@ -440,19 +441,40 @@ def render(payload):
         grouped = caption_groups([(w["w"], w["s"], w["e"]) for w in words])
         ass = work / "subs.ass"
         ass.write_text(ass_subtitles(grouped, brand, cfg))
+        import presenter
+        total = times[-1][1]
+        pres_file = None
+        if strat.get("presenter", True) and not strat.get("dialogue"):
+            sdir = presenter.sprite_dir(channel_id)
+            if sdir:
+                pres_file = presenter.write_concat(sdir, words, total, work / "presenter.txt")
         try:
             motion = str(latest(c, pid, "motion")[0])
-            vf = f"[0:v]setsar=1,ass={motion},ass={ass}[v]"  # motion graphics under the subtitles
+            base_vf = f"[0:v]setsar=1,ass={motion}[v0]"  # Vox motion graphics under presenter & subtitles
         except RuntimeError:
-            vf = f"[0:v]setsar=1,ass={ass}[v]"
+            base_vf = "[0:v]setsar=1[v0]"
         out = root / "renders" / "final.mp4"
-        music, sfx = sound.prepare(c, pid, times, cfg)
-        inputs = ["-i", str(wav)] + (["-stream_loop", "-1", "-i", str(music)] if music else [])
+        accents = []
+        try:
+            import motion_plan
+            plan = motion_plan.build_plan(style_for(c, pid), board, words, audio_s)
+            accents = [x["start"] for x in plan["counters"]] + [x["start"] for x in plan["callouts"]]
+        except Exception:
+            pass
+        music, sfx = sound.prepare(c, pid, times, cfg, accent_times=accents, mood=board.get("music_mood") or "")
+        inputs = []
+        if pres_file:
+            inputs += ["-f", "concat", "-safe", "0", "-i", str(pres_file)]
+            vf = f"{base_vf};{presenter.overlay_filter('v0', 1, W, H, 'vp')};[vp]ass={ass}[v]"
+            audio_idx = 2
+        else:
+            vf = f"{base_vf};[v0]ass={ass}[v]"
+            audio_idx = 1
+        inputs += ["-i", str(wav)] + (["-stream_loop", "-1", "-i", str(music)] if music else [])
         for cue in sfx:
             inputs += ["-i", str(cue["path"])]
-        total = times[-1][1]
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(work / "list.txt"), *inputs,
-             "-filter_complex", f"{vf};" + sound.audio_graph(1, narration_filter(wav, cfg["loudness_lufs"]), music, sfx, total),
+             "-filter_complex", f"{vf};" + sound.audio_graph(audio_idx, narration_filter(wav, cfg["loudness_lufs"]), music, sfx, total),
              "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
              "-maxrate", cfg.get("maxrate", "8M"), "-bufsize", cfg.get("bufsize", "16M"),  # stock footage blew up to 16 Mbit/s uncapped
              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],

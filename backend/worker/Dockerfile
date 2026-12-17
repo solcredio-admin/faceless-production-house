@@ -9,11 +9,13 @@ WORKDIR /app
 COPY backend/worker/requirements.txt .
 RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 COPY backend/worker/*.py ./
+COPY backend/worker/assets ./assets
 COPY scripts/style_from_reference.py ./
 COPY database/migrations ./migrations
 COPY styles ./styles
 COPY schemas ./schemas
 COPY prompts ./prompts
+COPY sfx ./sfx
 RUN useradd -u 1000 -m fphouse
 USER fphouse
 EXPOSE 8000

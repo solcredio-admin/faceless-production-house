@@ -44,9 +44,6 @@ class Cues(unittest.TestCase):
     def test_timestamp_format(self):
         self.assertEqual(ts(3661.5, ","), "01:01:01,500")
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class JoinNumbers(unittest.TestCase):
     def test_whisper_split_figures_match_the_script_again(self):
@@ -56,3 +53,49 @@ class JoinNumbers(unittest.TestCase):
         self.assertEqual([w for w, _, _ in joined], ["Ash", "fell", "1,000", "km,", "50%", "in", "1,471."])
         self.assertEqual(joined[2][1:], (2, 4))  # the joined figure keeps both timings
         self.assertEqual(match_ratio(["Ash", "fell", "1,000", "km,", "50%", "in", "1471."], joined), 1.0)
+
+
+class SpokenNormalization(unittest.TestCase):
+    def test_splits_sentences_without_breaking_initials_or_titles(self):
+        from speech import split_sentences
+        text = "The new CEO is John J. Ray III. Dr. Price scanned it in the U.S. lab. Then it worked."
+        self.assertEqual(split_sentences(text), [
+            "The new CEO is John J. Ray III.",
+            "Dr. Price scanned it in the U.S. lab.",
+            "Then it worked.",
+        ])
+
+    def test_spoken_text_expands_units_and_keeps_alignment_and_ratio(self):
+        from speech import spoken_text
+        self.assertEqual(spoken_text("Voyager drifts 173.02 AU away at 17 km/s."),
+                         "Voyager drifts 173.02 astronomical units away at 17 kilometers per second.")
+        self.assertEqual(spoken_text("Built in the 2nd century BC with US$10 billion and 45 km."),
+                         "Built in the 2nd century B C with 10 billion US dollars and 45 kilometers.")
+        # Display script keeps "173.02 AU", Whisper hears "173.02 astronomical units"
+        script_words = ["Voyager", "drifts", "173.02", "AU", "away."]
+        asr = [("voyager", 0.0, 0.3), ("drifts", 0.3, 0.6), ("173.02", 0.6, 1.0),
+               ("astronomical", 1.0, 1.4), ("units", 1.4, 1.7), ("away", 1.7, 2.0)]
+        out = align(script_words, asr)
+        self.assertEqual([w for w, _, _ in out], script_words)
+        self.assertEqual(out[3][1:], (1.0, 1.7))
+        self.assertEqual(match_ratio(script_words, asr), 1.0)
+
+
+class DualVoiceDialogue(unittest.TestCase):
+    def test_tts_segments_routes_host_and_agy_voices_with_turn_pauses(self):
+        from speech import tts_segments
+        turns = [
+            {"speaker": "A", "name": "Host", "text": "Agy, is this new AI agent safe?"},
+            {"speaker": "B", "name": "Agy", "text": "It clicks fast. Your brain stops checking."},
+        ]
+        vp = {"voice": "am_michael", "partner_voice": "bf_emma"}
+        segs = tts_segments("unused", turns, vp)
+        self.assertEqual(segs, [
+            ("Agy, is this new AI agent safe?", "am_michael", 0.18),
+            ("It clicks fast.", "bf_emma", 0.12),
+            ("Your brain stops checking.", "bf_emma", 0.18),
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

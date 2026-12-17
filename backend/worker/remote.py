@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 import curated_stages
 import render
 import sound
+import style_registry
 from motion_plan import build_plan
 from production import draws_with_blender, latest, save_artifact, set_status, style_for
 
@@ -52,7 +53,12 @@ def render_inputs(c, pid):
         if not ref:
             raise RuntimeError(f"scene {scene['scene']} has no selected stock footage")
         footage.append({"scene": scene["scene"], **ref})
-    sound.prepare(c, pid, render.scene_times(board["scenes"], words, audio_s), cfg)
+    style_id = style_for(c, pid)
+    plan = build_plan(style_id, board, words, audio_s)
+    accents = [x["start"] for x in plan["counters"]] + [x["start"] for x in plan["callouts"]]
+    sfx_pack = style_registry.load(style_id).get("sfx_pack", "")
+    sound.prepare(c, pid, render.scene_times(board["scenes"], words, audio_s), cfg,
+                  accent_times=accents, mood=board.get("music_mood") or strategy.get("music_mood", ""), sfx_pack=sfx_pack)
     cues = []
     if file_ref(c, pid, "sfx_cues"):  # [{"at_s": 1.5, "kind": "<artifact kind of the sound>", "gain_db": -6}]
         for cue in json.loads(latest(c, pid, "sfx_cues")[0].read_text()):
@@ -60,10 +66,14 @@ def render_inputs(c, pid):
             if not ref:
                 raise RuntimeError(f"SFX cue names {cue['kind']!r}, which has no file")
             cues.append({"at_s": cue["at_s"], "gain_db": cue.get("gain_db", 0), "file": ref})
-    style_id = style_for(c, pid)
-    plan = build_plan(style_id, board, words, audio_s)
     if blender:
         plan["topic"] = c.execute("SELECT t.title FROM productions p JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        if strategy.get("character_preset"):
+            plan["character_preset"] = strategy["character_preset"]
+        if strategy.get("setting"):
+            plan["setting"] = strategy["setting"]
+        if strategy.get("partner_name"):
+            plan["partner_name"] = strategy["partner_name"]
     return {"production_id": pid, "style_id": style_id, "visuals": "blender" if blender else "stock", "render": cfg, "brand": strategy["brand"], "storyboard": board,
             "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
             "music": file_ref(c, pid, "music") if cfg.get("music", True) else None, "sfx": cues, "motion_plan": plan}

@@ -1,17 +1,22 @@
 """Music bed and sound effects, used by both renderers.
 
-Tracks you have the rights to go in MUSIC_DIR (default $WORK_DIR/library/music); one is picked per video.
-With none there, a soft chord bed is synthesised here, and the effects always are: nothing is downloaded,
-so there is no licence to track. `music` / `sfx` set to false in settings.render turn either off.
+Tracks you have the rights to go in MUSIC_DIR (default $WORK_DIR/library/music, optional mood subfolders or
+mood-prefixed filenames); one is picked per video. With none there, a smooth crossfaded chord bed is
+synthesised here. Licensed SFX from SFX_LIBRARY_DIR (default $WORK_DIR/library/sfx) registered in
+sfx/manifest.json are used when present; otherwise effects are synthesised. `music` / `sfx` set to false in
+settings.render turn either off.
 """
 import json, os, tempfile, zlib
 from pathlib import Path
 
 from production import WORK, latest, save_artifact
 
+ROOT = next((p for p in Path(__file__).resolve().parents if (p / "sfx").is_dir()), Path("/app"))
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 LIMIT = 10 ** (-2.0 / 20)   # -2 dBTP: AAC encoding overshoots the limiter slightly
 AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".ogg"}
+# Map pipeline cue kinds to sfx/manifest.json kinds.
+MANIFEST_KIND = {"sfx_hit": "impact", "sfx_pop": "pop", "sfx_whoosh": "whoosh", "sfx_riser": "riser"}
 # (lavfi source, filters, gain in the mix)
 SFX = {
     "sfx_hit": ("aevalsrc=0.8*sin(2*PI*(110-90*t)*t)*exp(-8*t):d=0.5", "lowpass=f=900", -8),
@@ -21,10 +26,45 @@ SFX = {
 CHORDS = [(220.0, 261.63, 329.63), (196.0, 246.94, 293.66), (174.61, 220.0, 261.63), (207.65, 261.63, 311.13)]
 
 
-def library_track(seed):
+def library_track(seed, mood=""):
+    """Pick a licensed track from MUSIC_DIR, preferring a matching mood subfolder or filename when mood is set."""
     folder = Path(os.environ.get("MUSIC_DIR") or WORK / "library" / "music")
-    tracks = sorted(p for p in folder.glob("*") if p.suffix.lower() in AUDIO) if folder.is_dir() else []
+    if not folder.is_dir():
+        return None
+    tracks = []
+    if mood:
+        slug = "".join(c for c in mood.lower() if c.isalnum() or c in "-_")
+        if slug:
+            sub = folder / slug
+            if sub.is_dir():
+                tracks = sorted(p for p in sub.glob("*") if p.suffix.lower() in AUDIO)
+            if not tracks:
+                tracks = sorted(p for p in folder.glob("*") if p.suffix.lower() in AUDIO and slug in p.stem.lower())
+    if not tracks:
+        tracks = sorted(p for p in folder.glob("*") if p.suffix.lower() in AUDIO)
     return tracks[zlib.crc32(seed.encode()) % len(tracks)] if tracks else None
+
+
+def library_sfx(seed, kind, pack="", *, manifest=None, sfx_dir=None):
+    """Pick a verified licensed SFX file from SFX_LIBRARY_DIR + sfx/manifest.json, or None to fall back to synth."""
+    want = MANIFEST_KIND.get(kind, kind)
+    folder = Path(sfx_dir) if sfx_dir else Path(os.environ.get("SFX_LIBRARY_DIR") or WORK / "library" / "sfx")
+    mpath = Path(manifest) if manifest else ROOT / "sfx" / "manifest.json"
+    if not (folder.is_dir() and mpath.is_file()):
+        return None
+    try:
+        files = json.loads(mpath.read_text()).get("files", [])
+    except (OSError, ValueError):
+        return None
+    matches = [f for f in files if f.get("kind") == want and (folder / f["file"]).is_file()]
+    if pack:
+        packed = [f for f in matches if f.get("pack") == pack]
+        if packed:
+            matches = packed
+    if not matches:
+        return None
+    pick = matches[zlib.crc32(f"{seed}:{kind}".encode()) % len(matches)]
+    return folder / pick["file"]
 
 
 def synth(source, filters, out):
@@ -34,38 +74,58 @@ def synth(source, filters, out):
 
 
 def synth_bed(seed, seconds, out):
-    """Two chords taking turns every 4 s, slowly pulsing. The video's id picks them, so beds differ."""
+    """Smooth cosine-crossfaded ambient chord pad with gentle sub-bass (zero hard chord-switch clicks)."""
     k = zlib.crc32(seed.encode()) % len(CHORDS)
     a, b = CHORDS[k], CHORDS[(k + 1) % len(CHORDS)]
-    voice = lambda chord: "+".join(f"sin(2*PI*{f}*t)" for f in chord)
-    expr = f"0.12*if(lt(mod(t\\,8)\\,4)\\,{voice(a)}\\,{voice(b)})*(0.75+0.25*sin(2*PI*0.5*t))"
-    return synth(f"aevalsrc={expr}:d={seconds:.2f}:s=48000", "lowpass=f=1200,aecho=0.8:0.7:60:0.3,afade=t=in:d=1", out)
+    voice = lambda chord: "+".join(f"sin(2*PI*{f}*t)" for f in chord) + f"+0.45*sin(PI*{chord[0]}*t)"
+    w = "0.5*(1+cos(2*PI*t/8))"
+    expr = f"0.10*(({w})*({voice(a)})+(1-({w}))*({voice(b)}))*(0.82+0.18*sin(2*PI*0.35*t))"
+    return synth(f"aevalsrc={expr}:d={seconds:.2f}:s=48000", "lowpass=f=950,aecho=0.8:0.7:60:0.3,afade=t=in:d=1", out)
 
 
-def cue_times(times):
-    """A hit on the first frame, then a whoosh leading into each new scene. Pure."""
-    return [("sfx_hit", 0.0)] + [("sfx_whoosh", round(max(start - 0.15, 0), 3)) for start, _ in times[1:]]
+def cue_times(times, accent_times=()):
+    """A hit on the first frame, a whoosh leading into each new scene, and pops on count-ups/callouts. Pure."""
+    out = [("sfx_hit", 0.0)] + [("sfx_whoosh", round(max(start - 0.15, 0), 3)) for start, _ in times[1:]]
+    taken = [at for _, at in out]
+    for at in sorted(float(t) for t in accent_times if t and float(t) > 0.4):
+        at = round(at, 3)
+        if any(abs(at - t) < 0.35 for t in taken):
+            continue  # avoid muddying a scene whoosh or another pop
+        out.append(("sfx_pop", at))
+        taken.append(at)
+    return sorted(out, key=lambda x: x[1])
 
 
-def prepare(c, pid, times, cfg):
+def prepare(c, pid, times, cfg, accent_times=(), mood="", sfx_pack=""):
     """Save this video's music and effect files as artifacts (the Mac renderer downloads them).
     -> (music path or None, [{"at_s", "gain_db", "path"}])"""
+    accents = [round(float(t), 3) for t in sorted(accent_times) if float(t) > 0.4]
     key = {"times": [list(t) for t in times], "music": cfg.get("music", True), "sfx": cfg.get("sfx", True)}
+    if accents:
+        key["accents"] = accents
+    if mood:
+        key["mood"] = mood
+    if sfx_pack:
+        key["sfx_pack"] = sfx_pack
     held = held_sound(c, pid, key)
     if held:
         return held
     music, cues = None, []
     with tempfile.TemporaryDirectory() as tmp:
         if cfg.get("music", True):
-            src = library_track(pid) or synth_bed(pid, times[-1][1], Path(tmp) / "bed.m4a")
-            music, _ = save_artifact(c, pid, "music", f"audio/music-v{{v}}{src.suffix.lower()}", src.read_bytes(), {"source": src.name})
+            src = library_track(pid, mood=mood) or synth_bed(pid, times[-1][1], Path(tmp) / "bed.m4a")
+            music, _ = save_artifact(c, pid, "music", f"audio/music-v{{v}}{src.suffix.lower()}", src.read_bytes(), {"source": src.name, **({"mood": mood} if mood else {})})
         if cfg.get("sfx", True):
             paths = {}
-            for kind, at in cue_times(times):
+            for kind, at in cue_times(times, accents):
                 source, filters, gain = SFX[kind]
                 if kind not in paths:
-                    wav = synth(source, filters, Path(tmp) / f"{kind}.wav")
-                    paths[kind], _ = save_artifact(c, pid, kind, f"audio/{kind}-v{{v}}.wav", wav.read_bytes(), {"source": "synthesised"})
+                    lib = library_sfx(pid, kind, pack=sfx_pack)
+                    if lib:
+                        paths[kind], _ = save_artifact(c, pid, kind, f"audio/{kind}-v{{v}}{lib.suffix.lower()}", lib.read_bytes(), {"source": lib.name, "licensed": True})
+                    else:
+                        wav = synth(source, filters, Path(tmp) / f"{kind}.wav")
+                        paths[kind], _ = save_artifact(c, pid, kind, f"audio/{kind}-v{{v}}.wav", wav.read_bytes(), {"source": "synthesised"})
                 cues.append({"at_s": at, "gain_db": gain, "path": paths[kind], "kind": kind})
     # always written, so an older render's cues never survive switching effects off
     save_artifact(c, pid, "sfx_cues", "audio/sfx-cues-v{v}.json", [{k: q[k] for k in ("at_s", "kind", "gain_db")} for q in cues], {"key": key})

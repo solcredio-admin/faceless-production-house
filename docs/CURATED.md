@@ -15,8 +15,8 @@ Upload page (8 MB chunks, resumable, sha256 checked) or a file copied into `cura
 - Claude gets text and timings only. It answers with word indexes, so it cannot add or rewrite words.
 - Nothing under `curated/` is overwritten or deleted by FPHouse.
 - `niches` and `niche_accounts` are database views over `channels` and `platform_accounts`, so CH01 to CH04 keep their settings.
-- Captions are ASS (libass). When the Mac renders (the "Mac" switch in the site header), the style's Blender layer draws the hook,
-  count-ups, callouts and transitions over the speaker. The server's fallback renderer draws them as plain ASS text.
+- Captions are ASS (libass) with overlap protection. When the Mac renders (the "Mac" switch in the site header), the style's Blender layer draws the hook, count-ups, callouts and transitions over the speaker; talking-head videos also receive sound effects via `sound.py` (hit on headline, whoosh into each look, pop on callouts). The server's fallback renderer draws them as plain ASS text.
+- **Review studio tools:** the review page includes an interactive cut editor (timeline strip with draggable clip edges, phone safe-zone overlay, typo-only caption fixes creating a new transcript version, timestamped review notes mapped to spoken words), frame/custom thumbnail selection, per-video `publish_at` scheduling with slot conflict checks, and a live edit log.
 - No style here has a HyperFrames engine.
 
 ## Safety
@@ -65,5 +65,4 @@ The media-server allowlist needs no change: curated renders use the same `render
 
 ## Accounts
 
-Add an account on Portfolio (it shows as pending), then import the YouTube token with the command shown there
-(`python3 scripts/youtube_auth.py CH05-12`) and copy `secrets/youtube-CH05-12.json` to emeruth as before.
+Add and connect YouTube, TikTok, or Instagram accounts directly on the `/accounts` page in the dashboard (OAuth sign-in stores tokens in `secrets/`). The CLI helper (`python3 scripts/youtube_auth.py CH05-12`) remains available as a fallback.

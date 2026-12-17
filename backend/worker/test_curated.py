@@ -321,22 +321,23 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.one("SELECT visuals FROM productions WHERE id=%s", pid), "blender")
 
     def test_curated_flow(self):
-        # a new niche with a dry-run account; CH01-CH04 keep their settings
+        # a new niche with a dry-run account; seeded channels keep their settings
         self.assertEqual(self.one("SELECT string_agg(slug, ',' ORDER BY id) FROM niches"),
-                         "applied-ai-tech,business-finance,science-engineering,history-documentary")
+                         "applied-ai-tech,business-finance,science-engineering,history-documentary,agy-ai-mind")
         niche = self.call(curated.create_niche, "Shop Talk", "", "flat-2d", "en", "owner")
-        self.assertEqual(niche, {"id": "CH05", "slug": "shop-talk"})
+        cid = niche["id"]
+        self.assertEqual(niche, {"id": "CH07", "slug": "shop-talk"})
         with self.db() as c:
-            mine = app.acc.add(c, "CH05", "dryrun", "test")
+            mine = app.acc.add(c, cid, "dryrun", "test")
             c.execute("UPDATE platform_accounts SET enabled=true WHERE id=%s OR channel_id='CH01'", (mine,))
         app.feed_once()
-        self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE payload->>'channel_id'='CH05'"), 0)  # no auto production
+        self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE payload->>'channel_id'=%s", cid), 0)  # no auto production
 
         # every account can be removed; one with published history is hidden and disconnected, not deleted
         with self.db() as c:
-            old = app.acc.add(c, "CH05", "dryrun", "old")
-            tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH05', 'gone', 'gone') RETURNING id").fetchone()[0]
-            c.execute("INSERT INTO productions (id, topic_id, channel_id, format, template, storage_path, status) VALUES ('P-REMOVE', %s, 'CH05', 'short-9x16', 't', '/tmp', 'scheduled')", (tid,))
+            old = app.acc.add(c, cid, "dryrun", "old")
+            tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES (%s, 'gone', 'gone') RETURNING id", (cid,)).fetchone()[0]
+            c.execute("INSERT INTO productions (id, topic_id, channel_id, format, template, storage_path, status) VALUES ('P-REMOVE', %s, %s, 'short-9x16', 't', '/tmp', 'scheduled')", (tid, cid))
             c.execute("INSERT INTO approvals (production_id, reviewer, decision, render_sha256, metadata_sha256) "
                       "VALUES ('P-REMOVE', 'owner', 'approve', 'a', 'b')")
             c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, status, scheduled_for) "
@@ -369,7 +370,7 @@ class EndToEnd(unittest.TestCase):
 
         app.feed_once()
         self.assertEqual(self.one("SELECT count(*) FROM productions"), 0)    # unassigned never enters the pipeline
-        pid = self.call(curated.assign, uid, "CH05", "owner")["production_id"]
+        pid = self.call(curated.assign, uid, cid, "owner")["production_id"]
         self.assertTrue((self.tmp / "nas/shop-talk" / uid / "talk.mp4").is_file())
         self.drain()
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "storyboard")
@@ -448,17 +449,17 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(app.preflight(pid, None)["problems"], [])
 
         # caption rules are stored per niche, shown on the niches list, and bad ones are refused
-        self.call(lambda c: curated.update_niche(c, "CH05", "owner", caption_rules={"keywords": 3, "hashtags": False, "samples": ["Forty units in a day"]}))
-        self.assertEqual(next(n for n in self.call(curated.niches)["niches"] if n["id"] == "CH05")["caption_rules"]["keywords"], 3)
+        self.call(lambda c: curated.update_niche(c, cid, "owner", caption_rules={"keywords": 3, "hashtags": False, "samples": ["Forty units in a day"]}))
+        self.assertEqual(next(n for n in self.call(curated.niches)["niches"] if n["id"] == cid)["caption_rules"]["keywords"], 3)
         with self.assertRaises(curated.Refused):
-            self.call(lambda c: curated.update_niche(c, "CH05", "owner", caption_rules={"keywords": 99}))
+            self.call(lambda c: curated.update_niche(c, cid, "owner", caption_rules={"keywords": 99}))
 
         # edit the title, approve, publish to this niche's account only (dry run)
         self.call(stages.edit_metadata, pid, "Forty units in a day", "How we did it.", "owner")
         app.review(pid, app.ReviewIn(decision="approve", notes="good", reviewer="owner"))
         self.drain()
         self.assertEqual(self.one("SELECT string_agg(DISTINCT pa.channel_id, ',') FROM publications pu "
-                                  "JOIN platform_accounts pa ON pa.id=pu.platform_account_id"), "CH05")
+                                  "JOIN platform_accounts pa ON pa.id=pu.platform_account_id"), cid)
         for action in ("upload_registered", "upload_assigned", "transcribe", "curated_approve"):
             self.assertTrue(self.one("SELECT detail->>'sha256' FROM events WHERE action=%s LIMIT 1", action), action)
 
@@ -466,12 +467,12 @@ class EndToEnd(unittest.TestCase):
         with mock.patch.dict(os.environ, {"WORK_DIR": str(self.tmp)}), mock.patch.object(ops, "_probe", return_value=True), self.db() as c:
             self.assertIsNone(ops.checks(c, c.execute("SELECT value FROM settings WHERE key='ops'").fetchone()[0])["pipeline_stall"])
             app.reset_stalled(c)
-            self.assertIsNone(analytics.calibrate_from_audience(c, "CH05"))
+            self.assertIsNone(analytics.calibrate_from_audience(c, cid))
 
         # 3: a script skips the LLM script step and is labelled human-supplied
         script = ("Most shops answer too slowly. " + "We reply to every customer message within five minutes, and sales follow. " * 10).encode()
         sid = self.upload("tip.txt", script)
-        spid = self.call(curated.assign, sid, "CH05", "owner")["production_id"]
+        spid = self.call(curated.assign, sid, cid, "owner")["production_id"]
         with mock.patch.object(app, "ENABLED", {"script", "storyboard"}):
             app.feed_once()
         self.assertEqual(self.one("SELECT count(*) FROM jobs WHERE kind='script'"), 0)
@@ -479,17 +480,17 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(app.production_detail(spid)["script_meta"]["human_supplied"])
         bad = self.upload("short.txt", b"Too short.")
         with self.assertRaisesRegex(curated.Refused, "script checks failed: length"):
-            self.call(curated.assign, bad, "CH05", "owner")
+            self.call(curated.assign, bad, cid, "owner")
 
         # pausing stops new productions
-        self.call(curated.update_niche, "CH05", "owner", None, None, None, None, "paused")
+        self.call(curated.update_niche, cid, "owner", None, None, None, None, "paused")
         with self.assertRaisesRegex(curated.Refused, "paused"):
-            self.call(curated.assign, bad, "CH05", "owner")
+            self.call(curated.assign, bad, cid, "owner")
 
         # with the Mac switched off the server does everything itself, including taking back a job the Mac was running
-        self.call(curated.update_niche, "CH05", "owner", None, None, None, None, "active")
+        self.call(curated.update_niche, cid, "owner", None, None, None, None, "active")
         mid = self.upload("solo.mp4", self.video(20))
-        solo = self.call(curated.assign, mid, "CH05", "owner")["production_id"]
+        solo = self.call(curated.assign, mid, cid, "owner")["production_id"]
         self.drain(skip="curated_storyboard")
         held = app.claim("mac", "curated_storyboard", "mac")
         self.assertEqual(held["payload"]["production_id"], solo)

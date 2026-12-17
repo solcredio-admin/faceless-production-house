@@ -1,30 +1,42 @@
 # Faceless Production House
 
-Self-hosted, multi-channel, CPU-only faceless video production system. Phases 1 to 8 are built and running on emeruth (research, scripts, voice, render, review, publishing, analytics, self-healing). Next: [docs/ROADMAP.md](docs/ROADMAP.md) (clipping channels, kids learning channels, live clips, trend data).
+Self-hosted, multi-channel automated edutainment video production studio.
+
+- **Vision:** Produce quality videos with the right trending formula, fully automated.
+- **Mission:** Create quality content that is not just entertaining, but genuinely educational.
+
+V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Mac Blender + Claude scene design, curated upload studio & cut editor, video-quality overhaul, YouTube/TikTok/Instagram adapters, 3D Worker Town) are built and running on emeruth + Mac. Next: [docs/ROADMAP.md](docs/ROADMAP.md) (V2 Phases 0 and 9–14: Trending Formula Engine, Edutainment Craft, Multimodal Autonomous QA, Automated Long-Form + Shorts Funnel, Multi-Platform Learning, Growth Loops).
 
 ## Docs
 
 | Doc | What |
 |---|---|
-| [docs/ROADMAP.md](docs/ROADMAP.md) | What gets built next and in which order (Phases 10 to 16) |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The system as built, pipeline stages, recovery, capacity |
-| [docs/NICHE_RESEARCH.md](docs/NICHE_RESEARCH.md) | Channel niches, scoring, candidate new lines |
-| [docs/API_INTEGRATIONS.md](docs/API_INTEGRATIONS.md) | YouTube, TikTok, Meta, trend and analytics data sources |
-| [docs/INFRASTRUCTURE.md](docs/INFRASTRUCTURE.md), [docs/SECURITY.md](docs/SECURITY.md), [docs/TECH_SELECTION.md](docs/TECH_SELECTION.md) | Hosts, security plan, technology choices |
+| [docs/SYSTEM_ASSESSMENT.md](docs/SYSTEM_ASSESSMENT.md) | 2026-12-17 audit of the built system vs. Vision & Mission (strengths, gaps, immediate wins) |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | V2 roadmap aligned to automated edutainment & trending formulas (Phases 0, 9–14) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The system as built, hybrid Mac+emeruth pipeline, recovery, retention, capacity |
+| [docs/NICHE_RESEARCH.md](docs/NICHE_RESEARCH.md) | Channel lineup (CH01–CH05), niche scoring, V2 edutainment positioning |
+| [docs/API_INTEGRATIONS.md](docs/API_INTEGRATIONS.md) | YouTube, TikTok, Instagram, Facebook, trend and analytics data sources |
+| [docs/ACCOUNTS.md](docs/ACCOUNTS.md) | Channel handles, `/accounts` OAuth setup, platform audit requirements |
+| [docs/CURATED.md](docs/CURATED.md) | Curated video/script uploads, sandboxed ingest, cut editor & review tools |
+| [docs/WORLD.md](docs/WORLD.md) | 3D voxel Worker Town landing page (`/`) |
+| [docs/SECURITY.md](docs/SECURITY.md), [docs/TECH_SELECTION.md](docs/TECH_SELECTION.md), [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | Security plan, technology choices, acceptance tests |
 
 ## What's here now
 
 | Path | What |
 |---|---|
-| `dashboard/` | Build-progress dashboard (Next.js). Becomes the main management dashboard in Phase 7. |
-| `dashboard/data/progress.json` | The single source of build progress. Edit it to update the page. |
+| `dashboard/` | Studio web app (Next.js): 3D Worker Town (`/`), Review & Cut Editor (`/review`), Overview & Stats (`/portfolio`), Topics (`/topics`), Styles (`/styles`), Accounts (`/accounts`), Build Progress (`/build`). |
+| `dashboard/data/progress.json` | Source of build progress shown on `/build`. |
+| `backend/worker/` | FastAPI worker API, Postgres job queue, feeder, research, script/QA, TTS/subtitles, sound, FFmpeg render, curated stages, review bot, publishing adapters, analytics & bandit. |
+| `worker/mac/` | Mac render worker: Claude-designed Blender 3D scenes (`scene_design.py`), 4 visual looks, motion overlays, curated storyboards. |
+| `styles/` | Registered visual styles (`blender-3d`, `flat-2d`, `vox-explainer`, `stick-figure`) and schema. |
 | `deploy/compose.yaml` | The compose file used on emeruth (`~/compose/fphouse/`). |
 | `.github/workflows/dashboard-image.yml` | Builds `ghcr.io/solcredio-admin/fphouse-dashboard` on every push to `main` that touches `dashboard/`. |
 | `.github/workflows/worker-image.yml` | Builds and publishes `ghcr.io/solcredio-admin/fphouse-worker` on every push to `main` that touches the worker or database migrations. |
 
 ## Video styles
 
-Each folder in `styles/` is one repeatable look. [backend/worker/style_registry.py](backend/worker/style_registry.py) validates and loads them; the storyboard stage can query it with `find(*tags)` and `load(style_id)` (it does not call it yet).
+Each folder in `styles/` is one repeatable look. [backend/worker/style_registry.py](backend/worker/style_registry.py) validates and loads them; channels assign a default style in `strategy.style` (or compete across styles when `settings.content.style_arms` is on). You can also generate draft styles from a reference video URL or uploaded clip (<=150 s) on the `/styles` page (analyzed inside the isolated `sandbox` container; reference media is deleted after numbers are extracted).
 
 Render a style's short example (needs ffmpeg; `blender-3d` also needs Blender, or set `BLENDER=/path/to/blender`):
 
@@ -51,9 +63,9 @@ cd backend/worker && ../../.venv/bin/python -m unittest test_style_registry
 
 No em or en dashes in any file under `styles/`; the checks enforce it. `render_engine` only affects Blender motion. `sfx_pack` is a name for now: no sound packs exist yet.
 
-## Mac motion renderer
+## Mac motion & scene renderer
 
-[worker/mac/motion/](worker/mac/motion/) renders the motion layer (hook words, count-ups, callouts, transitions, camera moves) with headless Blender as a transparent 1080x1920, 30 fps overlay. The pipeline does not call it yet.
+[worker/mac/motion/](worker/mac/motion/) renders both full Blender 3D scenes (designed per scene from the script via `worker/mac/scene_design.py`) and the motion overlay layer (hook words, count-ups, callouts, transitions, camera moves) with headless Blender at 1080x1920, 30 fps. The Mac render worker (`worker/mac/render_worker.py`) runs this automatically for Blender-assigned productions.
 
 ```bash
 .venv/bin/python backend/worker/motion_plan.py vox-explainer storyboard.json words.json 58.9 plan.json
@@ -92,7 +104,7 @@ Set up, in this order:
 
 5. Use the "Mac" switch in the site header (on by default). Off disconnects the Mac and emeruth does everything itself.
 
-Behaviour: heartbeat every 20 s; no claiming after 2 minutes without an answer from the VM, or while the staging folder is not mounted; a failed job keeps its local folder in `WORK_DIR`. Encoder: `libx264 -crf 18 -preset slow`, or `RENDER_ENCODER=videotoolbox`, both capped at 8 Mbit/s. A channel picks its look with `strategy.style` (default `vox-explainer`). Music and sound effects are mixed only when a production has `music` or `sfx_cues` artifacts; no pipeline stage creates them yet.
+Behaviour: heartbeat every 20 s; no claiming after 2 minutes without an answer from the VM, or while the staging folder is not mounted; a failed job keeps its local folder in `WORK_DIR`. Encoder: `libx264 -crf 18 -preset slow`, or `RENDER_ENCODER=videotoolbox`, both capped at 8 Mbit/s. A channel picks its look with `strategy.style` (default `vox-explainer`). Music and sound effects are prepared by `backend/worker/sound.py` (licensed tracks from `/work/library/music` or a synthesized chord bed fallback, plus synthesized SFX cues) and mixed by both the Mac and VM renderers.
 
 The end-to-end test runs a 20 second sample through a throwaway Postgres, the real API, the worker and the VM's media QA (needs `postgresql@17`, uvicorn and Blender; a few minutes):
 
@@ -143,8 +155,7 @@ background in the channel's colours. Off by default; needs `ANTHROPIC_API_KEY`:
 UPDATE settings SET value = value || '{"edit_decisions": true}' WHERE key='content';
 ```
 
-Rendered today: scene cuts, footage, word pops, callouts, count-ups, and (Mac renderer only) transitions. SFX, VFX
-and music mood are recorded in the storyboard but nothing plays or draws them yet.
+Rendered today: scene cuts, footage/Blender scenes, word pops, callouts, count-ups, transitions (Mac renderer), ducked mood-matched or smooth synthesized music beds, and licensed (`sfx/manifest.json` / `SFX_LIBRARY_DIR`) or synthesized SFX (`sfx_hit`, `sfx_whoosh`, `sfx_pop` synced to reveals).
 
 ## Commands (bin/fph)
 
@@ -179,36 +190,33 @@ A Blender video replaces stock footage with scenes the Mac draws for every produ
 
 | style | look |
 |---|---|
-| blender-3d | lit 3D sets |
+| blender-3d | lit 3D sets with low-poly talking-head duo, shot/reverse-shot cuts, and custom topic props |
+| dialogue-3d | dedicated cozy-room / clean-studio talking-head duo with shallow depth-of-field cuts |
 | flat-2d | flat cut-outs with outlines |
 | vox-explainer | flat colour with bold bars and a dot grid |
 | stick-figure | marker drawings that draw themselves, with a stick presenter |
 
-Every picture is designed from the script: before rendering, the Mac worker asks Claude (its own Claude Code login,
-one call per video, about a minute) to describe each scene as primitives with positions, colours and motions
-(`worker/mac/scene_design.py`). The reply is clamped data, never code. There are no preset sets. The stick-figure look
-draws the same objects as marker outlines. A revised Blender video never falls back to stock footage: with the Mac
-off it stays queued until the Mac is back.
+Every picture is designed from the script: before rendering, the Mac worker asks Claude Pro (`claude -p`, automatically failing over to Antigravity `agy -p` with a cooldown window when Claude hits a usage/rate limit, or balancing both via `LLM_CLI_ORDER=roundrobin`) to direct each scene's talking-head speaker/shot/emotion and custom primitive topic props (`worker/mac/scene_design.py`). The reply is clamped data, never code. Character mouths and gestures sync to real spoken word timings (`speech_spans`). A revised Blender video never falls back to stock footage: with the Mac off it stays queued until the Mac is back.
 
     UPDATE settings SET value = value || '{"visuals": "blender"}' WHERE key='render';
 
-## Overview and roadmap
+## Overview and V2 roadmap
 
-The read-only Overview page (`/portfolio`) shows totals, uploaded videos with their views and revenue, a Statistics tab with production graphs, and every channel. Channels, accounts and platform keys are set up on the Accounts page. Files are uploaded by dropping them anywhere on the site: a progress bar appears at the lower right and stays until you pick a niche.
+The landing page (`/`) shows the 3D Worker Town ([docs/WORLD.md](docs/WORLD.md)). The read-only Overview page (`/portfolio`) shows totals, uploaded videos with views and revenue, a Statistics tab with production graphs, and every channel. Channels, accounts, and platform keys (YouTube, TikTok, Instagram) are managed on `/accounts`, and reference-based styles on `/styles`. Files are uploaded by dropping them anywhere on the site: a progress bar appears at the lower right and stays until you pick a niche.
 
-Full plan with reasons, data sources, risks and exit criteria: [docs/ROADMAP.md](docs/ROADMAP.md). Order:
+Full system audit in [docs/SYSTEM_ASSESSMENT.md](docs/SYSTEM_ASSESSMENT.md) and full V2 roadmap in [docs/ROADMAP.md](docs/ROADMAP.md). Order:
 
 | Phase | What | Status |
 |---|---|---|
-| 1 to 8 | Discovery, foundation, research, content, editing, publishing, analytics, autonomous operation | Built |
-| 0 | Close open gates: YouTube API audit, first real reviews, more API quota | Next |
-| 10 | Rights registry, trend radar, data connectors (YouTube, Google Trends, GA4, Meta, TikTok Creative Center, Reddit, podcast and Twitch charts) | Planned |
-| 11 | Clip engine on our own long-form videos (moment finder, 9:16 reframe, animated captions) | Planned |
-| 12 | Kids learning channels: alphabet, phonics, how to read, nursery rhymes, counting (always human review, made for kids) | Planned |
-| 13 | Podcast and long-form clipping channels, permitted sources only | Planned |
-| 14 | Live stream clips with a fast lane | Planned |
-| 15 | TikTok, Instagram and Facebook Reels, plus other languages | Planned |
-| 16 | Growth loops: owned audience, digital products, affiliate | Planned |
-| 9 | Brand sponsorships: find brands, draft outreach and sponsor reads for approval, track revenue. Starts whenever a channel is sponsor-ready | Planned |
+| **1 to 8** | V1 Foundation: discovery, queue, research, content, rendering, publishing, analytics, autonomous ops + Dec 2026 Mac Blender, curated studio, multi-platform adapters | Built |
+| **0** | Unblock & activate built quality: YouTube API audit, verify CH01–CH05, enable `script_revision` / `style_arms`, add licensed music & SFX library | Next |
+| **9** | Trending Formula Engine: multi-signal Trend Radar, educational outlier & formula extractor, versioned `formulas` registry in the bandit | Planned |
+| **10** | Edutainment Craft Upgrade: dual entertainment+educational QA, TTS speech normalization, data-driven Blender visuals (charts/timelines/scales), mood-matched licensed audio | Planned |
+| **11** | Multimodal Autonomous QA & Self-Correction: frame + audio inspection for review bot, targeted single-stage auto-revision, graduated autonomy tiers with circuit-breakers | Planned |
+| **12** | Automated Long-Form (16:9, 5–10 min) & Own-Content Shorts Funnel (3–6 funnel Shorts per episode, zero rights risk) | Planned |
+| **13** | Multi-Platform Distribution & Cross-Platform Formula Learning (TikTok, Instagram Reels, Facebook Reels, cross-platform analytics, evergreen localization) | Planned |
+| **14** | Compounding Growth Loops, Educational Assets & Brand Sponsorships (series/playlists, viewer-question loop, study guides/site with GA4/GSC, sponsorships) | Planned |
 
-Tasks for every phase are on the Build page (`dashboard/data/progress.json`).
+*Deferred tracks (evaluated, outside core V2):* Kids learning channels (Phase 15+ once core edutainment is profitable), third-party podcast clipping, and live-stream clipping.
+
+*(Note: `dashboard/data/progress.json` still reflects the pre-2026-12-17 roadmap and can be synced in the next dashboard code update.)*

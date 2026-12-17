@@ -1,6 +1,6 @@
 # Technology selection
 
-> Refined 2026-11-28 after building everything: see **As built** at the end for what changed and the real production numbers. The benchmark sections below are the original Phase 1 evidence.
+> Reconciled 2026-12-17 against the as-built system (including the Mac Blender renderer, Claude scene design, sound module, and sandbox container): see **As built** at the end for what changed and current open technical gaps. The benchmark sections below preserve the original Phase 1 evidence.
 
 ## Phase 1 benchmarks (emeruth, 5 vCPU i5-8400)
 
@@ -73,27 +73,28 @@ Because we know the script, the subtitle step aligns ASR word timings to the **s
 
 A long-form 8-minute video is roughly 20–30 min of CPU. **Practical daily capacity while leaving headroom for other services: ~10 Shorts + 3 long-form**, more than the 4-channel experiment needs. The limit is human review time, not compute.
 
-## As built (refined 2026-11-28)
+## As built (updated 2026-12-17)
 
 ### Decisions that changed
 
-| Phase 1 plan | As built | Why |
+| Original plan | As built | Why |
 |---|---|---|
-| A/B Qwen3 4B vs Gemma 3 4B for scripts | **Qwen3 4B** only, plus a persona per channel (style + temperature) | Better instruction following; personas provide variety. A writer A/B is still open (see below). |
-| Scenes of ~22 words | **One scene per sentence** | Owner feedback: footage must follow the speech. |
-| Generated visuals; stock "later" | **Pixabay clips when their tags match the LLM's footage search**, otherwise a branded card | Owner feedback: visuals must match the context; wrong footage is worse than none. |
+| A/B Qwen3 4B vs Gemma 3 4B for scripts | **Qwen3 4B** default (with personas, 5-candidate hooks, angle rotation, channel POV) + optional **Claude** switch (`script_revision`, off by default) | Better local instruction following; structured 5-part `script_revision` overflowed llama.cpp's shared 8192-token context locally and passed 3/3 on Claude. |
+| Scenes of ~22 words | **One scene per sentence** (stock shots further split to ~2.5 s) | Owner feedback: visuals must cut tightly to spoken speech. |
+| Stock footage only / Remotion later | **Hybrid Mac Blender 3D (default) + emeruth Pixabay stock fallback** (`productions.visuals`) | Owner wanted distinct original visuals to beat YouTube's inauthentic-content risk without headless Chromium overhead. Preset sets were replaced on 2026-12-16 by per-scene **Claude primitive design** (`worker/mac/scene_design.py`) across 4 looks (`blender-3d`, `flat-2d`, `vox-explainer`, `stick-figure`). |
 | Whisper `base.en` as is | base.en + **1 s silence padding** + dash/apostrophe-aware alignment | Whisper dropped the last words of abrupt audio. |
-| Kokoro whole script | **Per sentence**, 0.15 s pauses | Long inputs truncate; the opening felt slow. |
-| x264 CRF only | CRF 21 + **8 Mbit/s cap** | Stock footage reached 16 Mbit/s (119 MB per Short). |
-| Remotion for motion graphics | **ASS animation layer** in the same FFmpeg pass (word-synced hook, callouts, counters) | Zero extra CPU; no headless Chromium. |
-| Redis "if needed" | Not needed | Postgres `SKIP LOCKED` handles hundreds of jobs per hour. |
+| Kokoro whole script | **Per sentence**, 0.15 s pauses, distinct voice per channel (`CH01`–`CH05`) | Long inputs truncate; owner favourites prioritized so every channel sounds distinct. |
+| x264 CRF only | CRF 21 (VM) / CRF 18 or VideoToolbox (Mac) + **8 Mbit/s cap** | Stock footage reached 16 Mbit/s (119 MB per Short). |
+| Narration only (no music/SFX) | **`sound.py` mixes ducked music bed + synthesized SFX** on both auto and curated talking-head renders | Improves watchability immediately; licensed tracks dropped into `/work/library/music` override the synthesized 2-chord fallback automatically. |
+| Untrusted media probed in worker | **Dedicated `sandbox` container** (`network_mode: none`, read-only root, 2 GB RAM, 200 PIDs) | Isolates ffprobe/ffmpeg decoding for curated uploads and style-from-reference analysis. |
+| Redis "if needed" | Not needed | Postgres `SKIP LOCKED` handles hundreds of jobs per hour cleanly. |
 
-### Measured in production (last 6 hours of the stress test)
+### Measured in production (emeruth VM, stress test baseline)
 
 | Stage | Avg | p90 |
 |---|---|---|
 | Script (fact sheet + LLM + QA) | 96 s | 140 s |
-| Render | 40 s | 54 s |
+| Render (emeruth stock FFmpeg) | 40 s | 54 s |
 | Voice (Kokoro) | 27 s | 31 s |
 | Footage (Pixabay, cached) | 14 s | 18 s |
 | Storyboard (incl. LLM footage queries) | 13 s | 21 s |
@@ -103,10 +104,12 @@ A long-form 8-minute video is roughly 20–30 min of CPU. **Practical daily capa
 | Media QA | 6 s | 8 s |
 | Research (per channel) | 6 min | 10 min |
 
-Average finished Short: **13 MB**, 55–60 s. LLM memory peaks at ~6 GiB (cap raised to 7.5 GiB on 2026-11-28 after it hit the old 6 GiB limit).
+Average finished Short: **13 MB**, 55–60 s. LLM memory peaks at ~6 GiB (cap raised to 7.5 GiB). Mac Claude scene design takes roughly ~1 minute per video before Blender rendering.
 
-### Still open
+### Open technical gaps (addressed in V2 Roadmap)
 
-- **Writer A/B** (Qwen3 4B vs Gemma 3 4B) on real fact sheets, judged by your review outcomes: needs ~20 reviewed videos per arm.
-- **Music:** no licensed library yet; videos are narration only.
-- **Long-form 16:9** format: research and scripts support it; templates are not built.
+- **Structured script context / model quality (Phase 0 & 10):** raise llama.cpp context (`-c`) or run selective Claude script revision within a tracked monthly cap; add spoken-English TTS normalization (e.g., `"173.02 AU"`).
+- **Licensed music & SFX packs (Phase 0 & 10):** drop licensed tracks into `/work/library/music` and wire `sfx/manifest.json` packs into `sound.py` to replace synthesized chords/beeps.
+- **Educational visual primitives (Phase 10):** extend Blender beyond 5 basic shapes to animated charts, timelines, comparison scales, and optional public-domain visual anchors.
+- **Multimodal frame + audio QA (Phase 11):** `review_bot.py` is currently text-only and blind to rendered pixels/voice; needs a vision-capable inspection pass + targeted single-stage auto-revision.
+- **Automated long-form 16:9 (Phase 12):** curated uploads already support 16:9 (up to 10 min), while the automated pipeline is still Shorts-only (`short-9x16`).

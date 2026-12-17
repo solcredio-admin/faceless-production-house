@@ -19,11 +19,14 @@ def build_plan(style_id, board, words, audio_s):
     scenes = board["scenes"]
     bounds = scene_times(scenes, words, audio_s)
     moves = style.get("camera_moves", ["static"])
-    out_scenes = [{"scene": sc["scene"], "start": a, "end": b, "camera": moves[i % len(moves)],
-                   # the transition that leads INTO this scene
-                   "transition": "cut" if not i else sc["transition"] if "motion" in sc
-                   else style["transitions"][(i - 1) % len(style["transitions"])]}
-                  for i, (sc, (a, b)) in enumerate(zip(scenes, bounds))]
+    out_scenes = [{
+        "scene": sc["scene"], "start": a, "end": b, "camera": moves[i % len(moves)],
+        # the transition that leads INTO this scene
+        "transition": "cut" if not i else sc["transition"] if "motion" in sc
+        else style["transitions"][(i - 1) % len(style["transitions"])],
+        **({"speaker": sc["speaker"]} if sc.get("speaker") in ("A", "B", "both", "none") else {}),
+        **({"speaker_name": sc["speaker_name"]} if sc.get("speaker_name") else {}),
+    } for i, (sc, (a, b)) in enumerate(zip(scenes, bounds))]
 
     first_end = next((i for i, w in enumerate(words) if re.search(r"[.!?]$", w["w"])), min(len(words) - 1, 12))
     hook = words[:first_end + 1]
@@ -52,9 +55,17 @@ def build_plan(style_id, board, words, audio_s):
             else:
                 busy = round(at + 1.8, 3)
                 callouts.append({"start": at, "end": round(min(at + 1.6, scene_end), 3), "text": clean(w.strip(".,;:!?").upper())})
+    speech_spans = []
+    for w in words:
+        s, e = round(float(w["s"]), 2), round(float(w["e"]), 2)
+        if speech_spans and s - speech_spans[-1][1] <= 0.08:
+            speech_spans[-1][1] = max(speech_spans[-1][1], e)
+        else:
+            speech_spans.append([s, e])
     plan = {"version": 1, "style": style_id, "look": style.get("look", "3d"), "width": WIDTH, "height": HEIGHT, "fps": FPS,
             "duration_s": round(audio_s, 3), "engine": style["render_engine"], "palette": style["palette"],
             "fonts": style["fonts"], "block_highlight": "block-highlight" in style["text_animations"],
+            "speech_spans": speech_spans,
             "scenes": out_scenes, "text": text, "counters": counters, "callouts": callouts}
     validate(plan)
     return plan

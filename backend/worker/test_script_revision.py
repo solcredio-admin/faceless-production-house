@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 import llm
-from script_revision import hook_limit, parse
+from script_revision import hook_limit, messages, parse, select_facts
 
 SHEET = {"facts": ["It was found in 1901.", "The device has 30 gears."], "numbers": ["1901", "30"]}
 
@@ -50,6 +50,29 @@ class Claude(unittest.TestCase):
         self.assertEqual((sent["system"], sent["messages"]), ("s", [{"role": "user", "content": "u"}]))
         self.assertNotIn("temperature", sent)
         self.assertEqual(sent["output_config"]["format"]["type"], "json_schema")
+
+
+class FactCompaction(unittest.TestCase):
+    def test_select_facts_caps_count_and_preserves_original_line_numbers(self):
+        facts = [f"Generic background sentence {i}." for i in range(1, 36)]
+        facts[24] = "In 1977 NASA launched Voyager 1 with 24 plutonium spheres."
+        facts[33] = "Smithsonian confirmed the 87.7 year half-life."
+        picked = select_facts(facts, max_facts=10, second_count=2)
+        self.assertEqual(len(picked), 10)
+        ids = [i for i, _ in picked]
+        self.assertEqual(ids, sorted(ids))
+        self.assertIn(1, ids)
+        self.assertIn(25, ids)  # high-signal numeric fact kept with its real 1-based line number
+        self.assertIn(34, ids)  # second-source line kept
+
+    def test_messages_includes_angle_audience_and_compact_fact_numbers(self):
+        sheet = {"topic": "Voyager 1", "source_url": "https://example.org", "facts": [f"Line {i}." for i in range(1, 31)], "second_count": 2}
+        style = {"name": "Vox", "pacing": {"words_per_minute": 175, "tempo": "brisk"}}
+        prof = {"min_words": 110, "max_words": 180, "max_hook_words": 12, "min_specificity": 5}
+        msgs = messages(sheet, None, style, prof, 150, max_facts=10, angle_hint="compare scales", audience=['Openings that kept viewers watching: "A."'])
+        self.assertIn("compare scales", msgs[1]["content"])
+        self.assertIn("Openings that kept viewers watching", msgs[1]["content"])
+        self.assertIn("[30] Line 30.", msgs[1]["content"])
 
 
 if __name__ == "__main__":

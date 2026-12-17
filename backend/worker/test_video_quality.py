@@ -7,7 +7,7 @@ from analytics import hook_retention
 from learning import audience_lines
 from production import TrustedRedirects, about, generation_targets, pick_hook, trusted, with_hook
 from render import encode_shots, run, shot_frames
-from sound import SFX, audio_graph, cue_times, prepare, synth, synth_bed
+from sound import SFX, audio_graph, cue_times, library_sfx, library_track, prepare, synth, synth_bed
 
 CFG = {"banned_phrases": ["did you know"], "short": {"min_words": 110, "max_words": 190, "target_words": 150}}
 
@@ -69,6 +69,31 @@ class Reuse(unittest.TestCase):
             with mock.patch("sound.latest", return_value=(cue, {})), mock.patch("sound.save_artifact") as save:   # supplied by hand
                 prepare(None, "P-1", [(0, 9.0)], {"music": False})
                 save.assert_not_called()
+
+    def test_accents_add_pops_without_colliding_with_whooshes(self):
+        cues = cue_times([(0.0, 3.0), (3.0, 6.0)], accent_times=[1.4, 2.8, 4.5])
+        # 2.8 is within 0.35s of the 2.85 whoosh so it is skipped; 1.4 and 4.5 get pops
+        self.assertEqual(cues, [("sfx_hit", 0.0), ("sfx_pop", 1.4), ("sfx_whoosh", 2.85), ("sfx_pop", 4.5)])
+
+    def test_licensed_sfx_and_mood_music_are_picked_when_present(self):
+        import json, os
+        with TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            sfx_dir = tmp / "sfx"
+            (sfx_dir / "crisp").mkdir(parents=True)
+            whoosh = sfx_dir / "crisp" / "whoosh-abc.wav"
+            whoosh.write_bytes(b"RIFF")
+            manifest = tmp / "manifest.json"
+            manifest.write_text(json.dumps({"files": [{"file": "crisp/whoosh-abc.wav", "pack": "crisp", "kind": "whoosh"}]}))
+            self.assertEqual(library_sfx("P-1", "sfx_whoosh", pack="crisp", manifest=manifest, sfx_dir=sfx_dir), whoosh)
+            self.assertIsNone(library_sfx("P-1", "sfx_pop", pack="crisp", manifest=manifest, sfx_dir=sfx_dir))
+            music_dir = tmp / "music"
+            (music_dir / "curious").mkdir(parents=True)
+            track = music_dir / "curious" / "bright.mp3"
+            track.write_bytes(b"ID3")
+            (music_dir / "other.mp3").write_bytes(b"ID3")
+            with mock.patch.dict(os.environ, {"MUSIC_DIR": str(music_dir)}):
+                self.assertEqual(library_track("P-1", mood="curious"), track)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")

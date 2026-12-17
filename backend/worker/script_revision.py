@@ -23,14 +23,34 @@ SCHEMA = {
 }
 
 
+LOCAL_MAX_FACTS = 22  # keeps local 4B prompt safely inside llama.cpp's shared 8192-token context
+
+
 def hook_limit(style, profile):
     """Words that fit in 3 seconds at the style's speaking rate."""
     return min(style["pacing"]["words_per_minute"] * 3 // 60, profile["max_hook_words"])
 
 
-def messages(sheet, persona, style, profile, target_words, lessons=(), feedback=""):
-    facts = "\n".join(f"[{i}] {f}" for i, f in enumerate(sheet["facts"], 1))
-    system = "You write accurate, engaging narration for short educational videos."
+def select_facts(facts, max_facts=None, second_count=0):
+    """Pick up to max_facts highest-signal lines while preserving original 1-based line numbers for citations."""
+    indexed = list(enumerate(facts, 1))
+    if not max_facts or len(indexed) <= max_facts:
+        return indexed
+    # Keep the first 5 lead sentences and up to 4 second-source lines, then fill with the richest concrete lines.
+    lead = indexed[:5]
+    tail_start = max(5, len(indexed) - second_count) if second_count else len(indexed)
+    second = indexed[tail_start:][:4]
+    kept_ids = {i for i, _ in lead + second}
+    rest = [x for x in indexed if x[0] not in kept_ids]
+    score = lambda item: (len(NUM.findall(item[1])) * 3 + sum(1 for w in item[1].split()[1:] if w[:1].isupper()), -item[0])
+    chosen = sorted(rest, key=score, reverse=True)[: max(0, max_facts - len(kept_ids))]
+    return sorted(lead + chosen + second, key=lambda x: x[0])
+
+
+def messages(sheet, persona, style, profile, target_words, lessons=(), feedback="", *, max_facts=None, angle_hint="", audience=()):
+    chosen = select_facts(sheet["facts"], max_facts=max_facts, second_count=int(sheet.get("second_count") or 0))
+    facts = "\n".join(f"[{i}] {f}" for i, f in chosen)
+    system = "You write gripping, accurate edutainment narration for short videos that both entertain and teach one clear concept."
     if persona:
         system += f" Your voice: {persona['style']}."
     prompt = (
@@ -38,18 +58,22 @@ def messages(sheet, persona, style, profile, target_words, lessons=(), feedback=
         f"Write narration for a 60-second vertical video in the \"{style['name']}\" style ({style['pacing']['tempo']} tempo).\n"
         f"Length: the five parts together must be {profile['min_words']} to {profile['max_words']} words, aim for {target_words}.\n"
         "Reply with JSON holding these parts, in spoken order:\n"
-        f"- hook: one sentence of at most {hook_limit(style, profile)} words, heard in the first 3 seconds\n"
-        "- turn: reverse what the viewer now expects\n"
-        "- problem: what stood in the way or went wrong\n"
-        "- solution: how it was solved, answered or resolved, only as far as the fact sheet says\n"
-        "- close: end with one clear closing line\n"
+        f"- hook: one sentence of at most {hook_limit(style, profile)} words, heard in the first 3 seconds, opening a concrete curiosity gap or surprise\n"
+        "- turn: flip what the viewer expects or add a mid-story twist that creates real stakes\n"
+        "- problem: what went wrong, stood in the way, or puzzled people\n"
+        "- solution: explain the actual mechanism, cause, or resolution clearly so the viewer genuinely learns how or why it happened, only from the fact sheet\n"
+        "- close: one sharp closing takeaway that ties back to the hook\n"
         "- claims: one entry for every factual statement in the five parts. \"claim\" is copied word for word from your "
-        "narration, \"fact\" is the number of the fact-sheet line that supports it.\n"
+        "narration, \"fact\" is the bracketed number of the fact-sheet line that supports it.\n"
         "Rules: use ONLY facts from the fact sheet. Never add a number, date or name that is not in it. "
         f"Include at least {profile['min_specificity']} concrete names or numbers per 100 words. "
-        "Plain spoken English, no headings, labels, emojis or stage directions. "
+        "Plain spoken English (avoid clunky unit abbreviations when a plain word works), no headings, labels, emojis or stage directions. "
         "Tell the story itself: never describe the video or what the viewer will learn. "
         "Never use em dashes or en dashes.")
+    if angle_hint:
+        prompt += f"\nThis channel's point of view: {angle_hint}"
+    if audience:
+        prompt += "".join(f"\n{x}" for x in audience)
     if lessons:
         prompt += "\nLessons from the reviewer (apply them):\n" + "\n".join(f"- {g}" for g in lessons)
     return [{"role": "system", "content": system}, {"role": "user", "content": prompt + feedback}]
@@ -102,14 +126,18 @@ HINTS = {
 
 
 def generate(conn, sheet, persona, style_id, cfg, profile, target_words, *, role="writer", attempts=3,
-             lessons=(), similarity=lambda text: 0, production_id=None):
+             lessons=(), similarity=lambda text: 0, production_id=None, angle_hint="", audience=()):
     style = style_registry.load(style_id)
     limit = hook_limit(style, profile)
+    max_facts = LOCAL_MAX_FACTS if role == "writer" else None
     feedback, log = "", []
     for attempt in range(attempts):
-        reply, usage = llm.complete(conn, role, messages(sheet, persona, style, profile, target_words, lessons, feedback),
-                                    max_tokens=1600, production_id=production_id, task="script_revision",
-                                    temperature=persona.get("temperature") if persona else None, schema=SCHEMA)
+        reply, usage = llm.complete(
+            conn, role,
+            messages(sheet, persona, style, profile, target_words, lessons, feedback,
+                     max_facts=max_facts, angle_hint=angle_hint, audience=audience),
+            max_tokens=1400 if role == "writer" else 1600, production_id=production_id, task="script_revision",
+            temperature=persona.get("temperature") if persona else None, schema=SCHEMA)
         script, parts, claims, extra = parse(reply, sheet, limit)
         _, checks, stray = script_qa(script, sheet, cfg, similarity(script), profile)
         checks.update(extra)

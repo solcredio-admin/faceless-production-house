@@ -11,30 +11,119 @@ from production import db, latest, save_artifact, set_status
 
 MODELS = "/models"
 
+ABBREV_END = re.compile(r"(?:^|\s)(?:(?:[A-Za-z]\.)+|(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|Inc|Ltd|No)\.)[\"')\u201d]*$")
+
+# Spoken-English expansions for units and symbols that Kokoro TTS reads awkwardly (e.g. "173.02 AU", "US$10").
+# Used both before TTS synthesis and when expanding script words for Whisper alignment so sync stays exact.
+_COMPOUND_UNITS = [
+    (re.compile(r"\bUS\$\s*(\d+(?:[.,]\d+)?)\s*(thousand|million|billion|trillion)\b", re.I), r"\1 \2 US dollars"),
+    (re.compile(r"\bUS\$\s*(\d+(?:[.,]\d+)?)\b"), r"\1 US dollars"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*km/h\b"), r"\1 kilometers per hour"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*km/s\b"), r"\1 kilometers per second"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*m/s\b"), r"\1 meters per second"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*mph\b", re.I), r"\1 miles per hour"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*kWh\b"), r"\1 kilowatt hours"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*AU\b"), r"\1 astronomical units"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*km\b"), r"\1 kilometers"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*cm\b"), r"\1 centimeters"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*mm\b"), r"\1 millimeters"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*kg\b"), r"\1 kilograms"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*°C\b"), r"\1 degrees Celsius"),
+    (re.compile(r"\b(\d+(?:[.,]\d+)?)\s*°F\b"), r"\1 degrees Fahrenheit"),
+]
+_TOKEN_UNITS = {
+    "au": "astronomical units", "km/h": "kilometers per hour", "km/s": "kilometers per second",
+    "m/s": "meters per second", "mph": "miles per hour", "kwh": "kilowatt hours",
+    "km": "kilometers", "cm": "centimeters", "mm": "millimeters", "kg": "kilograms",
+}
+_ERA_UNITS = {"BC": "B C", "BCE": "B C E", "AD": "A D", "CE": "C E"}
+
+
+def split_sentences(text):
+    """Split text into sentences without breaking abbreviations or initials like 'John J. Ray III' or 'Dr. Price'."""
+    raw = re.split(r"(?<=[.!?])\s+|(?<=[.!?][\"'\u201d)])\s+", text.strip())
+    out = []
+    for part in raw:
+        part = part.strip()
+        if not part:
+            continue
+        if out and ABBREV_END.search(out[-1]):
+            out[-1] = f"{out[-1]} {part}"
+        else:
+            out.append(part)
+    return out
+
+
+def spoken_text(text):
+    """Rewrite print units/abbreviations into natural spoken English for TTS without altering display scripts."""
+    out = text
+    for pat, repl in _COMPOUND_UNITS:
+        out = pat.sub(repl, out)
+    out = re.sub(r"\b(BCE|BC|CE|AD)\b", lambda m: _ERA_UNITS[m.group(1)], out)
+    return out
+
+
+def _spoken_subtokens(word, prev_word=""):
+    """Map one display script word to the spoken sub-tokens Whisper is expected to hear."""
+    bare = re.sub(r"^[\"'\u2018\u201c(]+|[,.;:!?\"'\u2019\u201d)]+$", "", word)
+    prev_has_num = bool(re.search(r"\d$", re.sub(r"[,.;:!?]+$", "", prev_word)))
+    if bare in _ERA_UNITS:
+        return _ERA_UNITS[bare].split()
+    if prev_has_num and bare.lower() in _TOKEN_UNITS:
+        return _TOKEN_UNITS[bare.lower()].split()
+    if re.fullmatch(r"US\$\d+(?:[.,]\d+)?", bare):
+        return [bare[3:], "US", "dollars"]
+    return [part for part in re.split(r"[\u2014\u2013\-]+", word) if _key(part)]
+
+
+def tts_segments(script_text, turns, voice_profile):
+    """Build [(sentence, voice_id, pause_after_s)] supporting both single-voice and 2-voice dialogue channels. Pure."""
+    primary = voice_profile.get("voice", "am_michael")
+    partner = voice_profile.get("partner_voice") or primary
+    out = []
+    if turns:
+        for turn in turns:
+            v = partner if turn.get("speaker") == "B" else primary
+            sents = split_sentences(turn.get("text", ""))
+            for idx, sent in enumerate(sents):
+                if sent.strip():
+                    pause = 0.18 if idx == len(sents) - 1 else 0.12
+                    out.append((sent, v, pause))
+    else:
+        for sent in split_sentences(script_text):
+            if sent.strip():
+                out.append((sent, primary, 0.15))
+    return out
+
 
 def tts(payload):
     pid = payload["production_id"]
     from kokoro_onnx import Kokoro
     with db() as c:
-        path, _ = latest(c, pid, "script")
+        path, smeta = latest(c, pid, "script")
         voice, speed = c.execute("SELECT ch.voice_profile, p.voice_speed FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
         voice = {**voice, "speed": float(speed or voice.get("speed", 1.0))}  # per-production speed arm
         k = Kokoro(f"{MODELS}/kokoro-v1.0.onnx", f"{MODELS}/voices-v1.0.bin")
         # One sentence at a time: Kokoro silently truncates long inputs (it dropped a whole closing line once).
         parts, sr = [], 24000
-        for sent in re.split(r"(?<=[.!?])\s+", path.read_text().strip()):
-            if sent.strip():
-                audio, sr = k.create(sent, voice=voice.get("voice", "am_michael"), speed=float(voice.get("speed", 1.0)), lang="en-us")
-                parts += [audio, np.zeros(int(0.15 * sr), dtype=audio.dtype)]  # short pause between sentences (owner: opening felt slow)
+        turns = (smeta or {}).get("turns") or []
+        segs = tts_segments(path.read_text(), turns, voice)
+        voices_used = []
+        for sent, vid, pause_s in segs:
+            audio, sr = k.create(spoken_text(sent), voice=vid, speed=float(voice.get("speed", 1.0)), lang="en-us")
+            parts += [audio, np.zeros(int(pause_s * sr), dtype=audio.dtype)]
+            if vid not in voices_used:
+                voices_used.append(vid)
         samples = np.concatenate(parts[:-1])
         peak = float(np.max(np.abs(samples))) or 1.0
         samples = samples / peak * 0.89  # -1 dBFS peak; loudness (LUFS) normalization happens in the Phase 5 mix
         import io
         buf = io.BytesIO(); sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
         dur = len(samples) / sr
-        save_artifact(c, pid, "narration", "audio/narration-v{v}.wav", buf.getvalue(), {"duration_s": round(dur, 2), "voice": voice, "sample_rate": sr})
+        save_artifact(c, pid, "narration", "audio/narration-v{v}.wav", buf.getvalue(),
+                      {"duration_s": round(dur, 2), "voice": voice, "voices_used": voices_used, "sample_rate": sr})
         set_status(c, pid, "subtitles", {"duration_s": round(dur, 1)})
-        return {"production_id": pid, "duration_s": round(dur, 1), "voice": voice.get("voice")}
+        return {"production_id": pid, "duration_s": round(dur, 1), "voice": voice.get("voice"), "voices_used": voices_used}
 
 
 def tokens(text):
@@ -57,10 +146,11 @@ def join_numbers(asr_words):
 
 
 def align(script_words, asr_words, audio_end=None):
-    """Display words keep their punctuation; matching uses sub-tokens split on dashes ("eclipses—long")."""
+    """Display words keep their punctuation; matching expands dashes and spoken units so ASR aligns cleanly."""
     owner, subs = [], []
     for i, w in enumerate(script_words):
-        for part in re.split(r"[\u2014\u2013\-]+", w):
+        prev = script_words[i - 1] if i > 0 else ""
+        for part in _spoken_subtokens(w, prev):
             if _key(part):
                 owner.append(i); subs.append(part)
     timed = _align_tokens(subs, asr_words, audio_end)
@@ -105,9 +195,15 @@ def _align_tokens(script_words, asr_words, audio_end=None):
 
 
 def match_ratio(script_words, asr_words):
-    subs = [_key(p) for w in script_words for p in re.split(r"[\u2014\u2013\-]+", w) if _key(p)]
-    m = difflib.SequenceMatcher(None, subs, [_key(w) for w, _, _ in asr_words], autojunk=False)
-    return round(sum(b.size for b in m.get_matching_blocks()) / max(len(subs), 1), 3)
+    raw_subs = [_key(p) for w in script_words for p in re.split(r"[\u2014\u2013\-]+", w) if _key(p)]
+    exp_subs = [_key(p) for i, w in enumerate(script_words)
+                for p in _spoken_subtokens(w, script_words[i - 1] if i > 0 else "") if _key(p)]
+    asr_keys = [_key(w) for w, _, _ in asr_words]
+    best = 0.0
+    for subs in (raw_subs, exp_subs):
+        m = difflib.SequenceMatcher(None, subs, asr_keys, autojunk=False)
+        best = max(best, sum(b.size for b in m.get_matching_blocks()) / max(len(subs), 1))
+    return round(best, 3)
 
 
 def hold(cs, audio_end, min_s=0.8):

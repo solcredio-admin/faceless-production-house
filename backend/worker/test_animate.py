@@ -49,6 +49,21 @@ class Build(unittest.TestCase):
         self.assertIn("Callout", styles)
         self.assertNotIn("Counter", styles)  # 37 comes 1.3 s after the callout: one graphic at a time
 
+    def test_vox_ass_includes_editorial_card_and_presenter_timeline(self):
+        from animate import ass
+        import presenter
+        ev = [("Callout", 1.0, 2.5, "NASA"), ("Counter", 3.0, 4.0, "47%")]
+        out = ass(ev, BRAND, 1080, 1920)
+        self.assertIn("Style: VoxCard,", out)
+        self.assertIn("Dialogue: 0,", out)
+        self.assertIsNotNone(presenter.sprite_dir("CH01"))
+        self.assertIsNotNone(presenter.sprite_dir("CH99"))  # falls back to CH03
+        tl = presenter.timeline([{"s": 0.2, "e": 0.9}], 4.0)
+        states = {s for s, _ in tl}
+        self.assertIn("talk_mid", states)
+        self.assertIn("blink", states)
+        self.assertIn("idle", states)
+
 
 if __name__ == "__main__":
     unittest.main()

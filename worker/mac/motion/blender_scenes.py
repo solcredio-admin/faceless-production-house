@@ -12,12 +12,17 @@ from mathutils import Euler, Matrix, Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import characters
 import looks
 
 job = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 plan = job["plan"]
 FPS, PAL = plan["fps"], plan["palette"]
-LOOK = plan.get("look", "3d")  # 3d: lit sets; flat: cut-outs; blocks: bold vox graphics; marker: stick figure
+LOOK = plan.get("look", "3d")  # 3d / dialogue: lit 3D + talking-head duo; flat: cut-outs; blocks: bold vox; marker: stick figure
+SETTING = plan.get("setting", "cozy_room")
+CHARACTER_PRESET = plan.get("character_preset", "default")
+SPEECH_SPANS = plan.get("speech_spans") or []
+HAS_DIALOGUE = LOOK == "dialogue" or CHARACTER_PRESET == "agy_antigravity" or any(sc.get("speaker") in ("A", "B", "both") for sc in plan["scenes"])
 TAU = math.tau
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -37,15 +42,15 @@ def mix(a, b, f):
 MATS = {}
 
 
-def material(color, glow=0.0):
-    key = (color, glow)
+def material(color, glow=0.0, roughness=0.45):
+    key = (color, glow, round(roughness, 2))
     if key not in MATS:
         m = bpy.data.materials.new("m")
         if not m.node_tree:
             m.use_nodes = True
         shader = m.node_tree.nodes["Principled BSDF"]
         shader.inputs["Base Color"].default_value = linear(color)
-        shader.inputs["Roughness"].default_value = 0.45
+        shader.inputs["Roughness"].default_value = roughness
         if glow:
             shader.inputs["Emission Color"].default_value = linear(color)
             shader.inputs["Emission Strength"].default_value = glow
@@ -64,6 +69,7 @@ def mesh_for(kind):
     if kind not in MESHES:
         ops = {"cube": lambda: bpy.ops.mesh.primitive_cube_add(size=1),
                "ball": lambda: bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5, segments=48, ring_count=24),
+               "faceted": lambda: bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.5),
                "cylinder": lambda: bpy.ops.mesh.primitive_cylinder_add(radius=0.5, depth=1, vertices=48),
                "cone": lambda: bpy.ops.mesh.primitive_cone_add(radius1=0.5, depth=1, vertices=32),
                "ring": lambda: bpy.ops.mesh.primitive_torus_add(major_radius=0.5, minor_radius=0.025, major_segments=72)}
@@ -135,6 +141,15 @@ def motion(o):
 
 
 ROLES = {"text": TEXT, "accent": ACCENT, "secondary": SECOND}
+IS_LIT_3D = LOOK in ("3d", "dialogue")
+stage_moves = []
+pose_duo = None
+if IS_LIT_3D and HAS_DIALOGUE:
+    stage_group = bpy.data.collections.new("stage_duo")
+    scene.collection.children.link(stage_group)
+    stage_moves, _ = characters.build_stage(stage_group, SETTING, PAL, mesh_for, material, mix)
+    pose_duo = characters.build_duo(stage_group, SETTING, PAL, mesh_for, material, mix, character_preset=CHARACTER_PRESET)
+
 sets = []
 for i, sc in enumerate(plan["scenes"]):
     s = Set(f"s{i}")
@@ -142,7 +157,7 @@ for i, sc in enumerate(plan["scenes"]):
     if LOOK == "marker":
         looks.marker(s, sc["objects"], motion, lambda o: material(color(o)), material(TEXT), material(SECOND))
     else:
-        if sc["floor"]:
+        if sc["floor"] and not (IS_LIT_3D and HAS_DIALOGUE):
             s.add("cylinder", GROUND, (0, 0, -0.2), (60, 60, 0.4))
         for o in sc["objects"]:
             s.add(MESH[o["shape"]], color(o), o["at"], o["size"], [math.radians(a) for a in o["turn"]],
@@ -155,10 +170,22 @@ world = bpy.data.worlds.new("w")
 scene.world = world
 if not world.node_tree:
     world.use_nodes = True
-world.node_tree.nodes["Background"].inputs["Color"].default_value = linear(BG)
-for name, energy, angle, color in (("key", 3.0, (0.75, 0.25, 0.5), "#fff4e6"), ("fill", 1.1, (1.2, -0.5, -0.9), "#cfe4ff")):
+bg_color = "#e6eaf0" if (IS_LIT_3D and HAS_DIALOGUE and SETTING == "clean_studio") else BG
+world.node_tree.nodes["Background"].inputs["Color"].default_value = linear(bg_color)
+if IS_LIT_3D and HAS_DIALOGUE and SETTING == "clean_studio":
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.42
+    sun_rig = (("key", 1.35, (0.72, 0.30, 0.45), "#fffaf2"), ("fill", 0.52, (1.15, -0.45, -0.85), "#dce8ff"),
+               ("rim", 0.85, (2.25, 0.15, 0.3), "#ffffff"))
+elif IS_LIT_3D and HAS_DIALOGUE:
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.55
+    sun_rig = (("key", 1.65, (0.72, 0.25, 0.55), "#ffecd2"), ("fill", 0.85, (1.2, -0.5, -0.9), "#a8ccff"),
+               ("rim", 1.05, (2.3, -0.1, 0.25), "#ffd8a8"))
+else:
+    sun_rig = (("key", 3.0, (0.75, 0.25, 0.5), "#fff4e6"), ("fill", 1.1, (1.2, -0.5, -0.9), "#cfe4ff"),
+               ("rim", 0.85, (2.2, 0.1, 0.4), "#dbeafe"))
+for name, energy, angle, color in sun_rig:
     sun = bpy.data.lights.new(name, "SUN")
-    sun.energy, sun.color, sun.angle = energy, linear(color)[:3], 0.2
+    sun.energy, sun.color, sun.angle = energy, linear(color)[:3], 0.28
     obj = bpy.data.objects.new(name, sun)
     obj.rotation_euler = angle
     scene.collection.objects.link(obj)
@@ -171,6 +198,8 @@ scene.camera = cam
 
 def aim(move, u):
     """Every shot drifts, so nothing sits still; the style's camera move decides how."""
+    cam.data.dof.use_dof = False
+    cam.data.lens = 40
     yaw, dist, height = -0.12 + 0.24 * u, 19.0, 7.0
     if move == "orbit":
         yaw = -0.5 + u
@@ -180,7 +209,7 @@ def aim(move, u):
         dist = 16 + 5 * u
     elif move in ("pan-left", "pan-right"):
         yaw = (0.3 - 0.6 * u) * (1 if move == "pan-left" else -1)
-    if LOOK != "3d":
+    if not IS_LIT_3D:
         slide = {"pan-left": 0.8, "pan-right": -0.8}.get(move, 0.0) * (0.5 - u)
         cam.data.ortho_scale = 19.2 * (1 - 0.07 * u)  # always drifting: a still frame fails the freeze check
         if LOOK == "marker":
@@ -195,9 +224,9 @@ def aim(move, u):
 
 
 r = scene.render
-if LOOK == "3d":
+if IS_LIT_3D:
     r.engine = "BLENDER_EEVEE"
-    scene.eevee.taa_render_samples = job["samples"]
+    scene.eevee.taa_render_samples = max(job["samples"], 8) if HAS_DIALOGUE else job["samples"]
 else:  # flat colour, straight-on: no lights, no perspective
     r.engine = "BLENDER_WORKBENCH"
     shading = scene.display.shading
@@ -226,6 +255,12 @@ for n in range(1, count + 1):
     t = time_s - sc["start"]
     u = min(max(t / max(sc["end"] - sc["start"], 0.1), 0), 1)
     sets[i].pose(t, u)
-    aim(sc["camera"], u)
+    if pose_duo is not None:
+        for obj, fn in stage_moves:
+            fn(obj, t, u, time_s)
+        pose_duo(t, u, time_s, sc.get("speaker", "both"), sc.get("emotion", "explaining"), SPEECH_SPANS)
+        characters.aim_dialogue(cam, sc.get("shot", "two_shot"), u)
+    else:
+        aim(sc["camera"], u)
     r.filepath = str(Path(job["frames_dir"]) / f"{n:05d}.jpg")
     bpy.ops.render.render(write_still=True)

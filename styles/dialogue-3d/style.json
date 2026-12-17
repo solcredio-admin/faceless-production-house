@@ -1,0 +1,45 @@
+{
+  "id": "dialogue-3d",
+  "name": "3D talking-head dialogue studio",
+  "pacing": {
+    "tempo": "medium",
+    "words_per_minute": 165
+  },
+  "shot_length_s": {
+    "min": 2,
+    "max": 6
+  },
+  "palette": {
+    "bg": "#151426",
+    "text": "#f8fafc",
+    "accent": "#f97316",
+    "secondary": "#38bdf8"
+  },
+  "fonts": {
+    "display": "Anton",
+    "body": "DejaVu Sans"
+  },
+  "transitions": [
+    "cut",
+    "zoom"
+  ],
+  "camera_moves": ["push-in", "orbit"],
+  "text_animations": [
+    "pop-in",
+    "tracked-label"
+  ],
+  "vfx": [
+    "depth-of-field",
+    "soft-glow"
+  ],
+  "look": "dialogue",
+  "sfx_pack": "deep-whooshes",
+  "voiceover": {
+    "engine": "kokoro",
+    "voice": "am_adam",
+    "speed": 1.0
+  },
+  "aspect_ratio": "9:16",
+  "render_engine": "eevee",
+  "motion": "motion/scene.py"
+}

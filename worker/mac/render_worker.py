@@ -189,9 +189,9 @@ def storyboard_job(api, job_id):
                                                             {"role": "user", "content": ask["prompt"]}], schema=ask["schema"])
         beat.check()
         api.json("POST", f"/remote/jobs/{job_id}/storyboard",
-                 {"worker": cfg["name"], "reply": reply, "model": "claude-opus-5-5",
+                 {"worker": cfg["name"], "reply": reply, "model": usage.get("model") or "claude-opus-5-5",
                   **{k: usage.get(k, 0) for k in ("input_tokens", "output_tokens", "seconds")}})
-        log.info("job %s storyboard accepted", job_id)
+        log.info("job %s storyboard accepted via %s (%s)", job_id, usage.get("provider", "cli"), usage.get("model", ""))
         return True
     except Exception as e:
         log.exception("storyboard job %s failed", job_id)
@@ -232,9 +232,10 @@ def run_job(api, job):
             beat.check()
             backdrop = None
             if inputs.get("visuals") == "blender":  # full 3D scenes instead of stock footage
-                usage = scene_design.design(inputs)  # shortcut: this Claude call is not in ai_usage, send it with the output to count it
+                usage = scene_design.design(inputs)  # shortcut: this CLI call is not in ai_usage, send it with the output to count it
                 (work / "design.json").write_text(json.dumps(inputs["motion_plan"]["scenes"]))
-                log.info("job %s scenes designed in %s s: %s", job_id, usage["seconds"], " | ".join(s["shows"] for s in inputs["motion_plan"]["scenes"]))
+                log.info("job %s scenes designed via %s (%s) in %s s: %s", job_id, usage.get("provider", "cli"),
+                         usage.get("model", ""), usage["seconds"], " | ".join(s["shows"] for s in inputs["motion_plan"]["scenes"]))
                 beat.check()
                 backdrop = render_backdrop(inputs["motion_plan"], work / "backdrop")
                 beat.check()

@@ -43,13 +43,29 @@ On the brief's scale all four land in **55–69, "research further"**. Desk rese
 
 Personal productivity systems, cybersecurity awareness (could merge with CH01), geography and maps, psychology explained, true engineering failures (CH03 sub-format), economic history (CH02/CH04 crossover). They enter the niche database with the same scoring once real API data exists.
 
-## New lines under consideration (2026-12-15, not scored yet)
+## Current channel portfolio & strategic alignment (2026-12-17)
 
-These are formats more than niches, and they are scored in Phase 10 once trend data exists. Details and order are in [ROADMAP.md](ROADMAP.md).
+All four core hypotheses are active alongside a 5th channel (`CH05`, human behaviour / psychology) and a 6th flagship dialogue channel (`CH06`, **Ask Agy: AI & The Mind**, seeded via migration `0037_channel_agy_ai.sql`). Each channel has a distinct visual style (`styles/`), narrator voice(s) (Kokoro), and editorial angle (`channels.strategy.angle`):
 
-- **Clip channels** (own long-form, permitted podcasts, open-license talks, permitted live streams): cheap per video and fast to test, but rights and reused-content policy are the main risk. Demand signal: views of the source, comment timestamps, chat spikes.
-- **Kids learning** (alphabet, phonics, how to read, nursery rhymes, counting): huge and evergreen demand, curriculum-driven so easy to produce, but made-for-kids videos earn little ad revenue and carry the strictest policy. Revenue must come from volume and owned products.
+| Channel | Focus | Default visual style | Narrator voice(s) | Editorial angle (POV) |
+|---|---|---|---|---|
+| **CH01** | Applied AI & technology | `blender-3d` | `am_adam` | What this changes for someone who builds or uses the tool |
+| **CH02** | Business & financial education | `flat-2d` | `bm_george` | Who paid, who earned, and the decision that caused it |
+| **CH03** | Science & engineering | `stick-figure` | `am_michael` | Make scale and forces physical by comparing them with everyday things |
+| **CH04** | History & documentaries | `vox-explainer` | `bm_lewis` | The moment it could have gone differently |
+| **CH05** | Human behaviour / psychology | `vox-explainer` | `af_heart` | Where people notice this in their own behaviour |
+| **CH06** | **Ask Agy: AI & The Mind** (AI news, leading tool features & human psychology) | `dialogue-3d` (locked, `agy_antigravity` in `cozy_room`) | `am_michael` (Host) + `bf_emma` (Agy) | Host asks Agy to unpack a fresh AI tool or breakthrough — how it genuinely helps, plus the quiet psychological catch (automation bias, dependency, unease) |
+
+## Alignment with V2 Vision & Mission (2026-12-17)
+
+- **Vision:** Produce quality videos with the right trending formula, fully automated.
+- **Mission:** Create quality content that is not just entertaining, but genuinely educational.
+
+All six channels fit the educational + entertaining mission directly. Rather than splitting engineering effort into third-party podcast clipping, live-stream clips, or kids nursery rhymes (now moved to deferred tracks in [ROADMAP.md](ROADMAP.md)), expansion follows **formula-proven edutainment**:
+1. Score topics and reusable **Trending Formulas** (Hook × Narrative Arc × Pacing × Visual Style × Packaging) via the Phase 9 Trend Radar & Outlier Extractor.
+2. Pilot automated **16:9 long-form educational explainers + own-content Shorts funnels** (Phase 12) on the highest-RPM, highest-evergreen channels first (**CH03 Science & Engineering** and **CH04 History & Documentaries**), using **CH02 / CH05** as fast-feedback Shorts & formula labs.
+3. Expand into new educational sub-niches (geography & maps, engineering failures, economic history, cybersecurity awareness) only after the core formula engine and multimodal QA (Phases 9–11) prove consistent retention lift.
 
 ## Decision needed
 
-Approve which channels launch first. Recommended: **CH03 + CH04, with CH02 third** once QA disclaimers exist.
+Confirm which 2–3 channels serve as the primary pilot cohort for Phases 9–12 (recommended: **CH03 + CH04** for long-form edutainment + **CH02 or CH05** for rapid formula testing).

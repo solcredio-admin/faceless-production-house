@@ -127,17 +127,69 @@ def build(words, scenes, scene_bounds, brand, style):
     return ev
 
 
+def _vox_card(W, y0, bw, bh, accent_bgr, start, end):
+    """Vox-style editorial paper-cutout backing card + left accent stripe drawn as ASS vector shapes."""
+    x0 = (W - bw) // 2
+    r = 18
+    stripe_w = 18
+    # Dark editorial card with soft alpha (&H24 = ~86% opaque)
+    bg = (
+        f"{{\\p1\\fad(120,180)\\c&H221A16&\\alpha&H24&}}"
+        f"m {x0 + r} {y0} l {x0 + bw - r} {y0} b {x0 + bw} {y0} {x0 + bw} {y0} {x0 + bw} {y0 + r} "
+        f"l {x0 + bw} {y0 + bh - r} b {x0 + bw} {y0 + bh} {x0 + bw} {y0 + bh} {x0 + bw - r} {y0 + bh} "
+        f"l {x0 + r} {y0 + bh} b {x0} {y0 + bh} {x0} {y0 + bh} {x0} {y0 + bh - r} "
+        f"l {x0} {y0 + r} b {x0} {y0} {x0} {y0} {x0 + r} {y0}{{\\p0}}"
+    )
+    # Bold Vox left accent bar
+    bar = (
+        f"{{\\p1\\fad(120,180)\\c{accent_bgr}\\alpha&H00&}}"
+        f"m {x0} {y0 + r} l {x0 + stripe_w} {y0 + r} l {x0 + stripe_w} {y0 + bh - r} "
+        f"l {x0} {y0 + bh - r}{{\\p0}}"
+    )
+    return [
+        f"Dialogue: 0,{t(start)},{t(end)},VoxCard,,0,0,0,,{{\\pos(0,0)}}{bg}",
+        f"Dialogue: 0,{t(start)},{t(end)},VoxCard,,0,0,0,,{{\\pos(0,0)}}{bar}",
+    ]
+
+
 def ass(events, brand, W, H):
     acc, txt = bgr(brand["accent"]), bgr(brand["text"])
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 2\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
             "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            f"Style: VoxCard,DejaVu Sans,10,&H24221A16,&H24221A16,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
             f"Style: Hook,Anton,140,{txt},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,5,80,80,0,1\n"
-            f"Style: Callout,Anton,104,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,1,0,1,6,4,8,80,80,300,1\n"
-            f"Style: Counter,Anton,190,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,8,5,8,80,80,260,1\n\n"
+            f"Style: Callout,Anton,100,{txt},{acc},&H00000000,&H78000000,0,0,0,0,100,100,2,0,1,5,3,8,80,80,295,1\n"
+            f"Style: Counter,Anton,176,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,7,4,8,80,80,255,1\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-    pos = {"Hook": r"{\pos(540,760)}"}
-    return head + "\n".join(f"Dialogue: 1,{t(s)},{t(e)},{st},,0,0,0,,{pos.get(st, '')}{x}" for st, s, e, x in events) + "\n"
+    pos = {"Hook": r"{\pos(540,700)}"}
+    lines = []
+    # Subtle Vox top editorial accent rule framing the upper safe zone
+    total_end = max((e for _, _, e, _ in events), default=0.0)
+    if total_end > 0:
+        margin_x = int(W * 0.08)
+        rule_y = int(H * 0.068)
+        rule_w = W - 2 * margin_x
+        rule = f"{{\\p1\\c{acc}\\alpha&H45&}}m {margin_x} {rule_y} l {margin_x + rule_w} {rule_y} l {margin_x + rule_w} {rule_y + 7} l {margin_x} {rule_y + 7}{{\\p0}}"
+        lines.append(f"Dialogue: 0,{t(0)},{t(total_end + 1.0)},VoxCard,,0,0,0,,{{\\pos(0,0)}}{rule}")
+    # Group contiguous Counter steps under one steady Vox card so the card doesn't flicker between ticks
+    counter_runs = []
+    for st, s, e, x in events:
+        if st == "Counter":
+            if counter_runs and s <= counter_runs[-1][1] + 0.15:
+                counter_runs[-1] = (counter_runs[-1][0], max(counter_runs[-1][1], e), max(counter_runs[-1][2], len(re.sub(r"\{[^}]*\}", "", x))))
+            else:
+                counter_runs.append((s, e, len(re.sub(r"\{[^}]*\}", "", x))))
+    for cs, ce, clen in counter_runs:
+        bw = min(W - 140, max(360, clen * 98 + 140))
+        lines += _vox_card(W, 240, bw, 220, acc, cs, ce)
+    for st, s, e, x in events:
+        if st == "Callout":
+            plain = re.sub(r"\{[^}]*\}", "", x)
+            bw = min(W - 140, max(380, len(plain) * 56 + 130))
+            lines += _vox_card(W, 280, bw, 146, acc, s, e)
+        lines.append(f"Dialogue: 1,{t(s)},{t(e)},{st},,0,0,0,,{pos.get(st, '')}{x}")
+    return head + "\n".join(lines) + "\n"
 
 
 def animate(payload):

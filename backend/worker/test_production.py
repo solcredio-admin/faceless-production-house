@@ -12,6 +12,13 @@ class Clean(unittest.TestCase):
     def test_no_em_or_en_dashes(self):
         self.assertEqual(clean_script("It was fast\u2014really fast \u2013 and cheap."), "It was fast, really fast, and cheap.")
 
+    def test_sentence_splitter_keeps_initials_and_titles_together(self):
+        from production import sentences
+        got = sentences("The current CEO of FTX is John J. Ray III, who recovers funds. Dr. Price scanned all 82 fragments in 1971.")
+        self.assertEqual(len(got), 2)
+        self.assertIn("John J. Ray III", got[0])
+        self.assertIn("Dr. Price", got[1])
+
 
 class QA(unittest.TestCase):
     def test_untraceable_number_fails(self):
@@ -46,6 +53,45 @@ class Specificity(unittest.TestCase):
         self.assertEqual(target, 15)
         self.assertEqual(profile["max_hook_words"], 8)
         self.assertEqual(profile["min_specificity"], 4)
+
+
+class DialogueAndDirectNews(unittest.TestCase):
+    def test_parse_dialogue_and_validation(self):
+        from production import dialogue_ok, parse_dialogue
+        raw = (
+            "HOST: Agy, why did Claude just get computer use?\n"
+            "AGY: Because the model can now see your screen and click buttons on its own.\n"
+            "AGY: That saves hours of boring clicks every day.\n"
+            "HOST: Sounds helpful, so what is the catch?\n"
+            "AGY: Automation bias kicks in fast\u2014people stop checking the screen.\n"
+        )
+        full, turns = parse_dialogue(raw, partner_name="Agy")
+        self.assertEqual([t["speaker"] for t in turns], ["A", "B", "A", "B"])
+        self.assertEqual([t["name"] for t in turns], ["Host", "Agy", "Host", "Agy"])
+        self.assertNotIn("HOST:", full)
+        self.assertNotIn("AGY:", full)
+        self.assertNotIn("\u2014", turns[-1]["text"])
+        self.assertIn("saves hours", turns[1]["text"])
+        self.assertTrue(dialogue_ok(turns, partner_name="Agy"))
+        self.assertFalse(dialogue_ok(turns[:2], partner_name="Agy"))
+
+    def test_direct_news_fact_sheet_uses_summary_without_wikipedia(self):
+        from unittest.mock import patch
+        import production
+        bd = {
+            "direct_news": True,
+            "news_url": "https://example.invalid/blocked-host",
+            "news_summary": (
+                "OpenAI released a new autonomous agent mode that browses and books tasks in 12 seconds. "
+                "The tool reads live pages and executes multi-step workflows automatically. "
+                "Psychologists warn automation bias rises when users stop auditing delegated clicks."
+            ),
+            "published_at": "2026-12-17",
+        }
+        with patch.object(production, "wiki", return_value={"query": {"pages": []}}):
+            sheet = production.fact_sheet("Autonomous AI agents ship", None, bd=bd)
+        self.assertIn("12 seconds", sheet["facts"][0])
+        self.assertIn("12", sheet["numbers"])
 
 
 if __name__ == "__main__":

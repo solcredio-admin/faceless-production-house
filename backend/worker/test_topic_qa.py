@@ -27,6 +27,9 @@ class TopicQA(unittest.TestCase):
     def test_news_item_needs_two_sources(self):
         self.assertFalse(check("New probe launched", bd(source="rss"), 1, RULES)[0])
         self.assertTrue(check("New probe launched", bd(source="rss"), 2, RULES)[0])
+        direct = {**bd(source="rss"), "direct_news": True,
+                  "news_summary": "A leading AI tool shipped autonomous browser memory today, cutting workflow time in half while triggering new research on automation bias."}
+        self.assertTrue(check("New AI memory feature", direct, 1, RULES)[0])
 
     def test_list_articles_are_not_explainable(self):
         ok, st, reasons, _ = check("List of building and structure collapses", bd(), 1, RULES)
