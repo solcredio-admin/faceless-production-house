@@ -69,6 +69,12 @@ class Failover(unittest.TestCase):
             _, u2 = claude_cli.complete(None, "claude", MSGS, schema=SCHEMA)
         self.assertEqual({u1["provider"], u2["provider"]}, {"claude-code-cli", "agy-cli"})
 
+    def test_kill_switch_blocks_cli_calls(self):
+        with mock.patch.dict(os.environ, {"CLI_KILL_SWITCH": "1"}), mock.patch("claude_cli.subprocess.run") as run:
+            with self.assertRaises(RuntimeError):
+                claude_cli.complete(None, "claude", MSGS, schema=SCHEMA)
+        self.assertEqual(run.call_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

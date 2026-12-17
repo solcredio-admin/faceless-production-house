@@ -192,6 +192,12 @@ def mac_renders(c):
     return not row or row[0] == "true"
 
 
+def cli_subs_on(c):
+    """Global kill switch for Claude & Agy CLI subscriptions (settings.cli_subs). On until switched off."""
+    row = c.execute("SELECT value->>'enabled' FROM settings WHERE key='cli_subs'").fetchone()
+    return not row or row[0] == "true"
+
+
 # sent back by a reviewer (or `fph revise`): such a Blender video is never redone with stock footage, it waits for the Mac
 REVISED = ("(EXISTS (SELECT 1 FROM feedback f WHERE f.production_id=p.id AND f.decision='revise') "
            "OR EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_id=p.id AND e.action='revision'))")
@@ -201,7 +207,7 @@ def release_from_mac(c):
     """The Mac is an add-on: while it is switched off or away, Blender work waiting for it goes back to the assets stage
     and is redone here with stock footage. Revisions are not: they stay queued for the Mac.
     A job the Mac is still running is left alone until the reaper frees it."""
-    if mac_renders(c) and (FALLBACK_MIN <= 0 or c.execute(
+    if mac_renders(c) and cli_subs_on(c) and (FALLBACK_MIN <= 0 or c.execute(
             "SELECT EXISTS (SELECT 1 FROM workers WHERE 'render' = ANY(string_to_array(kind, '+')) AND host<>%s "
             "AND heartbeat_at > now() - make_interval(secs => %s))", (HOST, FALLBACK_MIN * 60)).fetchone()[0]):
         return []
@@ -559,7 +565,7 @@ def health():
     return {"ok": True, "kinds": KINDS}
 
 
-app.include_router(remote.router(pool, auth, claim, finish, set_worker, mac_renders))
+app.include_router(remote.router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on))
 
 
 class MacRender(BaseModel):
@@ -592,6 +598,25 @@ def set_mac_render(b: MacRender):
                       "WHERE status='running' AND worker IN (SELECT name FROM workers WHERE host<>%s)", (HOST,))
             c.execute("UPDATE workers SET state='idle', current_job=NULL, heartbeat_at='epoch' WHERE host<>%s AND kind<>'archive'", (HOST,))
         return mac_state(c)
+
+
+@app.get("/cli-subs", dependencies=[Depends(auth)])
+def get_cli_subs():
+    with pool.connection() as c:
+        return {"enabled": cli_subs_on(c)}
+
+
+@app.post("/cli-subs", dependencies=[Depends(auth)])
+def set_cli_subs(b: MacRender):
+    with pool.connection() as c:
+        c.execute("INSERT INTO settings (key, value) VALUES ('cli_subs', %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, "
+                  "updated_at=now()", (Jsonb({"enabled": b.enabled}),))
+        curated.event(c, b.actor, "settings", "cli_subs", "cli_subs_on" if b.enabled else "cli_subs_off")
+        if not b.enabled:
+            c.execute("UPDATE jobs SET status='queued', worker=NULL, attempts=greatest(attempts-1, 0), run_after=now() "
+                      "WHERE status='running' AND worker IN (SELECT name FROM workers WHERE host<>%s)", (HOST,))
+            c.execute("UPDATE workers SET state='idle', current_job=NULL, heartbeat_at='epoch' WHERE host<>%s AND kind<>'archive'", (HOST,))
+        return {"enabled": cli_subs_on(c)}
 app.include_router(curated_api.router(pool, auth))
 app.include_router(styles_api.router(pool, auth, lambda j: create_job(j), lambda **k: JobIn(**k)))
 app.include_router(trends_api.router(pool, auth, lambda j: create_job(j), lambda **k: JobIn(**k)))

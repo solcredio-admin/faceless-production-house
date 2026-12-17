@@ -185,6 +185,8 @@ def storyboard_job(api, job_id):
     beat.start()
     try:
         ask = api.json("GET", f"/remote/jobs/{job_id}/inputs?" + urllib.parse.urlencode({"worker": cfg["name"]}))
+        if not ask.get("cli_subs", True) or claude_cli.is_killed():
+            raise RuntimeError("CLI subscription kill switch is active")
         reply, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": ask["system"]},
                                                             {"role": "user", "content": ask["prompt"]}], schema=ask["schema"])
         beat.check()
@@ -232,6 +234,8 @@ def run_job(api, job):
             beat.check()
             backdrop = None
             if inputs.get("visuals") == "blender":  # full 3D scenes instead of stock footage
+                if not inputs.get("cli_subs", True) or claude_cli.is_killed():
+                    raise RuntimeError("CLI subscription kill switch is active")
                 usage = scene_design.design(inputs)  # shortcut: this CLI call is not in ai_usage, send it with the output to count it
                 (work / "design.json").write_text(json.dumps(inputs["motion_plan"]["scenes"]))
                 log.info("job %s scenes designed via %s (%s) in %s s: %s", job_id, usage.get("provider", "cli"),

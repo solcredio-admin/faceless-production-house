@@ -11,12 +11,15 @@ import style_from_reference as sfr
 
 
 class _FakeConn:
-    def __init__(self, cfg):
+    def __init__(self, cfg, cli_subs_enabled=True):
         self.cfg = cfg
+        self.cli_subs_enabled = cli_subs_enabled
         self.calls = []
 
     def execute(self, sql, params=()):
         self.calls.append((sql, params))
+        if "key='cli_subs'" in sql:
+            return mock.MagicMock(fetchone=lambda: ("true" if self.cli_subs_enabled else "false",))
         if "FROM settings" in sql:
             return mock.MagicMock(fetchone=lambda: (self.cfg,))
         return mock.MagicMock()
@@ -56,6 +59,15 @@ class Phase115Tests(unittest.TestCase):
             text2, u2 = llm.complete(conn, "writer", [{"role": "user", "content": "hi"}], task="script_revision")
         self.assertEqual(text2, "ok-local")
         self.assertEqual(u2["provider"], "http://llm:8080/v1")
+
+        # 3) Global kill switch OFF (settings.cli_subs = false) -> skips CLI bridge completely and goes straight to local LLM
+        conn_off = _FakeConn(cfg, cli_subs_enabled=False)
+        with mock.patch.dict(os.environ, {"CLI_BRIDGE_URL": "http://10.251.30.1:8765"}), \
+             mock.patch("llm.urllib.request.urlopen", return_value=_Resp({"choices": [{"message": {"content": "ok-killed"}}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}})) as opener:
+            text3, u3 = llm.complete(conn_off, "writer", [{"role": "user", "content": "hi"}], task="script_revision")
+        self.assertEqual(text3, "ok-killed")
+        self.assertEqual(u3["provider"], "http://llm:8080/v1")
+        self.assertEqual(opener.call_count, 1)  # never called CLI bridge at all
 
     def test_style_from_reference_video_md_and_llm_fallback(self):
         a = {

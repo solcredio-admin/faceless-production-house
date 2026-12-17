@@ -81,6 +81,17 @@ def _anthropic(cfg, messages, schema):
 CLI_TASKS = {"script_revision", "storyboard_edit", "style_draft", "motion_2d"}
 
 
+def cli_subs_enabled(conn):
+    """Global kill switch in settings.cli_subs (default True). False stops all Claude/Agy CLI usage."""
+    if os.environ.get("CLI_KILL_SWITCH", "").strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    try:
+        row = conn.execute("SELECT value->>'enabled' FROM settings WHERE key='cli_subs'").fetchone()
+        return row is None or row[0] != "false"
+    except Exception:
+        return True
+
+
 def complete(conn, role, messages, max_tokens=600, production_id=None, task=None, temperature=None, schema=None, prefer_cli=None):
     cfg = conn.execute("SELECT value->%s FROM settings WHERE key='llm'", (role,)).fetchone()[0]
     if not cfg:
@@ -88,7 +99,7 @@ def complete(conn, role, messages, max_tokens=600, production_id=None, task=None
     t0 = time.time()
     model_used = cfg["model"]
     want_cli = (prefer_cli if prefer_cli is not None else (task in CLI_TASKS or cfg.get("provider") == "cli_bridge"))
-    use_cli = bool(want_cli and (os.environ.get("CLI_BRIDGE_URL") or "").strip())
+    use_cli = bool(want_cli and (os.environ.get("CLI_BRIDGE_URL") or "").strip() and cli_subs_enabled(conn))
     if use_cli:
         try:
             text, tin, tout, provider, model_used = _cli_bridge(messages, schema, timeout_s=cfg.get("timeout_s", 600))

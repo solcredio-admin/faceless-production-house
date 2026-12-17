@@ -142,12 +142,21 @@ def _run_agy(system, prompt, schema, timeout=600):
 RUNNERS = {"claude": _run_claude, "agy": _run_agy}
 
 
+def is_killed():
+    """Local hard kill switch via env (`CLI_KILL_SWITCH=1`) or marker file (`~/.fphouse-cli-off`)."""
+    if os.environ.get("CLI_KILL_SWITCH", "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    return (Path.home() / ".fphouse-cli-off").exists()
+
+
 def complete(conn, role, messages, schema=None, **kw):
     """Same signature shape as llm.complete: (conn, role, messages, schema=...) -> (json text, usage).
 
-    Tries providers in LLM_CLI_ORDER (default claude -> agy). When one hits a subscription limit, it enters
+    Tries providers in LLM_CLI_ORDER (default roundrobin). When one hits a subscription limit, it enters
     a temporary cooldown and subsequent calls go straight to the healthy backup subscription.
     """
+    if is_killed():
+        raise RuntimeError("CLI subscription kill switch is active (Claude/Agy disabled)")
     system = messages[0]["content"] if messages and messages[0].get("role") == "system" else ""
     body_msgs = messages[1:] if system else messages
     prompt = "\n\n".join(m["content"] for m in body_msgs)

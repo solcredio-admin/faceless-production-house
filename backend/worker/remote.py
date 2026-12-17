@@ -79,7 +79,7 @@ def render_inputs(c, pid):
             "music": file_ref(c, pid, "music") if cfg.get("music", True) else None, "sfx": cues, "motion_plan": plan}
 
 
-def router(pool, auth, claim, finish, set_worker, mac_renders):
+def router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on=lambda c: True):
     api = APIRouter(prefix="/remote", dependencies=[Depends(auth)])
 
     def owned(c, job_id, worker):
@@ -94,26 +94,28 @@ def router(pool, auth, claim, finish, set_worker, mac_renders):
     def claim_job(w: Worker):
         with pool.connection() as c:
             on = mac_renders(c)
-        if not on:
-            return {"job": None, "off": True}  # switched off in the dashboard: nothing, and not listed as a worker
+            subs = cli_subs_on(c)
+        if not on or not subs:
+            return {"job": None, "off": True, "cli_subs": subs}  # switched off in the dashboard: nothing, and not listed as a worker
         kinds = [k for k in w.kinds if k in ("render", "curated_storyboard")]
         if not kinds:
             raise HTTPException(422, "no kind this API hands out")
         job = claim(w.worker, "+".join(kinds), w.host)
-        return {"job": job}
+        return {"job": job, "cli_subs": subs}
 
     @api.get("/jobs/{job_id}/inputs")
     def inputs(job_id: int, worker: str):
         with pool.connection() as c:
             job = owned(c, job_id, worker)
             pid = job["payload"]["production_id"]
+            subs = cli_subs_on(c)
             try:
                 if job["kind"] == "curated_storyboard":
                     previous = c.execute("SELECT error FROM jobs WHERE id=%s", (job_id,)).fetchone()[0]
-                    return curated_stages.storyboard_request(c, pid, previous)
+                    return {**curated_stages.storyboard_request(c, pid, previous), "cli_subs": subs}
                 if c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "video":
-                    return curated_stages.render_inputs(c, pid)
-                return render_inputs(c, pid)
+                    return {**curated_stages.render_inputs(c, pid), "cli_subs": subs}
+                return {**render_inputs(c, pid), "cli_subs": subs}
             except (RuntimeError, ValueError, KeyError) as e:
                 raise HTTPException(422, f"{type(e).__name__}: {e}")
 

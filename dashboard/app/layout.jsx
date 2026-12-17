@@ -3,6 +3,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { currentUser, isPublicHost } from "../lib/session";
 import MacToggle from "./MacToggle";
+import CliSubsToggle from "./CliSubsToggle";
 import NavLink from "./NavLink";
 import SignOut from "./SignOut";
 import Logo from "./Logo";
@@ -63,6 +64,7 @@ export default async function RootLayout({ children }) {
           )}
           <Link href={admin ? "/" : "/review"} className="mark" aria-label="Faceless Production House, home"><Logo /></Link>
           <nav className="corner right" aria-label="Account">
+            {admin && <span className="top-mac"><CliSubsToggle /></span>}
             {admin && <span className="top-mac"><MacToggle /></span>}
             {user && (
               <UserMenu name={user.username}>
