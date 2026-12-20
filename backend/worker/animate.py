@@ -43,18 +43,18 @@ def wrap_lines(words, max_chars=HOOK_LINE_CHARS):
     return out
 
 
-def hook_events(words, end, accent, style):
+def hook_events(words, end, accent, style, max_chars=HOOK_LINE_CHARS):
     """words: [(w, s, e)] of the first sentence. One event per spoken word; text grows, newest word pops. Pure."""
     ev = []
     texts = [clean(x.upper()) for x, _, _ in words]
-    lines = wrap_lines(texts)
+    lines = wrap_lines(texts, max_chars)
     for k, (w, s, _) in enumerate(words):
         until = words[k + 1][1] if k + 1 < len(words) else end
         out = ""
         for i in range(k + 1):
             x = texts[i]
-            if len(x) > HOOK_LINE_CHARS:  # a single very long word: squeeze it to fit
-                x = r"{\fscx%d}" % int(100 * HOOK_LINE_CHARS / len(x)) + x + r"{\fscx100}"
+            if len(x) > max_chars:  # a single very long word: squeeze it to fit
+                x = r"{\fscx%d}" % int(100 * max_chars / len(x)) + x + r"{\fscx100}"
             if i == k:
                 pop = r"{\fscx135\fscy135\t(0,140,\fscx100\fscy100)}" if style == "pop" else r"{\alpha&HFF&\t(0,120,\alpha&H00&)}"
                 x = pop + x
@@ -93,12 +93,37 @@ def edit_cues(sc):
                   [(c["at_s"], None, c["text"]) for c in m["callouts"] + m["word_pops"]], key=lambda x: x[0])
 
 
-def build(words, scenes, scene_bounds, brand, style):
-    """Pure: returns ASS event tuples (style, start, end, text)."""
+CARD_S = 2.2
+
+
+def cards(board, bounds):
+    """Text blocks that are written, not spoken, as [(start, end, [(word, start, end)])]: an episode's chapter titles and
+    the hook card of a Short cut from an episode. Pure. bounds: scene_times of the board."""
+    if board.get("hook_card"):
+        found = [(0.0, min(3.0, bounds[-1][1]), board["hook_card"])]
+    else:
+        firsts = {}
+        for sc, (start, _) in zip(board["scenes"], bounds):
+            firsts.setdefault(sc.get("chapter"), start)
+        found = [(round(firsts[n] + 0.05, 3), round(firsts[n] + 0.05 + CARD_S, 3), ch["title"])
+                 for n, ch in enumerate(board.get("chapters") or []) if n and n in firsts]  # the cold open shows its spoken hook
+    return [(a, b, [(w, round(a + 0.08 * i, 3), b) for i, w in enumerate(text.split())]) for a, b, text in found]
+
+
+def under_card(at, shown):
+    """A count-up or callout (up to 2.2 s) starting here would run into a card."""
+    return any(a - 2.2 < at < b for a, b, _ in shown)
+
+
+def build(words, scenes, scene_bounds, brand, style, shown=(), opening=True, W=1080):
+    """Pure: returns ASS event tuples (style, start, end, text). shown: cards(); opening: draw the spoken hook."""
     first_end = next((i for i, (w, _, _) in enumerate(words) if re.search(r"[.!?]$", w)), min(len(words) - 1, 12))
     hook = words[:first_end + 1]
-    ev = hook_events(hook, min(scene_bounds[0][1], hook[-1][2] + 0.8), brand["accent"], style)  # clear before captions start
+    chars = HOOK_LINE_CHARS * W // 1080
+    ev = hook_events(hook, min(scene_bounds[0][1], hook[-1][2] + 0.8), brand["accent"], style, chars) if opening else []  # clear before captions start
     hook_end = max((e for _, _, e, _ in ev), default=0.0)
+    for _, end, card in shown:
+        ev += hook_events(card, end, brand["accent"], style, chars)
     k, used_until = 0, 0.0
     for sc, (a, b) in zip(scenes, scene_bounds):
         n = len(sc["narration"].split())
@@ -113,7 +138,7 @@ def build(words, scenes, scene_bounds, brand, style):
             found = [(s, number_value(w), w) for w, s, e in sw
                      if number_value(w) or (w.lower().strip(".,;:!?'’s") in keys and len(w) > 3)]
         for s, num, w in found:
-            if s < used_until:
+            if s < used_until or under_card(s, shown):
                 continue  # one graphic at a time
             if num:
                 ev += counter_events(*num, s)
@@ -121,7 +146,7 @@ def build(words, scenes, scene_bounds, brand, style):
             else:
                 txt = clean(w.strip(".,;:!?").upper())
                 anim = (r"{\fad(120,220)\fscx60\fscy60\t(0,160,\fscx112\fscy112)\t(160,300,\fscx100\fscy100)}" if style == "pop"
-                        else r"{\fad(150,250)\move(540,240,540,300,0,250)}")
+                        else r"{\fad(150,250)\move(%d,240,%d,300,0,250)}" % (W // 2, W // 2))
                 ev.append(("Callout", s, min(s + 1.6, b), anim + txt))
                 used_until = s + 1.8
     return ev
@@ -162,7 +187,7 @@ def ass(events, brand, W, H):
             f"Style: Callout,Anton,100,{txt},{acc},&H00000000,&H78000000,0,0,0,0,100,100,2,0,1,5,3,8,80,80,295,1\n"
             f"Style: Counter,Anton,176,{acc},{acc},&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,7,4,8,80,80,255,1\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-    pos = {"Hook": r"{\pos(540,700)}"}
+    pos = {"Hook": r"{\pos(%d,%d)}" % (W // 2, int(H * 0.365))}
     lines = []
     # Subtle Vox top editorial accent rule framing the upper safe zone
     total_end = max((e for _, _, e, _ in events), default=0.0)
@@ -194,16 +219,18 @@ def ass(events, brand, W, H):
 
 def animate(payload):
     pid = payload["production_id"]
-    from render import scene_times
+    from render import frame, scene_times
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
         words = [(w["w"], w["s"], w["e"]) for w in json.loads(latest(c, pid, "words")[0].read_text())]
         _, nmeta = latest(c, pid, "narration")
-        strat = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        strat, fmt = c.execute("SELECT ch.strategy, p.format FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        cfg = frame(cfg, fmt)
         style = strat.get("animation_style", "pop")
         bounds = scene_times(board["scenes"], [{"s": s} for _, s, _ in words], float(nmeta["duration_s"]))
-        events = build(words, board["scenes"], bounds, strat["brand"], style)
+        events = build(words, board["scenes"], bounds, strat["brand"], style, cards(board, bounds),
+                       opening=not board.get("hook_card"), W=cfg["width"])
         save_artifact(c, pid, "motion", "assets/motion-v{v}.ass", ass(events, strat["brand"], cfg["width"], cfg["height"]),
                       {"events": len(events), "style": style,
                        "counters": sum(1 for e in events if e[0] == "Counter"), "callouts": sum(1 for e in events if e[0] == "Callout")})

@@ -60,7 +60,7 @@ def stroke(s, points, colour, start, dur, width=0.09, flat=None):
     return obj
 
 
-def marker(s, objects, motion, material_of, ink, ground):
+def marker(s, objects, motion, material_of, ink, ground, wide=False):
     step = min(1.6 / len(objects), 0.22)
     for i, o in enumerate(objects):
         points = outline(o["shape"], o["size"], o["turn"])
@@ -71,20 +71,21 @@ def marker(s, objects, motion, material_of, ink, ground):
         if move := motion(dict(o, turn=[0, 0, 0])):
             s.moves.append((line, move, Vector(o["at"]), Vector((1, 1, 1)), Vector((0, 0, 0))))
     # the presenter: stands bottom left, below the captions, and points up at the drawing
+    dx, dz = (-3.6, 6.9) if wide else (0, 0)   # 16:9 shows less height and more width
     parts = [circle(-3.4, -6.7, 0.45), [(-3.4, -7.15), (-3.4, -8.0), (-3.9, -8.65)], [(-3.4, -8.0), (-2.9, -8.65)],
              [(-3.4, -7.45), (-4.1, -7.9)]]
-    figure = [stroke(s, p, "text", i * 0.08, 0.2, 0.11, lambda _: ink) for i, p in enumerate(parts)]
+    figure = [stroke(s, [(x + dx, z + dz) for x, z in p], "text", i * 0.08, 0.2, 0.11, lambda _: ink) for i, p in enumerate(parts)]
     figure.append(stroke(s, [(0, 0), (0.85, 0.6)], "text", 0.3, 0.2, 0.11, lambda _: ink))
     arm = figure[-1]
-    arm.location = (-3.4, 0, -7.45)
+    arm.location = (-3.4 + dx, 0, -7.45 + dz)
 
     def wave(o, t, u, at, size, turn):
         o.rotation_euler = (0, -0.18 * math.sin(t * 3.2), 0)
     s.moves.append((arm, wave, arm.location.copy(), arm.scale.copy(), arm.rotation_euler.copy()))
-    stroke(s, [(-4.9, -8.7), (4.9, -8.7)], "secondary", 0.0, 0.5, flat=lambda _: ground)
+    stroke(s, [(-9.4 if wide else -4.9, -8.7 + dz), (9.4 if wide else 4.9, -8.7 + dz)], "secondary", 0.0, 0.5, flat=lambda _: ground)
 
 
 def dots(add):
-    for x in range(-6, 7):
+    for x in range(-11, 12):   # wide enough for 16:9
         for z in range(-5, 8):
             add((x * 0.95, 16, z * 1.3))

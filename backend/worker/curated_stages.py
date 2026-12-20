@@ -525,7 +525,6 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
     graph.append(f"[{video}]ass=subs.ass{fonts},format=yuv420p[vout]")
     cues = sfx_cues(inputs)
     if cues:  # the speaker as recorded, then licensed CC0 SFX from manifest (with synth fallback)
-        import shutil
         import sound
         base = 1 + len(inputs["broll"]) + (1 if overlay else 0)
         sfx_files = {}

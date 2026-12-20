@@ -24,6 +24,8 @@ CHARACTER_PRESET = plan.get("character_preset", "default")
 SPEECH_SPANS = plan.get("speech_spans") or []
 HAS_DIALOGUE = False  # 3D talking-head duo disabled for all next videos
 TAU = math.tau
+WIDE = plan["width"] > plan["height"]
+NEAR = 0.56 if WIDE else 1.0  # 16:9 shows the same height with far more width, so the camera comes closer
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -155,7 +157,7 @@ for i, sc in enumerate(plan["scenes"]):
     s = Set(f"s{i}")
     color = lambda o: ROLES.get(o["color"], o["color"])
     if LOOK == "marker":
-        looks.marker(s, sc["objects"], motion, lambda o: material(color(o)), material(TEXT), material(SECOND))
+        looks.marker(s, sc["objects"], motion, lambda o: material(color(o)), material(TEXT), material(SECOND), WIDE)
     else:
         if sc["floor"] and not (IS_LIT_3D and HAS_DIALOGUE):
             s.add("cylinder", GROUND, (0, 0, -0.2), (60, 60, 0.4))
@@ -211,14 +213,15 @@ def aim(move, u):
         yaw = (0.3 - 0.6 * u) * (1 if move == "pan-left" else -1)
     if not IS_LIT_3D:
         slide = {"pan-left": 0.8, "pan-right": -0.8}.get(move, 0.0) * (0.5 - u)
-        cam.data.ortho_scale = 19.2 * (1 - 0.07 * u)  # always drifting: a still frame fails the freeze check
+        cam.data.ortho_scale = 19.2 * NEAR * (1 - 0.07 * u)  # always drifting: a still frame fails the freeze check
         if LOOK == "marker":
-            cam.location, cam.rotation_euler = (slide, -30, 0), (math.pi / 2, 0, 0)
+            cam.location, cam.rotation_euler = (slide, -30, 3.4 if WIDE else 0), (math.pi / 2, 0, 0)
         else:  # a slight look down, so floors read as ground
             cam.location = (slide, -30, 3.0 + 30 * math.tan(0.16))
             cam.rotation_euler = (math.pi / 2 - 0.16, 0, 0)
         return
     target = Vector((0, 0.5, 3.6))
+    dist, height = dist * NEAR, 3.6 + (height - 3.6) * NEAR
     cam.location = (dist * math.sin(yaw), -dist * math.cos(yaw), height)
     cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
 

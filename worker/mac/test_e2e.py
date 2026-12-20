@@ -88,7 +88,7 @@ class EndToEnd(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
 
-    def seed(self):
+    def seed(self, chapter_of=None):
         import psycopg
         from psycopg.types.json import Jsonb
         from production import save_artifact
@@ -112,12 +112,16 @@ class EndToEnd(unittest.TestCase):
             ffmpeg("-f", "lavfi", "-i", f"gradients=s=1280x720:c0=0x14284a:c1=0x2a5a8a:speed=0.1:seed={n}:d=5:r=30",
                    "-vf", "noise=alls=12:allf=t", "-pix_fmt", "yuv420p", src / f"scene{n}.mp4")
 
+        if chapter_of:  # an episode instead of a Short
+            for sc, n in zip(board["scenes"], chapter_of):
+                sc["chapter"] = n
+            board["chapters"] = [{"title": f"Part {n}", "question": "Why?", "model": "A lighthouse"} for n in range(max(chapter_of) + 1)]
         pid = "P-2026-12-0001"
         with psycopg.connect(self.db_url) as c:
             topic = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH03','Sample','sample') RETURNING id").fetchone()[0]
             # style pinned: the overlay check looks for vox-explainer's yellow accent
             c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, status, storage_path, style) "
-                      "VALUES (%s,'CH03',%s,'short-9x16','sample','rendering',%s,'vox-explainer')", (pid, topic, str(self.tmp / "vm-work" / pid)))
+                      "VALUES (%s,'CH03',%s,%s,'sample','rendering',%s,'vox-explainer')", (pid, topic, "long-16x9" if chapter_of else "short-9x16", str(self.tmp / "vm-work" / pid)))
 
             def save(kind, name, data, meta=None):
                 save_artifact(c, pid, kind, name, data, meta)
@@ -202,6 +206,35 @@ class EndToEnd(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as late:
             self.call("POST", f"/remote/jobs/{job_id}/heartbeat", {"worker": "e2e-mac"})
         self.assertEqual(late.exception.code, 409)
+
+    def test_episode_is_drawn_chapter_by_chapter_in_16_9(self):
+        pid = self.seed(chapter_of=(0, 1, 1))
+        self.call("POST", "/pipeline/feed")
+        nas, work = self.tmp / "nas" / "staging", self.tmp / "mac-work"
+        nas.mkdir(parents=True)
+        env = {**self.env, "WORKER_URL": self.url, "WORKER_TOKEN": TOKEN, "NAS_STAGING_DIR": str(nas), "WORK_DIR": str(work),
+               "WORKER_NAME": "e2e-mac", "STAGING_IS_LOCAL": "0", "RENDER_ENCODER": "libx264"}
+        run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=env, capture_output=True, text=True, timeout=1800)
+        self.assertEqual(run.returncode, 0, run.stderr[-3000:])
+        status, error = self.row("SELECT status, error FROM jobs WHERE kind='render'")
+        self.assertEqual(status, "done", f"{error}\n{run.stderr[-3000:]}")
+        mp4 = Path(self.row("SELECT path FROM artifacts WHERE production_id=%s AND kind='render'", pid)[0])
+        if os.environ.get("E2E_KEEP"):
+            shutil.copy(mp4, Path(os.environ["E2E_KEEP"]) / "e2e-episode.mp4")
+        self.assertFalse(list(work.glob("chapters/*")), "finished chapters are cleared after a verified upload")
+        probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(mp4)], capture_output=True, check=True).stdout)
+        video = next(x for x in probe["streams"] if x["codec_type"] == "video")
+        self.assertEqual((video["width"], video["height"]), (1920, 1080))
+        self.assertAlmostEqual(float(probe["format"]["duration"]), 20.0, delta=0.1)
+        ebur = ffmpeg("-nostats", "-i", mp4, "-af", "ebur128=peak=true", "-f", "null", "-").stderr.decode()
+        self.assertAlmostEqual(float(re.findall(r"I:\s+(-?[\d.]+) LUFS", ebur)[-1]), -14, delta=1.0)
+        for _ in range(240):
+            production = self.row("SELECT status FROM productions WHERE id=%s", pid)[0]
+            if production != "video_qa":
+                break
+            self.call("POST", "/pipeline/feed")
+            time.sleep(1)
+        self.assertEqual(production, "metadata", self.row("SELECT checks FROM qa_reports WHERE production_id=%s", pid))
 
 
 if __name__ == "__main__":

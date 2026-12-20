@@ -83,8 +83,8 @@ def schedule(payload):
     pid = payload["production_id"]
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='publishing'").fetchone()[0]
-        ch, status, strat, quota, publish_at = c.execute(
-            "SELECT p.channel_id, p.status, ch.strategy, ch.daily_quota, p.publish_at FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s",
+        ch, status, strat, quota, publish_at, fmt, source = c.execute(
+            "SELECT p.channel_id, p.status, ch.strategy, ch.daily_quota, p.publish_at, p.format, p.source FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s",
             (pid,)).fetchone()
         if status != "approved":
             return {"skipped": f"status is {status}"}
@@ -93,6 +93,8 @@ def schedule(payload):
             raise RuntimeError("approved status but no approval row: refusing to schedule")
         made = []
         for acc_id, platform in c.execute("SELECT id, platform FROM platform_accounts WHERE channel_id=%s AND enabled ORDER BY id", (ch,)).fetchall():
+            if fmt == "long-16x9" and source == "auto" and platform not in ("youtube", "dryrun"):
+                continue  # TikTok and Instagram get the episode's Shorts, not a 16:9 video
             if c.execute("SELECT 1 FROM publications WHERE production_id=%s AND platform_account_id=%s", (pid, acc_id)).fetchone():
                 continue
             taken = [r[0] for r in c.execute("SELECT scheduled_for FROM publications WHERE platform_account_id=%s AND status NOT IN ('failed','removed','blocked')", (acc_id,))]

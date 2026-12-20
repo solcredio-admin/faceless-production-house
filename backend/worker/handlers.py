@@ -58,6 +58,7 @@ def _lazy(module, fn, stage=None):
 
 
 REGISTRY = {"noop": noop, "sleep": sleep, "fail": fail, "research": research, "topic_qa": topic_qa,
+            "clips": _lazy("clips", "spawn"), "package_test": _lazy("packaging", "package_test"),
             "start_production": _lazy("production", "start_production"), "script": _lazy("production", "script"),
             "storyboard": _lazy("production", "storyboard", "storyboard"), "tts": _lazy("speech", "tts", "tts"), "subtitles": _lazy("speech", "subtitles", "subtitles"),
             "assets": _curated("assets", _lazy("render", "assets", "assets")), "render": _curated("render", _lazy("render", "render", "render")),

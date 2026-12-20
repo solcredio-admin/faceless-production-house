@@ -139,7 +139,7 @@ def effective_role(conn, cfg):
     cap = cfg.get("script_claude_daily_cap")
     if role == "claude" and cap is not None:
         used = conn.execute(
-            "SELECT count(*) FROM ai_usage WHERE task='script_revision' AND provider='claude' AND at > now() - interval '24 hours'"
+            "SELECT count(*) FROM ai_usage WHERE task IN ('script_revision','long_script') AND provider IN ('anthropic','claude') AND at > now() - interval '24 hours'"
         ).fetchone()[0]
         if int(used or 0) >= int(cap):
             return "writer"

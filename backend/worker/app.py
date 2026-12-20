@@ -7,6 +7,7 @@ after max_attempts. Heartbeats go to the workers table; a reaper requeues jobs w
 import hmac, json, logging, multiprocessing as mp, os, socket, threading, time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from psycopg.types.json import Jsonb
@@ -19,6 +20,7 @@ import styles_api
 import trends_api
 import curated_stages
 import handlers
+import longform
 import remote
 import stats
 from notifications import notify_review_decision, telegram
@@ -53,6 +55,9 @@ if "curated_storyboard" not in ENABLED:  # WORKER_KINDS may name ingest yet pred
 if "trend_radar" not in ENABLED:  # Phase 9: Trend Radar + Outlier Extractor share one lightweight runner
     KINDS["trend_radar+outlier_scan"] = 1
     ENABLED |= {"trend_radar", "outlier_scan"}
+if "clips" not in ENABLED:  # Phase 12: cut Shorts from episodes and test their thumbnails
+    KINDS["clips+package_test"] = 1
+    ENABLED |= {"clips", "package_test"}
 MIGRATIONS = Path(os.environ.get("MIGRATIONS_DIR", "/app/migrations"))
 NOTIFY_URL = os.environ.get("NOTIFY_WEBHOOK_URL")  # optional n8n webhook for dead jobs
 HEARTBEAT_S, LOST_AFTER_S, POLL_S = 10, 90, 2
@@ -327,7 +332,8 @@ STAGES += [
 
 STAGES += [
     ("schedule", "SELECT jsonb_build_object('production_id', p.id) FROM productions p WHERE p.status='approved' AND EXISTS ("
-                 "SELECT 1 FROM platform_accounts pa WHERE pa.channel_id=p.channel_id AND pa.enabled AND NOT EXISTS ("
+                 "SELECT 1 FROM platform_accounts pa WHERE pa.channel_id=p.channel_id AND pa.enabled "
+                 "AND (p.format<>'long-16x9' OR p.source<>'auto' OR pa.platform IN ('youtube','dryrun')) AND NOT EXISTS ("
                  "SELECT 1 FROM publications pu WHERE pu.production_id=p.id AND pu.platform_account_id=pa.id))"),
     ("publish", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='scheduled' AND scheduled_for <= now()"),
     ("verify", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='processing'"),
@@ -357,10 +363,35 @@ STAGES += [
                "AND NOT EXISTS (SELECT 1 FROM reports WHERE kind='weekly' AND period = to_char(now() AT TIME ZONE (o.value->>'timezone'), 'IYYY-\"W\"IW'))"),
 ]
 
+# Phase 12: episodes on topics whose Short did well, Shorts cut from them, thumbnail tests. All read settings.content.long.
+_EPISODE = ("FROM productions p JOIN publications pu ON pu.production_id=p.id JOIN platform_accounts pa ON pa.id=pu.platform_account_id, settings s "
+            "WHERE s.key='content' AND p.format='long-16x9' AND p.source='auto' AND pa.platform='youtube' AND pu.status='published' ")
+_CUT = "EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_id=p.id AND e.action='clips_cut' AND e.detail->>'wave'='%s') "
+STAGES += [
+    ("start_production", "SELECT jsonb_build_object('channel_id', ch.id, 'format', 'long-16x9') FROM channels ch, settings s WHERE s.key='content' "
+                         "AND ch.status='active' AND (s.value#>>'{long,enabled}')::boolean AND s.value#>'{long,channels}' ? ch.id "
+                         # one episode in the works at a time: it holds the Mac for hours
+                         "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='start_production' AND j.payload->>'format'='long-16x9' AND j.status IN ('queued','running')) "
+                         "AND NOT EXISTS (SELECT 1 FROM productions p WHERE p.format='long-16x9' AND p.source='auto' "
+                         "    AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review')) "
+                         "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.format='long-16x9' AND p.source='auto' AND p.status NOT IN ('failed','rejected') "
+                         "    AND p.created_at > now() - interval '7 days') < (s.value#>>'{long,per_week}')::int "
+                         f"AND EXISTS (SELECT 1 {longform.PROVEN} AND p.channel_id=ch.id AND ms.score >= (s.value#>>'{{long,min_topic_audience_score}}')::numeric) ORDER BY ch.id LIMIT 1"),
+    ("clips", "SELECT DISTINCT jsonb_build_object('production_id', p.id, 'wave', 1) " + _EPISODE + "AND (s.value#>>'{long,clips}')::boolean AND NOT " + _CUT % 1),
+    ("clips", "SELECT DISTINCT jsonb_build_object('production_id', p.id, 'wave', 2) " + _EPISODE + "AND (s.value#>>'{long,clips}')::boolean AND " + _CUT % 1 + "AND NOT " + _CUT % 2 +
+              "AND EXISTS (SELECT 1 FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket='7d' AND ms.metrics ? 'retention')"),
+    ("package_test", "SELECT jsonb_build_object('publication_id', pu.id) " + _EPISODE + "AND (s.value#>>'{long,package_test}')::boolean AND pu.detail->>'thumbnail'='set' "
+                     "AND NOT EXISTS (SELECT 1 FROM package_tests pt WHERE pt.publication_id=pu.id AND pt.outcome IS NOT NULL) "
+                     # a thumbnail the owner chose themselves stays
+                     "AND (SELECT a.meta ? 'archetype' FROM artifacts a WHERE a.production_id=p.id AND a.kind='thumbnail' ORDER BY a.version DESC LIMIT 1) "
+                     "AND (EXISTS (SELECT 1 FROM package_tests pt WHERE pt.publication_id=pu.id) OR pu.published_at > now() - interval '2 days') "
+                     "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='package_test' AND j.payload->>'publication_id'=pu.id::text AND j.created_at > now() - interval '20 hours')"),
+]
+
 # Deterministic checks give the same answer on retry; don't burn CPU repeating them.
 MAX_ATTEMPTS = {"style_reference": 1, "video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2, "trend_radar": 2, "outlier_scan": 2}
 
-PRIORITY = {"style_reference": 120, "watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "trend_radar": 145, "outlier_scan": 155, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
+PRIORITY = {"style_reference": 120, "watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "trend_radar": 145, "outlier_scan": 155, "package_test": 165, "clips": 95, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
 JOB_TIMEOUT_S = {"style_reference": 1800, "ingest": 2400, "render": 3600, "publish": 3600}   # a 10 minute upload takes longer than the 30 minute default allows
@@ -459,7 +490,7 @@ REVIVE_AFTER_H = 6
 
 def revive(c):
     c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND coalesce(finished_at, heartbeat_at, created_at) < now() - make_interval(hours => %s) "
-              "AND (kind IN ('analytics','bot_review','verify') OR (kind='publish' AND error LIKE 'NotConfigured%%' AND payload->>'publication_id' IN ("
+              "AND (kind IN ('analytics','bot_review','verify','clips','package_test') OR (kind='publish' AND error LIKE 'NotConfigured%%' AND payload->>'publication_id' IN ("
               "SELECT pu.id::text FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.platform='youtube')))", (REVIVE_AFTER_H,))
 
 
@@ -478,8 +509,11 @@ def feed_once():
                 busy = c.execute("SELECT 1 FROM jobs WHERE kind=%s AND payload=%s AND (status IN ('queued','running') "
                                  "OR (status='dead' AND (payload ? 'production_id' OR payload ? 'publication_id')))", (kind, Jsonb(payload))).fetchone()
                 if not busy:
+                    attempts, limit = MAX_ATTEMPTS.get(kind, 3), JOB_TIMEOUT_S.get(kind, 1800)
+                    if kind == "render" and c.execute("SELECT format='long-16x9' FROM productions WHERE id=%s", (payload["production_id"],)).fetchone()[0]:
+                        attempts, limit = 4, 6 * 3600   # finished chapters are kept, so each try goes on where the last one stopped
                     jid = c.execute("INSERT INTO jobs (kind, payload, priority, max_attempts, timeout_s) VALUES (%s,%s,%s,%s,%s) RETURNING id",
-                                    (kind, Jsonb(payload), PRIORITY.get(kind, 200), MAX_ATTEMPTS.get(kind, 3), JOB_TIMEOUT_S.get(kind, 1800))).fetchone()[0]
+                                    (kind, Jsonb(payload), PRIORITY.get(kind, 200), attempts, limit)).fetchone()[0]
                     event(c, "feeder", "job", jid, "create", {"kind": kind, "payload": payload})
                     queued.append((kind, payload))
     return queued
@@ -1296,11 +1330,17 @@ def production_detail(pid: str):
                            "WHERE production_id=%s ORDER BY created_at", (pid,)).fetchall()
         tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
         log = c.execute("SELECT at, actor, action FROM events WHERE entity='production' AND entity_id=%s ORDER BY id DESC LIMIT 40", (pid,)).fetchall()
+        choices = c.execute("SELECT DISTINCT ON (meta->>'archetype') path, meta->>'thumb_text', version FROM artifacts WHERE production_id=%s AND kind='thumbnail' "
+                            "AND meta ? 'archetype' AND meta->>'render_sha256'=(SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1) "
+                            "ORDER BY meta->>'archetype', version DESC", (pid, pid)).fetchall()
         credits = c.execute("SELECT a.provider, a.attribution, a.url, a.license FROM assets a JOIN production_assets pa ON pa.asset_id=a.id "
                             "WHERE pa.production_id=%s ORDER BY a.id", (pid,)).fetchall()
     sheet = json.loads(read("factsheet") or "{}")
     d.update({
         "video": a.get("render", {}).get("path"), "vtt": a.get("vtt", {}).get("path"), "thumbnail": a.get("thumbnail", {}).get("path"),
+        # every picture the thumbnail test may put live, the uploaded one first; none when the owner set their own
+        "thumbnail_tests": [{"path": rel(p), "text": t} for p, t, _ in sorted(choices, key=lambda r: -r[2])]
+                           if "archetype" in (a.get("thumbnail", {}).get("meta") or {}) else [],
         "script": a.get("script", {}).get("meta", {}).get("text"), "script_meta": {k: v for k, v in a.get("script", {}).get("meta", {}).items() if k != "text"},
         "metadata": json.loads(read("metadata") or "{}"), "facts": sheet.get("facts", []), "source_url": sheet.get("source_url"),
         "subtitles_qa": a.get("srt", {}).get("meta"), "narration": a.get("narration", {}).get("meta"),
@@ -1323,8 +1363,13 @@ def get_lessons(channel: str):
 
 
 @app.post("/productions", dependencies=[Depends(auth)], status_code=201)
-def start_production_now(topic_id: int):
-    """Start a production for a specific topic (manual override; the feeder does this for active channels)."""
+def start_production_now(topic_id: int, format: Literal["short-9x16", "long-16x9"] = "short-9x16"):
+    """Start a production for a specific topic (manual override; the feeder does this for active channels). long-16x9 makes an episode."""
+    if format == "long-16x9":
+        with pool.connection() as c:
+            if c.execute("SELECT 1 FROM productions WHERE topic_id=%s AND format=%s AND parent_id IS NULL AND status NOT IN ('rejected','failed')", (topic_id, format)).fetchone():
+                raise HTTPException(409, "this topic already has an episode")
+        return create_job(JobIn(kind="start_production", payload={"topic_id": topic_id, "format": format}))
     return create_job(JobIn(kind="start_production", payload={"topic_id": topic_id}, idempotency_key=f"start-topic-{topic_id}"))
 
 
@@ -1594,7 +1639,8 @@ def portfolio_view():
                         "review": dict(zip(["class", "reasons", "stats", "at"], review[ch])) if ch in review else None,
                         "audience": dict(zip(["videos_7d", "median_views_7d", "est_revenue_usd"], aud[ch])) if ch in aud else None})
         styles = style_scores(c)
-    return {"channels": out, "totals": totals, "styles": styles}
+        episodes = longform.scoreboard(c)
+    return {"channels": out, "totals": totals, "styles": styles, "episodes": episodes}
 
 
 def style_scores(c):

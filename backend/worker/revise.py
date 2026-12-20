@@ -51,7 +51,9 @@ def skip(stage, payload):
             return None
         runs = c.execute("SELECT count(*) FROM jobs WHERE kind=%s AND payload->>'production_id'=%s AND created_at >= %s",
                          (stage, pid, rev[0])).fetchone()[0]
-        status = c.execute("SELECT status FROM productions WHERE id=%s", (pid,)).fetchone()[0]
+        status, fmt = c.execute("SELECT status, format FROM productions WHERE id=%s", (pid,)).fetchone()
+        if stage == "metadata" and fmt == "long-16x9":
+            return None  # an episode's thumbnails are frames of the render and its chapter times follow the narration
         expected = {"storyboard": "storyboard", "tts": "tts", "subtitles": "subtitles", "assets": "assets",
                     "animate": "animating", "render": "rendering", "metadata": "metadata"}[stage]
         if runs > 1 or status != expected or rev[1].get("baseline", {}).get(stage) != input_hash(c, pid, stage):

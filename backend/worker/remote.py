@@ -41,8 +41,8 @@ def file_ref(c, pid, kind):
 
 def render_inputs(c, pid):
     """Everything a renderer needs. Music and SFX are made here, so both renderers mix the same files."""
-    cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
-    strategy = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+    strategy, fmt = c.execute("SELECT ch.strategy, p.format FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+    cfg = render.frame(c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0], fmt)
     board = json.loads(latest(c, pid, "storyboard")[0].read_text())
     words = json.loads(latest(c, pid, "words")[0].read_text())
     audio_s = float(latest(c, pid, "narration")[1]["duration_s"])
@@ -57,7 +57,10 @@ def render_inputs(c, pid):
     plan = build_plan(style_id, board, words, audio_s)
     accents = [x["start"] for x in plan["counters"]] + [x["start"] for x in plan["callouts"]]
     sfx_pack = style_registry.load(style_id).get("sfx_pack", "")
-    sound.prepare(c, pid, render.scene_times(board["scenes"], words, audio_s), cfg,
+    times = render.scene_times(board["scenes"], words, audio_s)
+    if spans := render.chapter_spans(board, times):  # an episode marks its chapters, not every one of its scenes
+        times, accents = [(s, e) for _, s, e in spans], []
+    sound.prepare(c, pid, times, cfg,
                   accent_times=accents, mood=board.get("music_mood") or strategy.get("music_mood", ""), sfx_pack=sfx_pack)
     cues = []
     if file_ref(c, pid, "sfx_cues"):  # [{"at_s": 1.5, "kind": "<artifact kind of the sound>", "gain_db": -6}]

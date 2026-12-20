@@ -17,10 +17,10 @@ plan = job["plan"]
 W, H, FPS = plan["width"], plan["height"], plan["fps"]
 LENS, SENSOR = 50.0, 36.0
 DIST = H / 100 * LENS / SENSOR  # 100 px = 1 Blender unit; the z=0 plane fills the frame exactly
-MAX_LINE_PX = 920
 MAX_HOOK_PX = 850  # block height, centred on y=760: clear of the top even during a push-in
 HOOK_PX, COUNTER_PX, CALLOUT_PX = 230, 440, 180  # matches the on-screen size of the ASS layer's Anton
 LAYOUT = plan.get("layout", {})  # a talking head moves the text off the speaker's face
+MAX_LINE_PX = LAYOUT.get("max_line_px", 920)
 HOOK_PX, COUNTER_PX = LAYOUT.get("hook_px", HOOK_PX), LAYOUT.get("counter_px", COUNTER_PX)
 MAX_HOOK_PX = LAYOUT.get("hook_max_px", MAX_HOOK_PX)
 HOOK_Y, COUNTER_Y, CALLOUT_Y = LAYOUT.get("hook_y", 760), LAYOUT.get("counter_y", 760), LAYOUT.get("callout_y", 560)

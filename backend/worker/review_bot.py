@@ -85,6 +85,8 @@ def approval_gate(qa_passed, technical_qa, subtitle_qa):
     if qa_passed is not True:
         return "Technical video QA is missing or failed."
     checks = technical_qa.get("checks") if isinstance(technical_qa, dict) else None
+    if isinstance(checks, dict) and "aspect_16_9" in checks:  # an episode is checked for its own shape
+        checks = {**checks, "aspect_9_16": checks["aspect_16_9"]}
     if not isinstance(checks, dict) or not REQUIRED_TECHNICAL_CHECKS.issubset(checks):
         return "Technical QA is missing required checks."
     if failed := [n for n in sorted(REQUIRED_TECHNICAL_CHECKS) if checks[n] is not True]:

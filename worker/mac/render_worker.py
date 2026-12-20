@@ -15,6 +15,7 @@ sys.path[:0] = [str(HERE / "motion"), str(HERE.parents[1] / "backend" / "worker"
 from render_motion import font_files, render as render_motion, render_backdrop
 from compose import ENCODERS, composite
 import claude_cli
+import chapters
 import scene_design
 import curated_stages
 
@@ -227,28 +228,38 @@ def run_job(api, job):
             beat.check()
             mp4 = curated_stages.compose(work, inputs, files, ENCODERS[cfg["encoder"]], FONTS, work / "motion" / "frames")
         else:
-            overlay = None
-            if needs_motion(inputs["motion_plan"]):
-                render_motion(inputs["motion_plan"], work / "motion")
-                overlay = work / "motion" / "frames"
-            beat.check()
-            backdrop = None
-            if inputs.get("visuals") == "blender":  # full 3D scenes instead of stock footage
-                if not inputs.get("cli_subs", True) or claude_cli.is_killed():
-                    raise RuntimeError("CLI subscription kill switch is active")
-                usage = scene_design.design(inputs)  # shortcut: this CLI call is not in ai_usage, send it with the output to count it
-                (work / "design.json").write_text(json.dumps(inputs["motion_plan"]["scenes"]))
-                log.info("job %s scenes designed via %s (%s) in %s s: %s", job_id, usage.get("provider", "cli"),
-                         usage.get("model", ""), usage["seconds"], " | ".join(s["shows"] for s in inputs["motion_plan"]["scenes"]))
+            def draw(part, folder):
+                """The text layer and, for Blender videos, the 3D scenes of a whole Short or of one chapter."""
+                overlay = backdrop = None
+                if needs_motion(part["motion_plan"]):
+                    render_motion(part["motion_plan"], folder / "motion")
+                    overlay = folder / "motion" / "frames"
                 beat.check()
-                backdrop = render_backdrop(inputs["motion_plan"], work / "backdrop")
-                beat.check()
-            mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"], backdrop)
+                if part.get("visuals") == "blender":  # full 3D scenes instead of stock footage
+                    if not inputs.get("cli_subs", True) or claude_cli.is_killed():
+                        raise RuntimeError("CLI subscription kill switch is active")
+                    usage = scene_design.design(part)  # shortcut: this CLI call is not in ai_usage, send it with the output to count it
+                    (folder / "design.json").write_text(json.dumps(part["motion_plan"]["scenes"]))
+                    log.info("job %s scenes designed via %s (%s) in %s s: %s", job_id, usage.get("provider", "cli"),
+                             usage.get("model", ""), usage["seconds"], " | ".join(s["shows"] for s in part["motion_plan"]["scenes"]))
+                    beat.check()
+                    backdrop = render_backdrop(part["motion_plan"], folder / "backdrop")
+                    beat.check()
+                return overlay, backdrop
+
+            if inputs["storyboard"].get("chapters"):
+                # shortcut: chapters of an episode that never finishes stay here (about 100 MB), delete them by hand if they pile up
+                keep = cfg["work"] / "chapters" / Path(inputs["production_id"]).name
+                mp4 = chapters.render_episode(work, inputs, files, FONTS, cfg["encoder"], keep, draw, beat.check)
+            else:
+                overlay, backdrop = draw(inputs, work)
+                mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"], backdrop)
         beat.check()
         dest = cfg["nas"] / Path(inputs["production_id"]).name / f"job-{job_id}" / "final.mp4"
         sha = upload_to_nas(mp4, dest)
         result = report(api, job_id, mp4, sha, str(dest), beat)
         shutil.rmtree(work)  # only now: verified on the NAS and accepted by the VM
+        shutil.rmtree(cfg["work"] / "chapters" / Path(inputs["production_id"]).name, ignore_errors=True)
         if cfg.get("staging_is_local"):  # no NAS share on this Mac: the VM has the file, don't fill the disk
             shutil.rmtree(dest.parent, ignore_errors=True)
         else:

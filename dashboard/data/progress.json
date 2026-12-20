@@ -1,6 +1,6 @@
 {
   "project": "Faceless Production House",
-  "updated": "2026-12-17",
+  "updated": "2026-12-20",
   "currentPhase": 8,
   "decisions": [
     {
@@ -534,18 +534,18 @@
       "tasks": [
         {
           "title": "Automated 16:9 multi-chapter educational pipeline on Mac",
-          "status": "todo",
-          "note": "Chunked per-chapter Blender rendering, chapter timestamps, and high-CTR thumbnails."
+          "status": "doing",
+          "note": "Built and tested, not deployed. Off until switched on; no real episode made yet."
         },
         {
           "title": "Own-content 9:16 Shorts clip engine",
-          "status": "todo",
-          "note": "Reframe 16:9 Blender scenes natively to 9:16 with fresh hook cards and parent episode funnel links."
+          "status": "doing",
+          "note": "Built and tested, not deployed. The pinned comment and related video link are set by hand in YouTube Studio."
         },
         {
           "title": "Automated title + thumbnail A/B packaging iteration",
-          "status": "todo",
-          "note": "Feed packaging winners back into the Formula Bandit."
+          "status": "doing",
+          "note": "Built and tested, not deployed. Tests thumbnails one after another; titles stay as reviewed."
         }
       ]
     },

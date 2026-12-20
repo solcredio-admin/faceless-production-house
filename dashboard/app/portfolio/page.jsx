@@ -98,6 +98,32 @@ export default async function Portfolio({ searchParams }) {
         videosSlot={
           <>
             <VideosTable videos={pub} channels={d.channels} />
+            {d.episodes?.length > 0 && (
+              <section className="panel">
+                <h2>Episodes and their Shorts</h2>
+                <p className="note">Viewers sent over are counted by YouTube from each Short&apos;s related video link, so add that link in YouTube Studio.</p>
+                <div className="scroll" tabIndex={0}>
+                  <table className="users num">
+                    <thead><tr><th>Episode</th><th>Views</th><th>Watch hours</th><th>Shorts</th><th>Shorts views</th><th>Sent to the episode</th><th>Click-through</th><th>Added watch time</th><th>Thumbnail test</th></tr></thead>
+                    <tbody>
+                      {d.episodes.map((e) => (
+                        <tr key={e.id}>
+                          <td>{e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.title}</a> : e.title}</td>
+                          <td>{e.views == null ? "no data" : num(e.views)}</td>
+                          <td>{e.watch_minutes == null ? "no data" : (e.watch_minutes / 60).toFixed(1)}</td>
+                          <td>{e.shorts}</td>
+                          <td>{e.shorts_views == null ? "no data" : num(e.shorts_views)}</td>
+                          <td>{e.from_shorts_views == null ? "no data" : num(e.from_shorts_views)}</td>
+                          <td>{e.click_through_pct == null ? "no data" : `${e.click_through_pct}%`}</td>
+                          <td>{e.watch_lift_pct == null ? "no data" : `+${e.watch_lift_pct}%`}</td>
+                          <td>{e.thumbnail ? `"${e.thumbnail}" won` : e.testing ? "running" : "no winner"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
             {d.styles?.length > 0 && (
               <section className="panel">
                 <h2>Visual styles</h2>

@@ -6,10 +6,12 @@ import json, re, sys
 from pathlib import Path
 
 import style_registry
-from animate import clean, edit_cues, number_value
+from animate import cards, clean, edit_cues, number_value, under_card
 from render import scene_times
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
+# An episode is 16:9: text sits in the upper third, so the picture and the captions stay clear.
+WIDE_LAYOUT = {"hook_y": 300, "hook_px": 150, "hook_max_px": 420, "counter_y": 330, "counter_px": 260, "callout_y": 250, "max_line_px": 1500}
 DASHES = re.compile("[—–]")
 
 
@@ -33,8 +35,12 @@ def build_plan(style_id, board, words, audio_s):
     anim = "pop-in" if {"pop-in", "label-pop"} & set(style["text_animations"]) else "fade-up"
     text = [{"start": hook[0]["s"], "end": round(min(bounds[0][1], hook[-1]["e"] + 0.8), 3), "animation": anim,
              "words": [{"w": clean(w["w"].upper()), "s": w["s"], "e": w["e"]} for w in hook]}]
+    shown = cards(board, bounds)
+    busy = 0.0 if board.get("hook_card") else text[0]["end"]
+    text = ([] if board.get("hook_card") else text) + [
+        {"start": a, "end": b, "animation": anim, "words": [{"w": clean(w.upper()), "s": s, "e": e} for w, s, e in ws]} for a, b, ws in shown]
 
-    counters, callouts, k, busy = [], [], 0, text[0]["end"]
+    counters, callouts, k = [], [], 0
     for sc, (_, scene_end) in zip(scenes, bounds):
         n = len(sc["narration"].split())
         spoken, k = words[k:k + n], k + n
@@ -45,7 +51,7 @@ def build_plan(style_id, board, words, audio_s):
             found = [(w["s"], number_value(w["w"]), w["w"]) for w in spoken
                      if number_value(w["w"]) or (len(w["w"]) > 3 and w["w"].lower().strip(".,;:!?'’s") in keys)]
         for at, num, w in found:
-            if at < busy:
+            if at < busy or under_card(at, shown):
                 continue  # one graphic at a time
             if num:
                 value, suffix, dollar = num
@@ -62,7 +68,9 @@ def build_plan(style_id, board, words, audio_s):
             speech_spans[-1][1] = max(speech_spans[-1][1], e)
         else:
             speech_spans.append([s, e])
-    plan = {"version": 1, "style": style_id, "look": style.get("look", "3d"), "width": WIDTH, "height": HEIGHT, "fps": FPS,
+    wide = bool(board.get("chapters"))
+    plan = {"version": 1, "style": style_id, "look": style.get("look", "3d"), "width": HEIGHT if wide else WIDTH, "height": WIDTH if wide else HEIGHT, "fps": FPS,
+            **({"layout": WIDE_LAYOUT} if wide else {}),
             "duration_s": round(audio_s, 3), "engine": style["render_engine"], "palette": style["palette"],
             "fonts": style["fonts"], "block_highlight": "block-highlight" in style["text_animations"],
             "speech_spans": speech_spans,
@@ -75,7 +83,7 @@ def validate(plan):
     """A plan may be written by hand, so the renderer checks it again."""
     if (plan.get("version"), plan.get("fps")) != (1, FPS) or (plan.get("width"), plan.get("height")) not in ((WIDTH, HEIGHT), (HEIGHT, WIDTH)):
         raise ValueError("plan must be version 1, 1080x1920 or 1920x1080, 30 fps")
-    if not 0 < plan["duration_s"] <= 600:
+    if not 0 < plan["duration_s"] <= 900:
         raise ValueError(f"duration_s out of range: {plan['duration_s']}")
     if plan["engine"] not in ("eevee", "cycles"):
         raise ValueError(f"unknown engine {plan['engine']!r}")

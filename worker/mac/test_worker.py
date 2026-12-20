@@ -61,7 +61,7 @@ class KeepsWork(unittest.TestCase):
                 (work / "final.mp4").write_bytes(b"render")
                 return work / "final.mp4"
 
-            inputs = {"production_id": "P-1", "motion_plan": {"text": [], "counters": [], "callouts": [], "scenes": []}}
+            inputs = {"production_id": "P-1", "storyboard": {"scenes": []}, "motion_plan": {"text": [], "counters": [], "callouts": [], "scenes": []}}
             with mock.patch.object(api, "json", return_value={}) as call, \
                  mock.patch.object(rw, "fetch", return_value=(inputs, {})), \
                  mock.patch.object(rw, "composite", side_effect=composite), \

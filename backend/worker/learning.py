@@ -133,7 +133,7 @@ def retention_lessons(conn, channel_id):
         "SELECT a.meta->>'text', (ms.metrics->>'hook_retention')::float FROM metrics_snapshots ms "
         "JOIN publications pu ON pu.id=ms.publication_id JOIN productions p ON p.id=pu.production_id "
         "JOIN LATERAL (SELECT meta FROM artifacts WHERE production_id=p.id AND kind='script' ORDER BY version DESC LIMIT 1) a ON true "
-        "WHERE p.channel_id=%s AND ms.age_bucket='7d' AND ms.metrics->>'hook_retention' IS NOT NULL", (channel_id,)).fetchall()
+        "WHERE p.channel_id=%s AND p.format='short-9x16' AND ms.age_bucket='7d' AND ms.metrics->>'hook_retention' IS NOT NULL", (channel_id,)).fetchall()
     return audience_lines([(re.split(r"(?<=[.!?])\s", t, maxsplit=1)[0], r) for t, r in rows if t])
 
 
@@ -179,7 +179,7 @@ def calibrate(conn, channel_id, reasons=(), relax_on_failures=True):
         return None
     attempts = [a for (m,) in conn.execute(
         "SELECT a.meta->'attempts' FROM artifacts a JOIN productions p ON p.id=a.production_id "
-        "WHERE p.channel_id=%s AND a.kind='script' ORDER BY a.created_at DESC LIMIT 10", (channel_id,)) for a in (m or [])]
+        "WHERE p.channel_id=%s AND p.format='short-9x16' AND p.parent_id IS NULL AND a.kind='script' ORDER BY a.created_at DESC LIMIT 10", (channel_id,)) for a in (m or [])]
     rates = {k: sum(1 for a in attempts if not a["checks"].get(k, True)) / len(attempts) for k in ("specific", "short_hook", "length")} if len(attempts) >= 5 else {}
     after = tighten(before, reasons)
     if relax_on_failures:

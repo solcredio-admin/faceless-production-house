@@ -6,7 +6,7 @@ render:   FFmpeg. Full-frame stock footage cropped to 9:16, scene timing from re
 video_qa: ffprobe + ebur128 + blackdetect + freezedetect against settings.render.qa. Failures never reach review.
 metadata: title options (local LLM), description with source attribution, hashtags; then Telegram preview.
 """
-import json, logging, math, os, re, subprocess
+import json, logging, math, os, re, subprocess, textwrap
 from functools import lru_cache
 from pathlib import Path
 
@@ -178,12 +178,12 @@ def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=(), relevant
     return path
 
 
-def branded_clip(c, pid, sc, brand, seconds):
+def branded_clip(c, pid, sc, brand, seconds, size=(1080, 1920)):
     """A slowly moving gradient in the channel's colours, for scenes no footage can honestly show."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "branded.mp4"
         run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
-             f"gradients=s=1080x1920:r=30:c0={brand['bg1']}:c1={brand['bg2']}:speed=0.02:d={max(seconds, 2):.2f}",
+             f"gradients=s={size[0]}x{size[1]}:r=30:c0={brand['bg1']}:c1={brand['bg2']}:speed=0.02:d={max(seconds, 2):.2f}",
              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(out)])
         path, _ = save_artifact(c, pid, f"scene{sc['scene']:02d}_video", f"assets/scene{sc['scene']:02d}-v{{v}}.mp4",
                                 out.read_bytes(), {"source": "branded", "query": sc.get("asset_query", "")})
@@ -203,13 +203,16 @@ def assets(payload):
     pid = payload["production_id"]
     with db() as c:
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
-        strat = c.execute("SELECT ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
+        strat, fmt = c.execute("SELECT ch.strategy, p.format FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        wide, size = fmt == LONG, (1920, 1080) if fmt == LONG else (1080, 1920)
         content = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
         blender = draws_with_blender(c, pid)
         available, files = {}, {}
-        if content.get("edit_decisions") or any(sc.get("visual") == "asset" for sc in board["scenes"]):
+        # an episode keeps its chapters and a Short cut from one keeps its hook card, which the editor does not know about
+        decide = content.get("edit_decisions") and not (board.get("chapters") or board.get("hook_card"))
+        if decide or any(sc.get("visual") == "asset" for sc in board["scenes"]):
             available, files = held_assets(c, pid, strat)
-        if content.get("edit_decisions"):
+        if decide:
             words = json.loads(latest(c, pid, "words")[0].read_text())
             if board.get("words_sha") != edit_decisions.words_sha(words):  # new recording or keyword storyboard
                 board = {"production_id": pid, **edit_decisions.decide(
@@ -226,9 +229,9 @@ def assets(payload):
                 continue
             clip = None if sc.get("visual") == "branded" else stock_clip(
                 c, pid, sc, used, seconds, strat.get("pixabay_category"), strat.get("stock_fallbacks", []),
-                relevant_only="motion" in sc)
-            if not clip and "motion" in sc:
-                branded_clip(c, pid, sc, strat["brand"], seconds)
+                relevant_only="motion" in sc or wide, wide=wide)
+            if not clip and ("motion" in sc or wide):
+                branded_clip(c, pid, sc, strat["brand"], seconds, size)
                 branded += 1
                 continue
             if not clip:
@@ -272,6 +275,15 @@ def scene_times(scenes, words, audio_s):
     return [(round(s, 3), round(e, 3)) for s, e in zip(starts, ends)]
 
 
+def chapter_spans(board, times):
+    """[(title, start, end)] of an episode's chapters; [] for a Short. Pure. times: scene_times of the board."""
+    out = []
+    for n, ch in enumerate(board.get("chapters") or []):
+        own = [t for sc, t in zip(board["scenes"], times) if sc["chapter"] == n]
+        out.append((ch["title"], own[0][0], own[-1][1]))
+    return out
+
+
 def scene_clip(clips, scene_number):
     """Require stock footage selected for this scene."""
     clip = clips.get(f"scene{scene_number:02d}_video")
@@ -280,12 +292,15 @@ def scene_clip(clips, scene_number):
     return clip
 
 
-LONG = "long-16x9"   # curated video uploads: landscape long-form
+LONG = "long-16x9"   # episodes and curated video uploads
 
 
 def frame(cfg, fmt):
     """Render settings for a production's format. Shorts use settings.render as it is."""
-    return {**cfg, "width": 1920, "height": 1080, "subtitle_margin_v": 90} if fmt == LONG else cfg
+    if fmt != LONG:
+        return cfg
+    qa = {"qa": {**cfg["qa"], "max_mb": 800}} if "qa" in cfg else {}   # 10 minutes at the bit rate cap
+    return {**cfg, "width": 1920, "height": 1080, "subtitle_margin_v": 90, **qa}
 
 
 # (zoom, horizontal, vertical, move): how each successive shot frames and moves across the clip (shot-director pacing).
@@ -300,7 +315,7 @@ MAX_SHOT_S = 2.5
 
 def shot_frames(start, end, word_starts, fps, max_s=MAX_SHOT_S):
     """Frame counts of one scene's shots: none much longer than max_s, each cut on the nearest word. Pure."""
-    total = max(1, int(round((end - start) * fps)))
+    total = max(1, round(end * fps) - round(start * fps))  # on the video's own frame grid, so many scenes never drift
     n = max(1, math.ceil((end - start) / max_s - 0.2))
     cuts = [0]
     for i in range(1, n):
@@ -429,16 +444,33 @@ def ass_subtitles(cues_words, brand, cfg, emphasis=()):
     return head + "\n".join(lines) + "\n"
 
 
+def funnel(board, brand, cfg, total):
+    """ASS events appended to the captions of a Short cut from an episode: a progress bar, and an end card naming the episode. Pure."""
+    if not board.get("funnel"):
+        return ""
+    acc = "&H%s%s%s&" % tuple(brand["accent"].lstrip("#").upper()[i:i + 2] for i in (4, 2, 0))
+    W, H, ms = cfg["width"], cfg["height"], round(total * 1000)
+    end, card = ass_time(total), ass_time(max(total - 3.0, 0))
+    title = re.sub(r"[{}\\]", "", no_dashes(board["funnel"]["title"]))
+    lines, y = textwrap.wrap(title, 26)[:3], int(H * 0.55)   # above the captions, clear of the app's side buttons
+    h = 130 + 76 * len(lines)
+    return "\n".join([
+        f"Dialogue: 2,{ass_time(0)},{end},Box,,0,0,0,,{{\\pos(0,0)\\c{acc}\\1a&H00&\\fscx0\\t(0,{ms},\\fscx100)\\p1}}m 0 0 l {W} 0 l {W} 12 l 0 12{{\\p0}}",
+        f"Dialogue: 2,{card},{end},Box,,0,0,0,,{{\\pos(0,0)\\1a&H18&\\fad(200,0)\\p1}}m 90 {y} l {W - 90} {y} l {W - 90} {y + h} l 90 {y + h}{{\\p0}}",
+        f"Dialogue: 3,{card},{end},Sub,,0,0,0,,{{\\an8\\pos({W // 2},{y + 24})\\fs50\\fad(200,0)}}FULL EPISODE ON THIS CHANNEL",
+        f"Dialogue: 3,{card},{end},Sub,,0,0,0,,{{\\an8\\pos({W // 2},{y + 100})\\1c&HFFFFFF&\\fad(200,0)}}" + "\\N".join(lines)]) + "\n"
+
+
 def render(payload):
     pid = payload["production_id"]
     import speech
     with db() as c:
         c.execute("UPDATE productions SET style=NULL WHERE id=%s", (pid,))  # this renderer draws no styles: credit none
-        cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
         board = json.loads(latest(c, pid, "storyboard")[0].read_text())
         words = json.loads(latest(c, pid, "words")[0].read_text())
         wav, nmeta = latest(c, pid, "narration")
-        channel_id, strat = c.execute("SELECT p.channel_id, ch.strategy FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        channel_id, strat, fmt = c.execute("SELECT p.channel_id, ch.strategy, p.format FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        cfg = frame(c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0], fmt)
         brand = strat["brand"]
         root = Path(c.execute("SELECT storage_path FROM productions WHERE id=%s", (pid,)).fetchone()[0])
         audio_s = float(nmeta["duration_s"])
@@ -455,15 +487,15 @@ def render(payload):
             clip, stem = scene_clip(clips, sc["scene"]), work / f"seg{sc['scene']:02d}"
             shots = encode_shots(clip, sc["scene"], s, e, starts, cfg, stem, venc)
             if any(has_black(p, cfg["qa"]["max_black_s"]) for p in shots):  # footage with a black stretch: QA would reject the whole video
-                branded = branded_clip(c, pid, sc, brand, e - s)
+                branded = branded_clip(c, pid, sc, brand, e - s, (W, H))
                 shots = encode_shots(branded, sc["scene"], s, e, starts, cfg, stem, venc)
             segs += shots
         (work / "list.txt").write_text("".join(f"file '{p.name}'\n" for p in segs))
         script_words = latest(c, pid, "script")[0].read_text().split()
-        grouped = caption_groups([(w["w"], w["s"], w["e"]) for w in words])
+        grouped = caption_groups([(w["w"], w["s"], w["e"]) for w in words], skip_hook=not board.get("hook_card"))
         ass = work / "subs.ass"
-        ass.write_text(ass_subtitles(grouped, brand, cfg))
         total = times[-1][1]
+        ass.write_text(ass_subtitles(grouped, brand, cfg) + funnel(board, brand, cfg, total))
         pres_file = None  # 3D talking-head presenter overlay disabled for all next videos
         try:
             motion = str(latest(c, pid, "motion")[0])
@@ -484,6 +516,8 @@ def render(payload):
             formula_mood = (fm[0] or "") if fm else ""
         except Exception:
             pass
+        if spans := chapter_spans(board, times):  # an episode marks its chapters, not every one of its scenes
+            times, accents = [(s, e) for _, s, e in spans], []
         music, sfx = sound.prepare(c, pid, times, cfg, accent_times=accents, mood=board.get("music_mood") or formula_mood)
         inputs = []
         if pres_file:
@@ -501,7 +535,7 @@ def render(payload):
              "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
              "-maxrate", cfg.get("maxrate", "8M"), "-bufsize", cfg.get("bufsize", "16M"),  # stock footage blew up to 16 Mbit/s uncapped
              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-threads", "4", str(out)],
-            timeout=1800)
+            timeout=4 * 3600 if fmt == LONG else 1800)
         data = out.read_bytes()
         path, v = save_artifact(c, pid, "render", "renders/final-v{v}.mp4", data, {"scenes": len(board["scenes"]), "shots": len(segs), "music": Path(music).name if music else "off", "sfx": len(sfx)})
         out.unlink()
@@ -536,7 +570,8 @@ def judge(m, cfg, narration_s, has_subtitles):
     q = cfg["qa"]
     checks = {
         "resolution": (m["width"], m["height"]) == (cfg["width"], cfg["height"]),
-        "aspect_9_16": bool(m["width"]) and abs(m["width"] / m["height"] - 9 / 16) < 0.01 and m.get("sar", "1:1") == "1:1",
+        "aspect_16_9" if cfg["width"] > cfg["height"] else "aspect_9_16":
+            bool(m["width"]) and abs(m["width"] / m["height"] - cfg["width"] / cfg["height"]) < 0.01 and m.get("sar", "1:1") == "1:1",
         "fps": abs(m["fps"] - cfg["fps"]) < 0.1,
         "duration": abs(m["duration_s"] - narration_s) <= q["duration_tolerance_s"] + 0.5,
         "audio_present": m["has_audio"],
@@ -553,7 +588,8 @@ def judge(m, cfg, narration_s, has_subtitles):
 def video_qa(payload):
     pid = payload["production_id"]
     with db() as c:
-        cfg = c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0]
+        cfg = frame(c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0],
+                    c.execute("SELECT format FROM productions WHERE id=%s", (pid,)).fetchone()[0])
         mp4, _ = latest(c, pid, "render")
         _, nmeta = latest(c, pid, "narration")
         has_subs = c.execute("SELECT count(*) FROM artifacts WHERE production_id=%s AND kind='srt'", (pid,)).fetchone()[0] > 0
@@ -632,16 +668,27 @@ def no_dashes(text):
     return re.sub(r"\s*[\u2014\u2013]\s*", ", ", text).strip(" ,")
 
 
+def credits(c, pid, sheet):
+    """Sources, voice and footage lines every description carries."""
+    creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id WHERE pa.production_id=%s", (pid,))]
+    visuals = ("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ". Graphics: original.") if creators else "Visuals: original graphics."
+    second = f"Also: {sheet['second_url']}\n" if sheet.get("second_url") else ""
+    return f"Source: {sheet['source_url']} (Wikipedia, CC BY-SA)\n{second}Narration: AI voice (Kokoro). {visuals}"
+
+
 def metadata(payload):
     pid = payload["production_id"]
     with db() as c:
         script_text = latest(c, pid, "script")[0].read_text()
         sheet = json.loads(latest(c, pid, "factsheet")[0].read_text())
-        ch, ch_name, niche, strategy, formula_id = c.execute("SELECT p.channel_id, ch.name, ch.niche, ch.strategy, p.formula_id FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
+        ch, ch_name, niche, strategy, formula_id, fmt, clip = c.execute("SELECT p.channel_id, ch.name, ch.niche, ch.strategy, p.formula_id, p.format, CASE WHEN p.parent_id IS NOT NULL THEN p.clip END FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
         rules = captions.rules(strategy)
         import formulas as _formulas
         formula_hint = _formulas.title_prompt_hint(_formulas.get_formula(c, formula_id)) if formula_id else ""
         formula_line = f"\n{formula_hint}" if formula_hint else ""
+        if fmt == LONG:
+            import longform
+            return longform.metadata(c, pid, script_text, sheet, ch, ch_name, niche, rules, formula_hint)
         text, _ = llm.complete(c, "writer", [
             {"role": "system", "content": "You write honest, specific YouTube Shorts titles. No clickbait that the video does not deliver."},
             {"role": "user", "content": f"Script:\n{script_text}\n\nWrite 3 alternative titles, each under 60 characters, one per line, no numbering, no quotes, no emojis, no hashtags.{formula_line}" + captions.style_hint(rules)}],
@@ -651,11 +698,13 @@ def metadata(payload):
         first = " ".join(re.split(r"(?<=[.!?])\s+", script_text)[:2])
         tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", w) for w in [niche.split("-")[0], sheet["article"].split("(")[0], "shorts", "learn"] if w]
         kw_lines, tags = captions.apply(script_text, [], tags, rules)  # the niche's keyword and hashtag rules
-        creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id WHERE pa.production_id=%s", (pid,))]
-        visuals = ("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ". Graphics: original.") if creators else "Visuals: original graphics."
-        desc = f"{first}\n\nSource: {sheet['source_url']} (Wikipedia, CC BY-SA)\n{'Also: ' + sheet['second_url'] + chr(10) if sheet.get('second_url') else ''}Narration: AI voice (Kokoro). {visuals}\n\n{''.join(l + chr(10) + chr(10) for l in kw_lines)}{' '.join(dict.fromkeys(tags))}".strip()
+        full = f"Full episode: {clip['parent_url']}\n\n" if clip else ""
+        desc = f"{first}\n\n{full}{credits(c, pid, sheet)}\n\n{''.join(l + chr(10) + chr(10) for l in kw_lines)}{' '.join(dict.fromkeys(tags))}".strip()
         meta = {"title": titles[0], "title_options": titles, "description": desc, "hashtags": list(dict.fromkeys(tags)),
                 "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name}
+        if clip:  # no API pins a comment or sets a Short's related video, so the review page shows both for the owner to add
+            meta["pinned_comment"] = f"Watch the full episode: {clip['parent_title']} {clip['parent_url']}"
+            meta["related_video"] = clip["parent_url"]
         save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)
         set_status(c, pid, "staging", {"title": titles[0]})  # archiver copies to TrueNAS; playback_check confirms it plays
         return {"production_id": pid, "title": titles[0]}

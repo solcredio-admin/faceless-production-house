@@ -72,6 +72,14 @@ export default async function ReviewPage({ params, searchParams }) {
             <p className="note">No render yet.</p>
           )}
           {p.thumbnail && <p><a href={`/media/${p.id}/${p.thumbnail}`}><img className="thumb" src={`/media/${p.id}/${p.thumbnail}`} alt="Thumbnail that will be sent with the upload" /></a></p>}
+          {p.thumbnail_tests?.length > 1 && (
+            <>
+              <p className="note">If you approve, YouTube shows each of these thumbnails for a few days and the best one stays. Set your own thumbnail to turn this off.</p>
+              {p.thumbnail_tests.map((t) => (
+                <a key={t.path} href={`/media/${p.id}/${t.path}`}><img className="thumb" src={`/media/${p.id}/${t.path}`} alt={`Thumbnail with the text "${t.text}"`} /></a>
+              ))}
+            </>
+          )}
           {p.status === "awaiting_review" && p.video && <ThumbPick id={p.id} canUpload={(await currentUser())?.role === "admin" && !(await isPublicHost())} />}
           {p.status === "awaiting_review" && <p className="note">Playback from TrueNAS was verified before this video entered the queue.</p>}
         </section>
@@ -116,6 +124,13 @@ export default async function ReviewPage({ params, searchParams }) {
             </>
           )}
         </section>
+        {md.pinned_comment && (
+          <section>
+            <h2>Link to the full episode</h2>
+            <p>YouTube lets only you do these two, in Studio after publishing: pin this comment, and set the episode as the Short&apos;s related video.</p>
+            <pre className="desc">{md.pinned_comment}</pre>
+          </section>
+        )}
         <section>
           <h2>Script{p.script_meta?.human_supplied ? " (human-supplied)" : p.script_meta?.from === "speaker" ? " (your words, as kept)" : ""}</h2>
           <p className="script">{p.script}</p>

@@ -243,6 +243,12 @@ def build_brief(inputs):
         brief.append("Style: black marker line drawing. Only outlines show, so use at most 20 large, separate objects per scene.")
     elif look in ("flat", "blocks"):
         brief.append("Style: flat colour seen straight on, no shading, so separate overlapping things with contrasting colours.")
+    chapter = inputs["storyboard"].get("chapter")
+    if chapter:
+        brief.append("This is one chapter of a 16:9 episode, so ignore the 9:16 limits: the frame shows x -8..8 and z 0..8. Use the width. Keep the subject "
+                     "inside x -6.5..6.5, z 1.2..5.2: titles and numbers appear above it, captions below.")
+        brief.append(f"Chapter: {chapter['title']}." + (f" It answers: {chapter['question']}" if chapter.get("question") else "")
+                     + (f" Build its pictures around this mental model: {chapter['model']}" if chapter.get("model") else ""))
     counters = plan.get("counters") or []
     callouts = plan.get("callouts") or []
     for b, s in zip(board, plan["scenes"]):

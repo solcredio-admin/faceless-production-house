@@ -33,6 +33,12 @@ def hook_retention(curve, at=0.1):
     return min(curve, key=lambda p: abs(p[0] - at))[1] if curve else None
 
 
+def from_shorts(rows):
+    """rows: [[traffic source, views, minutes]] -> what came from links in the Shorts player. Pure."""
+    mine = [r for r in rows if r[0] == "SHORTS_CONTENT_LINKS"]
+    return {"views": sum(r[1] for r in mine), "minutes": sum(r[2] for r in mine)}
+
+
 def percentile(value, peers):
     """Share of peers strictly below + half of ties, 0..100. Single peer -> 50."""
     vals = [p for p in peers if p is not None]
@@ -108,13 +114,13 @@ def backfill_retention(c, limit=20):
             c.execute("UPDATE metrics_snapshots SET metrics = metrics || %s WHERE publication_id=%s AND age_bucket='7d'",
                       (Jsonb({"retention": curve, "hook_retention": hook_retention(curve)}), pub))
     weights = c.execute("SELECT value FROM settings WHERE key='analytics'").fetchone()[0]["score_weights"]
-    for (ch,) in c.execute("SELECT DISTINCT channel_id FROM platform_accounts WHERE platform='youtube'").fetchall():
+    for ch, fmt in c.execute("SELECT DISTINCT p.channel_id, p.format FROM productions p JOIN publications pu ON pu.production_id=p.id").fetchall():
         rescore(c, c.execute("SELECT ms.publication_id, ms.metrics FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
-                             "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.channel_id=%s AND pa.platform='youtube' "
-                             "AND ms.age_bucket='7d'", (ch,)).fetchall(), "7d", weights)
+                             "JOIN platform_accounts pa ON pa.id=pu.platform_account_id JOIN productions p ON p.id=pu.production_id "
+                             "WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket='7d' AND p.format=%s", (ch, fmt)).fetchall(), "7d", weights)
 
 
-def youtube_metrics(pub_ext_id, published, bucket_days, account):
+def youtube_metrics(pub_ext_id, published, bucket_days, account, long=False):
     from publishing import YouTube
     yt = YouTube()
     tok = yt.token(account)
@@ -133,6 +139,14 @@ def youtube_metrics(pub_ext_id, published, bucket_days, account):
             m.update({h["name"]: v for h, v in zip(r["columnHeaders"], r["rows"][0])})
     except urllib.error.HTTPError:
         m["analytics_note"] = "Analytics API not available yet (data lags 48-72 h)"
+    if long:  # viewers our Shorts sent over: the "related video" link in the Shorts player
+        try:
+            r = json.loads(urllib.request.urlopen(urllib.request.Request("https://youtubeanalytics.googleapis.com/v2/reports?" + urllib.parse.urlencode(
+                {**q, "dimensions": "insightTrafficSourceType", "metrics": "views,estimatedMinutesWatched"}), headers=H), timeout=30).read())
+            if r.get("rows"):
+                m["from_shorts"] = from_shorts(r["rows"])
+        except urllib.error.HTTPError:
+            pass
     try:
         curve = retention_curve(pub_ext_id, published, H)
         if curve:
@@ -154,22 +168,23 @@ def collect(payload):
     pub_id, bucket = payload["publication_id"], payload["bucket"]
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='analytics'").fetchone()[0]
-        ext, platform, cred, published, ch = c.execute(
-            "SELECT pu.external_video_id, pa.platform, pa.credential_ref, pu.published_at::date, pa.channel_id FROM publications pu "
-            "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pu.id=%s", (pub_id,)).fetchone()
+        ext, platform, cred, published, ch, fmt = c.execute(
+            "SELECT pu.external_video_id, pa.platform, pa.credential_ref, pu.published_at::date, pa.channel_id, p.format FROM publications pu "
+            "JOIN platform_accounts pa ON pa.id=pu.platform_account_id JOIN productions p ON p.id=pu.production_id WHERE pu.id=%s", (pub_id,)).fetchone()
         if platform != "youtube":
             return {"skipped": f"no analytics adapter for {platform}"}
         from publishing import NotConfigured
         try:
-            m = youtube_metrics(ext, published, cfg["buckets"][bucket], {"credential_ref": cred})
+            m = youtube_metrics(ext, published, cfg["buckets"][bucket], {"credential_ref": cred}, fmt == "long-16x9")
         except NotConfigured as e:
             return {"skipped": str(e)}  # the feeder asks again later; the watchdog alerts
         c.execute("INSERT INTO metrics_snapshots (publication_id, age_bucket, metrics) VALUES (%s,%s,%s) "
                   "ON CONFLICT (publication_id, age_bucket) DO UPDATE SET metrics=EXCLUDED.metrics, collected_at=now()",
                   (pub_id, bucket, Jsonb(m)))
         peers = c.execute("SELECT ms.publication_id, ms.metrics FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
-                          "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket=%s",
-                          (ch, bucket)).fetchall()
+                          "JOIN platform_accounts pa ON pa.id=pu.platform_account_id JOIN productions p ON p.id=pu.production_id "
+                          "WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket=%s AND p.format=%s",  # Shorts and long videos are never ranked together
+                          (ch, bucket, fmt)).fetchall()
         rescore(c, peers, bucket, cfg["score_weights"])
         return {"publication_id": pub_id, "bucket": bucket, "views": m.get("views")}
 
@@ -189,7 +204,7 @@ def calibrate_from_audience(c, ch):
     acfg = c.execute("SELECT value FROM settings WHERE key='analytics'").fetchone()[0]
     rows = c.execute(
         "SELECT ms.score, a.meta FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
-        "JOIN productions p ON p.id=pu.production_id AND p.source='auto' "
+        "JOIN productions p ON p.id=pu.production_id AND p.source='auto' AND p.format='short-9x16' AND p.parent_id IS NULL "
         "JOIN LATERAL (SELECT meta FROM artifacts WHERE production_id=pu.production_id AND kind='script' ORDER BY version DESC LIMIT 1) a ON true "
         "WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket='7d' AND ms.score IS NOT NULL ORDER BY ms.score DESC", (ch,)).fetchall()
     if len(rows) < acfg["min_videos_for_learning"]:
@@ -217,8 +232,8 @@ def portfolio(payload):
         rows = {}
         for ch, status, budget in chans:
             snaps = c.execute("SELECT ms.metrics FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id "
-                              "JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.channel_id=%s AND pa.platform='youtube' "
-                              "AND ms.age_bucket='7d' ORDER BY pu.published_at", (ch,)).fetchall()
+                              "JOIN platform_accounts pa ON pa.id=pu.platform_account_id JOIN productions p ON p.id=pu.production_id "
+                              "WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket='7d' AND p.format='short-9x16' ORDER BY pu.published_at", (ch,)).fetchall()
             views = [s[0].get("views", 0) for s in snaps]
             avp = [s[0].get("avg_view_pct") for s in snaps if s[0].get("avg_view_pct") is not None]
             spent = float(c.execute("SELECT coalesce(sum(cost_usd),0) FROM productions WHERE channel_id=%s AND created_at > date_trunc('month', now())", (ch,)).fetchone()[0])

@@ -184,7 +184,7 @@ class Stock(unittest.TestCase):
             path = Path(directory) / "storyboard.json"
             path.write_text(json.dumps(board))
             connection = mock.Mock()
-            connection.execute.return_value.fetchone.return_value = ({"pixabay_category": "transportation"},)
+            connection.execute.return_value.fetchone.return_value = ({"pixabay_category": "transportation"}, "short-9x16")
             with (
                 mock.patch.object(render, "db", return_value=nullcontext(connection)),
                 mock.patch.object(render, "latest", return_value=(path, {})),

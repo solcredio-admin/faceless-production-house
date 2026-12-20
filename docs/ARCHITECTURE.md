@@ -84,13 +84,21 @@ A production never waits for a human because one stage failed.
 
 Problems a reset can't fix (no topic above the threshold, the LLM down for hours) still show up in the watchdog and the daily report.
 
+## Episodes and the Shorts cut from them (Phase 12)
+
+Settings: `settings.content.long`. New episodes need `enabled`; `clips` and `package_test` act on any published episode.
+
+1. **Episode:** a topic whose Short scored at least `min_topic_audience_score` after 7 days gets a `long-16x9` production, one at a time. `longform.py` writes an outline, then each chapter, and checks every number against the fact sheet. The normal stages, QA and review follow.
+2. **Render:** `worker/mac/chapters.py` draws chapter by chapter and keeps finished ones in `WORK_DIR/chapters/<production>` until the upload is verified, so a retry only draws what is missing. The key covers a chapter's inputs, not the renderer's code: clear that folder after changing the renderer while an episode is unfinished.
+3. **Shorts:** once the episode is public, the `clips` job picks whole scenes from its chapters and starts up to three child productions (`productions.parent_id`), and more from other parts when the 7-day retention curve is in. They are drawn fresh in 9:16 and go through normal QA and review.
+4. **Thumbnails:** three per episode (`packaging.py`), all shown on the review page. `package_test` shows each for `package_days`, reads the click-through rate from the YouTube Reporting API and keeps the winner. Results feed the choice of the next archetypes.
+
 ## Planned additions (see ROADMAP.md V2)
 
-No code yet for V2 Phases 9 to 14. The roadmap refocuses on the studio's Vision & Mission (automated, trending-formula-driven edutainment):
+The roadmap refocuses on the studio's Vision & Mission (automated, trending-formula-driven edutainment):
 - **Phase 9 (Trending Formula Engine):** multi-signal `trends` pool (beyond mandatory Wikipedia matches), educational outlier & structural formula extractor, and a versioned `formulas` registry plugged into the bandit.
 - **Phase 10 (Edutainment Craft Upgrade):** dual-value entertainment + educational QA rubric, TTS speech normalization, data-driven Blender visuals (charts, timelines, scales, maps) plus optional public-domain archive anchors, and mood-matched licensed music + `sfx/manifest.json` sound packs.
 - **Phase 11 (Multimodal Autonomous QA):** frame + audio inspection for `review_bot.py`, surgical single-stage auto-revision via `revise.py`, and graduated per-channel autonomy tiers with retention/rejection circuit-breakers.
-- **Phase 12 (Automated Long-Form & Shorts Funnel):** automated `long-16x9` multi-chapter educational pipeline on the Mac plus an own-content clip engine generating 3–6 funnel Shorts per episode.
 - **Phase 13 (Multi-Platform & Localization):** activating audited TikTok/Instagram adapters, platform-native safe zones/captions, unified cross-platform analytics, and localization of top evergreen episodes.
 - **Phase 14 (Growth Loops & Sponsorships):** learning playlists/series, viewer-question research loop, brand sponsorships, and companion educational web assets measured via GA4/GSC.
 

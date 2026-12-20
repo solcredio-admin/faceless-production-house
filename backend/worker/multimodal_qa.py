@@ -29,6 +29,11 @@ MAX_WPM_CV = 0.45  # coefficient of variation threshold for erratic speech pacin
 
 # ---------- Pure analytical functions (unit-tested) ----------
 
+def _at(word):
+    """When a word starts: words.json uses "s", a plain Whisper reply "start"."""
+    return float(word.get("start", word.get("s", 0)) or 0)
+
+
 def keyframe_timestamps(duration_s: float, scenes: list[dict] = None, words: list[dict] = None) -> list[dict]:
     """Select key timestamps to inspect: opening hook, scene midpoints, densest caption moment, and final frame. Pure."""
     dur = max(float(duration_s or 0), 1.0)
@@ -51,8 +56,8 @@ def keyframe_timestamps(duration_s: float, scenes: list[dict] = None, words: lis
     if words:
         best_t, best_n = None, 0
         for w in words:
-            t0 = float(w.get("start", 0) or 0)
-            n = sum(1 for x in words if t0 <= float(x.get("start", 0) or 0) <= t0 + 2.0)
+            t0 = _at(w)
+            n = sum(1 for x in words if t0 <= _at(x) <= t0 + 2.0)
             if n > best_n:
                 best_n, best_t = n, t0 + 1.0
         if best_t is not None and best_t < dur:
@@ -96,7 +101,7 @@ def speech_rate_stats(words: list[dict], duration_s: float) -> dict:
     bins = max(1, int(math.ceil(duration_s / win)))
     counts = [0] * bins
     for w in words:
-        idx = min(bins - 1, max(0, int(float(w.get("start", 0) or 0) // win)))
+        idx = min(bins - 1, max(0, int(_at(w) // win)))
         counts[idx] += 1
     wpms = [c * (60.0 / win) for c in counts if c > 0]
     if len(wpms) >= 3:
@@ -240,10 +245,10 @@ def _extract_jpeg(video_path: Path, t: float, dst: Path) -> bool:
 
 def _detect_silence(video_path: Path, duration_s: float) -> list[dict]:
     cmd = [
-        "ffmpeg", "-v", "info", "-i", str(video_path),
+        "ffmpeg", "-v", "info", "-i", str(video_path), "-vn",
         "-af", f"silencedetect=noise=-35dB:d={SILENCE_GAP_MAX_S}", "-f", "null", "-",
     ]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     return parse_silence_gaps(p.stderr, duration_s)
 
 
@@ -261,7 +266,7 @@ def _run_vision_llm(frames: list[tuple[str, Path]], scenes: list[dict], vision_c
     content = [{
         "type": "text",
         "text": (
-            "Inspect these keyframes from a 9:16 educational video. Check: "
+            "Inspect these keyframes from an educational video. Check: "
             "(1) visual-to-narration alignment, (2) caption readability & safe-zone clipping, "
             "(3) broken/obscured 3D geometry or illegible callouts. "
             "Reply ONLY with JSON: {\"ok\": true|false, \"issues\": [\"...\"]}.\n"
@@ -302,7 +307,11 @@ def inspect_production(conn, pid: str) -> dict:
     if not video_path.is_file():
         return {"inspected": False, "reason": "render file not on local disk"}
 
-    duration_s = float((vmeta or {}).get("duration_s") or 45.0)
+    try:
+        spoken_s = latest(conn, pid, "narration")[1]["duration_s"]
+    except Exception:
+        spoken_s = None
+    duration_s = float((vmeta or {}).get("duration_s") or spoken_s or 45.0)
     scenes, words = [], []
     try:
         scenes = json.loads(latest(conn, pid, "storyboard")[0].read_text()).get("scenes") or []

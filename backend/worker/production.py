@@ -90,7 +90,11 @@ def set_status(c, pid, status, detail=None):
 def start_production(payload):
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
-        if payload.get("topic_id"):
+        long = payload.get("format") == "long-16x9"
+        if long and not payload.get("topic_id"):
+            import longform  # imports this module, so not at the top
+            row = longform.proven_topic(c, payload["channel_id"], cfg)
+        elif payload.get("topic_id"):
             row = c.execute("SELECT id, channel_id, formula_id FROM topics WHERE id=%s", (payload["topic_id"],)).fetchone()
         else:
             penalty = c.execute("SELECT (value->>'topic_penalty')::numeric FROM settings WHERE key='feedback'").fetchone()[0]
@@ -117,6 +121,8 @@ def start_production(payload):
             style = pick("style", strat.get("styles") or style_registry.find())
         if cfg.get("formula_arms", True):
             active_f = formulas.active_formulas(c)
+            if long:  # an episode keeps the formula its Short won with
+                active_f = [f for f in active_f if f["id"] == topic_formula] or active_f
             if active_f:
                 f_stats = dict(learning.arm_stats(c, ch, "formula_id"))
                 if topic_formula and any(f["id"] == topic_formula for f in active_f):
@@ -130,8 +136,8 @@ def start_production(payload):
                     if bundle["style"]:
                         style = bundle["style"]
         c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path, style, formula_id) "
-                  "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s,%s,%s)",
-                  (pid, ch, tid, template, hook_type,
+                  "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'scripting',%s,%s,%s)",
+                  (pid, ch, tid, "long-16x9" if long else "short-9x16", template, hook_type,
                    pick("persona", personas), pick("voice_speed", speeds), str(path), style, formula_id))
         c.execute("UPDATE topics SET status='used' WHERE id=%s", (tid,))
         set_status(c, pid, "scripting", {"topic_id": tid, "formula_id": formula_id})
@@ -206,8 +212,8 @@ def _fetch_article_facts(url, limit=18):
     return [s for p in page.out for s in sentences(" ".join(p.split()))][:limit]
 
 
-def fact_sheet(title, article, bd=None):
-    """Facts come only from sources we fetched, never from the model's memory.
+def fact_sheet(title, article, bd=None, depth=1):
+    """Facts come only from sources we fetched, never from the model's memory. depth: how much more to read for an episode.
     Supports Wikipedia subjects, direct curated AI news items, and multi-source Trend Radar topics."""
     bd = bd or {}
     if bd.get("source") == "trend_radar" and not article:
@@ -259,7 +265,7 @@ def fact_sheet(title, article, bd=None):
     d = wiki({"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "plain", "titles": article})
     pages = d.get("query", {}).get("pages", [])
     text = (pages[0].get("extract") or "") if pages else ""
-    facts = sentences(text[:8000])[:40]
+    facts = sentences(text[:8000 * depth])[:40 * depth]
     if len(facts) < 5:
         raise RuntimeError(f"not enough source material for {article!r} ({len(facts)} sentences)")
     url = f"https://en.wikipedia.org/wiki/{article.replace(' ', '_')}"
@@ -455,15 +461,19 @@ def script(payload):
     pid = payload["production_id"]
     with db() as c:
         cfg = c.execute("SELECT value FROM settings WHERE key='content'").fetchone()[0]
-        ch, title, bd, template, hook, status, persona_id, strat, formula_id = c.execute(
-            "SELECT p.channel_id, t.title, t.score_breakdown, p.template, p.hook_type, p.status, p.persona, ch.strategy, p.formula_id FROM productions p "
+        ch, title, bd, template, hook, status, persona_id, strat, formula_id, fmt, parent = c.execute(
+            "SELECT p.channel_id, t.title, t.score_breakdown, p.template, p.hook_type, p.status, p.persona, ch.strategy, p.formula_id, p.format, p.parent_id FROM productions p "
             "JOIN topics t ON t.id=p.topic_id JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()
         persona = next((x for x in strat.get("personas", []) if x["id"] == persona_id), None)
         formula = formulas.get_formula(c, formula_id) if formula_id else None
         if status != "scripting":
             return {"skipped": f"status is {status}"}
+        if parent:
+            import clips  # a Short cut from an episode has no script of its own
+            return clips.cut(c, pid, may_move=True)
+        long = fmt == "long-16x9"
         article = (bd or {}).get("article") or title
-        sheet = fact_sheet(title, article, bd=bd)
+        sheet = fact_sheet(title, article, bd=bd, depth=2 if long else 1)
         save_artifact(c, pid, "factsheet", "script/factsheet-v{v}.json", sheet)
         c.execute("DELETE FROM claims WHERE production_id=%s", (pid,))
         src_pub = urllib.parse.urlparse(sheet["source_url"]).netloc or "en.wikipedia.org"
@@ -497,6 +507,10 @@ def script(payload):
             set_status(c, pid, "storyboard", {"attempts": len(attempts)})
             return {"production_id": pid, "words": len(text.split()), "attempts": len(attempts)}
 
+        if long:
+            import longform
+            text, chapters, checks, n = longform.write(c, pid, sheet, cfg, quality_profile, persona, guidance, strat.get("angle", ""))
+            return accept(text, checks, [{"attempt": n, "checks": checks, "words": len(text.split())}], chapters=chapters)
         feedback, attempts = "", []
         audience = learning.retention_lessons(c, ch)
         dialogue_mode = bool(strat.get("dialogue"))
@@ -604,11 +618,30 @@ def script(payload):
 
 # ---------- storyboard (deterministic) ----------
 
+def sentence_scenes(text, min_words):
+    """One scene per sentence; very short sentences join the next one, a short last one joins the one before. Pure."""
+    out, cur = [], []
+    for s in split_sentences(text):
+        cur.append(s)
+        if len(" ".join(cur).split()) >= min_words:
+            out.append(" ".join(cur)); cur = []
+    if cur:
+        if out and len(" ".join(cur).split()) < min_words:
+            out[-1] += " " + " ".join(cur)
+        else:
+            out.append(" ".join(cur))
+    return out
+
+
 def storyboard(payload):
     pid = payload["production_id"]
     with db() as c:
+        if c.execute("SELECT parent_id FROM productions WHERE id=%s", (pid,)).fetchone()[0]:
+            import clips
+            return clips.cut(c, pid)
         path, meta = latest(c, pid, "script")
         turns = (meta or {}).get("turns") or []
+        chapters, chapter_of = (meta or {}).get("chapters") or [], []   # an episode: each scene knows its chapter
         scene_items = []  # [(text, speaker_or_None, speaker_name_or_None)]
         if turns:
             for turn in turns:
@@ -625,20 +658,15 @@ def storyboard(payload):
                         scene_items[-1] = (prev_t + " " + " ".join(cur), prev_s, prev_n)
                     else:
                         scene_items.append((" ".join(cur), turn["speaker"], turn.get("name")))
+        elif chapters:
+            for n, ch in enumerate(chapters):
+                found = [(s, None, None) for s in sentence_scenes(ch["text"], 14)]
+                scene_items += found
+                chapter_of += [n] * len(found)
         else:
-            sents = split_sentences(path.read_text())
             # Owner feedback: footage must follow what is being said. One scene per sentence (very short ones merge
             # with the next), so each clip cuts in exactly when its sentence starts.
-            cur = []
-            for s in sents:
-                cur.append(s)
-                if len(" ".join(cur).split()) >= 7:
-                    scene_items.append((" ".join(cur), None, None)); cur = []
-            if cur:
-                if scene_items and len(" ".join(cur).split()) < 7:
-                    scene_items[-1] = (scene_items[-1][0] + " " + " ".join(cur), None, None)
-                else:
-                    scene_items.append((" ".join(cur), None, None))
+            scene_items = [(s, None, None) for s in sentence_scenes(path.read_text(), 7)]
         board = []
         for i, (text, spk, spk_name) in enumerate(scene_items, 1):
             words = re.findall(r"[A-Za-z][A-Za-z\-']+", text)
@@ -656,6 +684,8 @@ def storyboard(payload):
                 "transition": "cut" if i % 3 else "crossfade",
                 "sfx": "whoosh" if i == 1 else None,
             }
+            if chapters:
+                entry["chapter"] = chapter_of[i - 1]
             if spk:
                 entry["speaker"] = spk
                 entry["speaker_name"] = spk_name or ("Host" if spk == "A" else "Agy")
@@ -663,19 +693,22 @@ def storyboard(payload):
         # Owner feedback: visuals must match each scene's context. Ask the local LLM for a concrete, filmable
         # stock-footage search per scene; keep the keyword query as a fallback.
         try:
-            listing = "\n".join(f"{b['scene']}. {b['narration']}" for b in board)
-            text, _ = llm.complete(c, "writer", [
-                {"role": "system", "content": "You pick stock footage for educational videos."},
-                {"role": "user", "content": f"Topic: {meta.get('text', '')[:80]}\n\nScenes:\n{listing}\n\nFor each scene, give a 2 to 4 word stock-video "
-                 "search phrase for something concrete and visible that matches what is being said (objects, places, actions; no names of people, "
-                 "no abstract ideas). One line per scene, same order, format: <number>. <phrase>"}],
-                max_tokens=400, production_id=pid, task="visual_queries", temperature=0.3)
-            found = dict((int(m.group(1)), m.group(2).strip().strip('"')) for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", text, re.M))
+            found = {}
+            for at in range(0, len(board), 30):  # an episode has too many scenes for one reply
+                listing = "\n".join(f"{b['scene']}. {b['narration']}" for b in board[at:at + 30])
+                text, _ = llm.complete(c, "writer", [
+                    {"role": "system", "content": "You pick stock footage for educational videos."},
+                    {"role": "user", "content": f"Topic: {meta.get('text', '')[:80]}\n\nScenes:\n{listing}\n\nFor each scene, give a 2 to 4 word stock-video "
+                     "search phrase for something concrete and visible that matches what is being said (objects, places, actions; no names of people, "
+                     "no abstract ideas). One line per scene, same order, format: <number>. <phrase>"}],
+                    max_tokens=400, production_id=pid, task="visual_queries", temperature=0.3)
+                found.update((int(m.group(1)), m.group(2).strip().strip('"')) for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", text, re.M))
             for b in board:
                 if found.get(b["scene"]):
                     b["asset_query"], b["keyword_query"] = found[b["scene"]][:60], b["asset_query"]
         except Exception as e:
             board[0]["visual_query_error"] = str(e)[:200]
-        save_artifact(c, pid, "storyboard", "storyboard/storyboard-v{v}.json", {"production_id": pid, "scenes": board})
+        save_artifact(c, pid, "storyboard", "storyboard/storyboard-v{v}.json", {
+            "production_id": pid, "scenes": board, **({"chapters": [{k: ch.get(k) for k in ("title", "question", "model")} for ch in chapters]} if chapters else {})})
         set_status(c, pid, "tts", {"scenes": len(board)})
         return {"production_id": pid, "scenes": len(board)}

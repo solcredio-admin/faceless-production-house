@@ -20,7 +20,7 @@ Keep the same handle on every platform per channel.
 ## Connecting YouTube (live; audit needed for public uploads)
 
 1. **Google Cloud project** (`fphouse-publisher`):
-   - Enable **YouTube Data API v3** and **YouTube Analytics API**.
+   - Enable **YouTube Data API v3** and **YouTube Analytics API**. Also enable **YouTube Reporting API** for the thumbnail tests of episodes.
    - OAuth consent screen: keep status **In production** (or refresh tokens expire every 7 days).
    - Credentials → **OAuth client ID → Web application**, adding the redirect URI shown on `/accounts` (`https://fphouse.solcredio.net/api/accounts/callback`).
    - Save the client ID and secret on `/accounts` (stored in emeruth `secrets/apps/youtube.json`, `chmod 600`; legacy `.env` `YOUTUBE_CLIENT_ID`/`SECRET` also works).
