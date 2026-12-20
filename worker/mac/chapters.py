@@ -22,6 +22,8 @@ def split(inputs):
         def moved(items):
             return [{**x, "start": at(x["start"]), "end": at(x["end"])} for x in items if a - 1 / fps < x["start"] < b - 1 / fps and at(x["end"]) > at(x["start"])]
         scenes = moved([plan["scenes"][i] for i in own])
+        if not scenes:
+            continue
         scenes[0]["start"] = 0.0   # snapping can leave a fraction of a frame that no scene covers: Blender would draw the last one there
         text = [{**x, "words": [{**w, "s": at(w["s"]), "e": at(w["e"])} for w in x["words"]]} for x in moved(plan["text"])]
         out.append({**inputs, "spoken_hook": n == 0,

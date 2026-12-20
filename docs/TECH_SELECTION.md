@@ -112,4 +112,4 @@ Average finished Short: **13 MB**, 55–60 s. LLM memory peaks at ~6 GiB (cap ra
 - **Licensed music & SFX packs (Phase 0 & 10):** drop licensed tracks into `/work/library/music` and wire `sfx/manifest.json` packs into `sound.py` to replace synthesized chords/beeps.
 - **Educational visual primitives (Phase 10):** extend Blender beyond 5 basic shapes to animated charts, timelines, comparison scales, and optional public-domain visual anchors.
 - **Multimodal frame + audio QA (Phase 11):** `review_bot.py` is currently text-only and blind to rendered pixels/voice; needs a vision-capable inspection pass + targeted single-stage auto-revision.
-- **Automated long-form 16:9 (Phase 12):** curated uploads already support 16:9 (up to 10 min), while the automated pipeline is still Shorts-only (`short-9x16`).
+- **Automated long-form 16:9 (Phase 12):** built and tested (`longform.py`, `clips.py`, `packaging.py`, `worker/mac/chapters.py`); disabled by default (`settings.content.long.enabled = false`) until deployed and benchmarked on the Mac.

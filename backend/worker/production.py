@@ -135,6 +135,8 @@ def start_production(payload):
                     template, hook_type = bundle["template"], bundle["hook_type"]
                     if bundle["style"]:
                         style = bundle["style"]
+        if long:  # an episode is not written to a template or hook type, so its results must not count for one
+            template, hook_type = "episode", None
         c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path, style, formula_id) "
                   "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'scripting',%s,%s,%s)",
                   (pid, ch, tid, "long-16x9" if long else "short-9x16", template, hook_type,
@@ -212,8 +214,8 @@ def _fetch_article_facts(url, limit=18):
     return [s for p in page.out for s in sentences(" ".join(p.split()))][:limit]
 
 
-def fact_sheet(title, article, bd=None, depth=1):
-    """Facts come only from sources we fetched, never from the model's memory. depth: how much more to read for an episode.
+def fact_sheet(title, article, bd=None):
+    """Facts come only from sources we fetched, never from the model's memory.
     Supports Wikipedia subjects, direct curated AI news items, and multi-source Trend Radar topics."""
     bd = bd or {}
     if bd.get("source") == "trend_radar" and not article:
@@ -265,7 +267,7 @@ def fact_sheet(title, article, bd=None, depth=1):
     d = wiki({"action": "query", "prop": "extracts", "explaintext": 1, "exsectionformat": "plain", "titles": article})
     pages = d.get("query", {}).get("pages", [])
     text = (pages[0].get("extract") or "") if pages else ""
-    facts = sentences(text[:8000 * depth])[:40 * depth]
+    facts = sentences(text[:8000])[:40]
     if len(facts) < 5:
         raise RuntimeError(f"not enough source material for {article!r} ({len(facts)} sentences)")
     url = f"https://en.wikipedia.org/wiki/{article.replace(' ', '_')}"
@@ -473,7 +475,7 @@ def script(payload):
             return clips.cut(c, pid, may_move=True)
         long = fmt == "long-16x9"
         article = (bd or {}).get("article") or title
-        sheet = fact_sheet(title, article, bd=bd, depth=2 if long else 1)
+        sheet = fact_sheet(title, article, bd=bd)
         save_artifact(c, pid, "factsheet", "script/factsheet-v{v}.json", sheet)
         c.execute("DELETE FROM claims WHERE production_id=%s", (pid,))
         src_pub = urllib.parse.urlparse(sheet["source_url"]).netloc or "en.wikipedia.org"

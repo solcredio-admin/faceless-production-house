@@ -172,7 +172,7 @@ def review(payload):
         row = c.execute(
             "SELECT p.status, p.channel_id, ch.name, t.title, t.score, "
             "p.updated_at <= now() - interval '5 minutes', "
-            "coalesce(ch.autonomy_tier, 2), coalesce(ch.circuit_breaker, '{}'::jsonb) "
+            "coalesce(ch.autonomy_tier, 2), coalesce(ch.circuit_breaker, '{}'::jsonb), p.template, p.format "
             "FROM productions p "
             "JOIN channels ch ON ch.id=p.channel_id JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)
         ).fetchone()
@@ -181,6 +181,8 @@ def review(payload):
         status, channel_id, channel_name, topic, topic_score, review_due = row[:6]
         autonomy_tier = row[6] if len(row) > 6 else 2
         circuit_breaker = row[7] if len(row) > 7 else {}
+        template = row[8] if len(row) > 8 else None
+        fmt = row[9] if len(row) > 9 else "short-9x16"
         if status != "awaiting_review":
             return {"production_id": pid, "decision": "skipped", "status": status}
         if not review_due:
@@ -237,9 +239,10 @@ def review(payload):
             scene_assets = c.execute(
                 "SELECT kind, meta FROM artifacts WHERE production_id=%s AND kind LIKE 'scene%%_video' ORDER BY kind", (pid,)
             ).fetchall()
+            is_long = fmt == "long-16x9"
             candidate = {
-                "production_id": pid, "channel": channel_name, "topic": topic, "topic_score": float(topic_score),
-                "script": script[:5000], "verified_facts": facts.get("facts", [])[:25],
+                "production_id": pid, "channel": channel_name, "format": fmt, "topic": topic, "topic_score": float(topic_score),
+                "script": script[:10000 if is_long else 5000], "verified_facts": facts.get("facts", [])[:45 if is_long else 25],
                 "source_url": facts.get("source_url"),
                 "scenes": [{"scene": s.get("scene"), "narration": s.get("narration"),
                             "asset_query": s.get("asset_query"), "on_screen_text": s.get("on_screen_text")}
@@ -318,7 +321,7 @@ def review(payload):
                 if {"boring_topic", "wrong_niche"} & set(sure):
                     c.execute("UPDATE topics SET status='rejected' WHERE id=(SELECT topic_id FROM productions WHERE id=%s)", (pid,))
                 import learning
-                learning.calibrate(c, channel_id, sure, relax_on_failures=False)
+                learning.calibrate(c, channel_id, () if template in learning.NOT_A_SHORT else sure, relax_on_failures=False)
         c.execute(
             "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES "
             "('quality-bot','production',%s,%s,%s)",

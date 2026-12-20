@@ -78,28 +78,39 @@ def analyse(c, pid):
             "factsheet": json.loads(latest(c, pid, "factsheet")[0].read_text())}
 
 
+def used_spans(c, parent):
+    """Every part of an episode its clips show or were moved away from, so a refused part never comes back."""
+    rows = c.execute("SELECT clip FROM productions WHERE parent_id=%s", (parent,)).fetchall()
+    return [tuple(x) for (clip,) in rows if clip for x in [(clip["first"], clip["last"]), *clip.get("tried", [])]]
+
+
 def spawn(payload):
     """Start the children of one wave. The event makes a wave run once, also when it finds nothing worth cutting."""
     pid, wave = payload["production_id"], int(payload["wave"])
     with db() as c:
-        ch, tid, template, hook, persona, speed, style, formula, known = c.execute(
-            "SELECT channel_id, topic_id, template, hook_type, persona, voice_speed, style, formula_id, clip FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()
+        ch, tid, persona, speed, style, formula, known = c.execute(
+            "SELECT channel_id, topic_id, persona, voice_speed, style, formula_id, clip FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()
         if c.execute("SELECT 1 FROM events WHERE entity='production' AND entity_id=%s AND action='clips_cut' AND detail->>'wave'=%s", (pid, str(wave))).fetchone():
             return {"skipped": "this wave was cut before"}
         if not known:
             known = analyse(c, pid)
             c.execute("UPDATE productions SET clip=%s WHERE id=%s", (Jsonb(known), pid))
-        title, url, curve = c.execute(
-            "SELECT pu.detail->>'title', pu.url, (SELECT ms.metrics->'retention' FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket='7d') "
-            "FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pu.production_id=%s AND pa.platform='youtube' AND pu.status='published'", (pid,)).fetchone()
-        taken = [tuple(x) for x in c.execute("SELECT (clip->>'first')::int, (clip->>'last')::int FROM productions WHERE parent_id=%s", (pid,)).fetchall()]
+        pub_row = c.execute(
+            "SELECT coalesce(pu.detail->>'title', t.title, ''), pu.url, "
+            "(SELECT ms.metrics->'retention' FROM metrics_snapshots ms WHERE ms.publication_id=pu.id AND ms.age_bucket='7d') "
+            "FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
+            "JOIN productions p ON p.id=pu.production_id JOIN topics t ON t.id=p.topic_id "
+            "WHERE pu.production_id=%s AND pa.platform='youtube' AND pu.status='published'", (pid,)).fetchone()
+        if not pub_row:
+            return {"skipped": "episode is not published on youtube"}
+        title, url, curve = pub_row
         made = []
-        for a, b in pick_clips(known["scenes"], known["duration_s"], PER_WAVE, curve or (), taken):
+        for a, b in pick_clips(known["scenes"], known["duration_s"], PER_WAVE, curve or (), used_spans(c, pid)):
             today = date.today()
             kid = f"P-{today:%Y-%m}-{c.execute('SELECT nextval(%s)', ('production_seq',)).fetchone()[0]:04d}"
-            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, hook_type, persona, voice_speed, status, storage_path, style, formula_id, parent_id, clip) "
-                      "VALUES (%s,%s,%s,'short-9x16',%s,%s,%s,%s,'scripting',%s,%s,%s,%s,%s)",
-                      (kid, ch, tid, template, hook, persona, speed, str(WORK / "projects" / f"{today:%Y}" / f"{today:%m}" / kid), style, formula, pid,
+            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, persona, voice_speed, status, storage_path, style, formula_id, parent_id, clip) "
+                      "VALUES (%s,%s,%s,'short-9x16','clip',%s,%s,'scripting',%s,%s,%s,%s,%s)",
+                      (kid, ch, tid, persona, speed, str(WORK / "projects" / f"{today:%Y}" / f"{today:%m}" / kid), style, formula, pid,
                        Jsonb({"first": a, "last": b, "wave": wave, "parent_title": title, "parent_url": url})))
             set_status(c, kid, "scripting", {"clip_of": pid, "scenes": [a, b]})
             made.append(kid)
@@ -128,12 +139,11 @@ def cut(c, pid, may_move=False):
     sent_back = may_move and c.execute("SELECT 1 FROM feedback f WHERE f.production_id=%s AND f.decision='revise' AND f.created_at > "
                           "(SELECT max(a.created_at) FROM artifacts a WHERE a.production_id=%s AND a.kind='script')", (pid, pid)).fetchone()
     if sent_back:  # the words are the episode's own, so another version means another part of it
-        taken = [tuple(x) for x in c.execute("SELECT (clip->>'first')::int, (clip->>'last')::int FROM productions WHERE parent_id=%s", (parent,)).fetchall()]
-        other = pick_clips(scenes, known["duration_s"], 1, taken=taken)
+        other = pick_clips(scenes, known["duration_s"], 1, taken=used_spans(c, parent))
         if not other:
             raise RuntimeError("no other part of the episode works as a Short: reject this clip")
-        span = other[0]
-        c.execute("UPDATE productions SET clip = clip || %s WHERE id=%s", (Jsonb({"first": span[0], "last": span[1]}), pid))
+        tried, span = [*clip.get("tried", []), list(span)], other[0]
+        c.execute("UPDATE productions SET clip = clip || %s WHERE id=%s", (Jsonb({"first": span[0], "last": span[1], "tried": tried}), pid))
     part = scenes[span[0]:span[1] + 1]
     text = " ".join(s["narration"] for s in part)
     save_artifact(c, pid, "factsheet", "script/factsheet-v{v}.json", known["factsheet"])

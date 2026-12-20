@@ -27,8 +27,8 @@ V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Mac Blende
 |---|---|
 | `dashboard/` | Studio web app (Next.js): 3D Worker Town (`/`), Review & Cut Editor (`/review`), Overview & Stats (`/portfolio`), Topics (`/topics`), Styles (`/styles`), Accounts (`/accounts`), Build Progress (`/build`). |
 | `dashboard/data/progress.json` | Source of build progress shown on `/build`. |
-| `backend/worker/` | FastAPI worker API, Postgres job queue, feeder, research, script/QA, TTS/subtitles, sound, FFmpeg render, curated stages, review bot, publishing adapters, analytics & bandit. |
-| `worker/mac/` | Mac render worker: Claude-designed Blender 3D scenes (`scene_design.py`), 4 visual looks, motion overlays, curated storyboards. |
+| `backend/worker/` | FastAPI worker API, Postgres job queue, feeder, research, script/QA, long-form episodes (`longform.py`, `clips.py`, `packaging.py`), TTS/subtitles, sound, FFmpeg render, curated stages, review bot, publishing adapters, analytics & bandit. |
+| `worker/mac/` | Mac render worker: Claude-designed Blender 3D scenes (`scene_design.py`), chunked 16:9 chapter rendering (`chapters.py`), 4 visual looks, motion overlays, curated storyboards. |
 | `styles/` | Registered visual styles (`blender-3d`, `flat-2d`, `vox-explainer`, `stick-figure`) and schema. |
 | `deploy/compose.yaml` | The compose file used on emeruth (`~/compose/fphouse/`). |
 | `.github/workflows/dashboard-image.yml` | Builds `ghcr.io/solcredio-admin/fphouse-dashboard` on every push to `main` that touches `dashboard/`. |
@@ -65,7 +65,7 @@ No em or en dashes in any file under `styles/`; the checks enforce it. `render_e
 
 ## Mac motion & scene renderer
 
-[worker/mac/motion/](worker/mac/motion/) renders both full Blender 3D scenes (designed per scene from the script via `worker/mac/scene_design.py`) and the motion overlay layer (hook words, count-ups, callouts, transitions, camera moves) with headless Blender at 1080x1920, 30 fps. The Mac render worker (`worker/mac/render_worker.py`) runs this automatically for Blender-assigned productions.
+[worker/mac/motion/](worker/mac/motion/) renders both full Blender 3D scenes (designed per scene from the script via `worker/mac/scene_design.py`) and the motion overlay layer (hook words, count-ups, callouts, transitions, camera moves) with headless Blender at 1080x1920 (Shorts) or 1920x1080 (episodes), 30 fps. The Mac render worker (`worker/mac/render_worker.py`) runs this automatically for Blender-assigned productions.
 
 ```bash
 .venv/bin/python backend/worker/motion_plan.py vox-explainer storyboard.json words.json 58.9 plan.json

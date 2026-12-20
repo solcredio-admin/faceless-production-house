@@ -88,10 +88,10 @@ Problems a reset can't fix (no topic above the threshold, the LLM down for hours
 
 Settings: `settings.content.long`. New episodes need `enabled`; `clips` and `package_test` act on any published episode.
 
-1. **Episode:** a topic whose Short scored at least `min_topic_audience_score` after 7 days gets a `long-16x9` production, one at a time. `longform.py` writes an outline, then each chapter, and checks every number against the fact sheet. The normal stages, QA and review follow.
+1. **Episode:** a topic whose Short scored at least `min_topic_audience_score` after 7 days gets a `long-16x9` production, one at a time. `longform.py` writes an outline, then each chapter, and checks every number against the fact sheet; `timestamps()` anchors the first chapter at `0:00`. `review_bot` inspects up to 45 verified facts and 10,000 script characters for episodes.
 2. **Render:** `worker/mac/chapters.py` draws chapter by chapter and keeps finished ones in `WORK_DIR/chapters/<production>` until the upload is verified, so a retry only draws what is missing. The key covers a chapter's inputs, not the renderer's code: clear that folder after changing the renderer while an episode is unfinished.
 3. **Shorts:** once the episode is public, the `clips` job picks whole scenes from its chapters and starts up to three child productions (`productions.parent_id`), and more from other parts when the 7-day retention curve is in. They are drawn fresh in 9:16 and go through normal QA and review.
-4. **Thumbnails:** three per episode (`packaging.py`), all shown on the review page. `package_test` shows each for `package_days`, reads the click-through rate from the YouTube Reporting API and keeps the winner. Results feed the choice of the next archetypes.
+4. **Thumbnails:** three per episode (`packaging.py`), all shown on the review page. `package_test` shows each for `package_days`, aggregates daily impressions and impression-weighted CTR from the YouTube Reporting API (`channel_reach_basic_a1`), keeps the winner, and is idempotent once settled. Results feed the choice of the next archetypes.
 
 ## Planned additions (see ROADMAP.md V2)
 

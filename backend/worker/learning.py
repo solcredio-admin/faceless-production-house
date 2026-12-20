@@ -146,6 +146,9 @@ def _clip(k, v):
     return max(lo, min(hi, v))
 
 
+NOT_A_SHORT = ("episode", "clip")   # templates whose feedback says nothing about the rules for written Shorts
+
+
 def tighten(profile, reasons):
     """A reviewer rejected something QA passed: make the matching check stricter. Pure, unit-tested."""
     p = dict(profile)

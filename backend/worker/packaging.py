@@ -54,6 +54,10 @@ def pick_three(stats, rng=None):
 
 # ---------- titles ----------
 
+def reply_json(text):
+    return json.loads(re.search(r"\{.*\}", text, re.S).group(0))
+
+
 def check_packages(d, wanted, script_text):
     """The packages in the wanted order, or ValueError saying what to fix. Pure."""
     by, spoken, out, bad = {p["archetype"]: p for p in d["packages"]}, {n.strip(".,") for n in NUM.findall(script_text)}, [], []
@@ -89,7 +93,7 @@ def packages(c, pid, channel, script_text, hint=""):
                                     max_tokens=500, production_id=pid, task="packaging", temperature=0.7, schema=SCHEMA)
         c.commit()
         try:
-            return check_packages(json.loads(re.search(r"\{.*\}", text, re.S).group(0)), wanted, script_text)
+            return check_packages(reply_json(text), wanted, script_text)
         except (AttributeError, KeyError, TypeError, ValueError) as e:
             feedback = f"\n\nYour previous reply was refused: {e}. Reply with the corrected JSON."
     raise RuntimeError(f"no usable title packages after 3 attempts ({feedback.strip()[:300]})")
@@ -120,7 +124,11 @@ def quiet_moments(times, busy, n=12):
 
 def draw(mp4, at_s, text, accent, out):
     """A caption-free part of the frame, darkened on the left, with at most four large words."""
-    spot, bgr = thumb_layout(text), "&H00%s%s%s" % tuple(accent.lstrip("#").upper()[i:i + 2] for i in (4, 2, 0))
+    spot = thumb_layout(text)
+    if not spot:
+        raise ValueError(f"thumbnail text does not fit in safe zone: {text!r}")
+    accent = (accent or "#F59E0B").lstrip("#").upper()
+    bgr = "&H00%s%s%s" % tuple(accent[i:i + 2] for i in (4, 2, 0))
     with tempfile.TemporaryDirectory() as tmp:
         ass = Path(tmp) / "t.ass"
         body = "\\N".join(re.sub(r"[{}\\]", "", l) if i else r"{\1c%s&}%s{\1c&HFFFFFF&}" % (bgr, re.sub(r"[{}\\]", "", l)) for i, l in enumerate(spot["lines"]))
@@ -145,7 +153,7 @@ def thumbnails(c, pid, pack, times, busy, accent):
         s = multimodal_qa._probe_signalstats(mp4, at)
         return s.get("ymax", 0) - s.get("ymin", 0) + 2 * s.get("satavg", 0)
     best = sorted(quiet_moments(times, busy), key=punch, reverse=True)
-    for i in (2, 1, 0):
+    for i in reversed(range(len(pack))):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "thumb.jpg"
             at = best[i % len(best)]
@@ -204,13 +212,16 @@ def reach(tok, days, video):
             if r["startTime"] not in newest or r["createTime"] > newest[r["startTime"]]["createTime"]:
                 newest[r["startTime"]] = r   # YouTube reissues corrected days
         page = d.get("nextPageToken")
-    out = {}
+    totals = {}
     for r in newest.values():
         for row in csv.DictReader(io.StringIO(call(r["downloadUrl"]).decode())):
             day = row["date"].replace("-", "")
             if row["video_id"] == video and day in days:
-                out[day] = (int(float(row["video_thumbnail_impressions"] or 0)), float(row["video_thumbnail_impressions_ctr"] or 0))
-    return out
+                imp = int(float(row["video_thumbnail_impressions"] or 0))
+                ctr = float(row["video_thumbnail_impressions_ctr"] or 0)
+                prev_imp, prev_clicks = totals.get(day, (0, 0.0))
+                totals[day] = (prev_imp + imp, prev_clicks + imp * ctr)
+    return {day: (imp, clicks / imp if imp else 0.0) for day, (imp, clicks) in totals.items()}
 
 
 def package_test(payload):
@@ -225,7 +236,7 @@ def package_test(payload):
         yt, now = YouTube(), datetime.now(timezone.utc)
         tok = yt.token({"credential_ref": cred})
         def rows():
-            return c.execute("SELECT variant, live_from, live_to, image FROM package_tests WHERE publication_id=%s ORDER BY variant", (pub,)).fetchall()
+            return c.execute("SELECT variant, live_from, live_to, image, outcome FROM package_tests WHERE publication_id=%s ORDER BY variant", (pub,)).fetchall()
         def show(image):
             with tempfile.TemporaryDirectory() as tmp:
                 f = Path(tmp) / "t.jpg"
@@ -242,6 +253,8 @@ def package_test(payload):
                           (pub, i, archetype, text, Path(path).read_bytes(), published if i == 0 else None))
             return {"publication_id": pub, "started": len(found)}
         tests = rows()
+        if all(r[4] is not None for r in tests):
+            return {"publication_id": pub, "skipped": "already finished"}
         live = next((r for r in tests if r[1] and not r[2]), None)
         if live:
             if now - live[1] < timedelta(days=cfg["package_days"]):
@@ -270,9 +283,10 @@ def package_test(payload):
             n = sum(x for x, _ in got)
             result.append((v, n, sum(x * r for x, r in got) / n if n else 0.0))
         outcome = verdict(result, cfg["package_min_impressions"])
-        keep = next((v for v, o in outcome.items() if o == "won"), 0)
+        by_variant = {r[0]: r[3] for r in tests}
+        keep = next((v for v, o in outcome.items() if o == "won"), tests[0][0])
         if keep != tests[-1][0]:
-            show(tests[keep][3])
+            show(by_variant[keep])
         for v, n, rate in result:
             c.execute("UPDATE package_tests SET impressions=%s, ctr=%s, outcome=%s WHERE publication_id=%s AND variant=%s", (n, rate, outcome[v], pub, v))
         return {"publication_id": pub, "kept": keep, "outcome": outcome}

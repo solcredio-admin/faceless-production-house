@@ -15,6 +15,7 @@ from render import LONG, chapter_spans, credits, no_dashes, scene_times
 OPENING, CLOSING = "Cold open", "The takeaway"
 PART_ATTEMPTS = 3
 MIN_FACTS = 24   # fewer lines than this cannot carry five minutes without padding
+PLAN_FACTS = 45  # the local model's 8192 tokens are shared with every other call that runs at the same time
 
 OUTLINE = {
     "type": "object", "additionalProperties": False, "required": ["cold_open", "chapters", "takeaway"],
@@ -40,10 +41,6 @@ def proven_topic(c, channel, cfg):
 
 
 # ---------- script ----------
-
-def _json(reply):
-    return json.loads(re.search(r"\{.*\}", reply, re.S).group(0))
-
 
 def _problems(text, sheet, cfg):
     """What is wrong with one part of the narration, as hints for the next attempt. Pure."""
@@ -94,7 +91,7 @@ def _ask(c, cfg, system, prompt, schema, max_tokens, pid, accept):
                                 max_tokens=max_tokens, production_id=pid, task="long_script", schema=schema)
         c.commit()  # keep the ai_usage row
         try:
-            return accept(_json(reply)), attempt
+            return accept(packaging.reply_json(reply)), attempt
         except (AttributeError, KeyError, TypeError, ValueError) as e:
             feedback = f"\n\nYour previous reply was refused: {e}. Fix that and reply with the JSON again."
     raise RuntimeError(f"long script: no usable reply after {PART_ATTEMPTS} attempts ({feedback.strip()[:300]})")
@@ -110,7 +107,7 @@ def write(c, pid, sheet, cfg, profile, persona, guidance=(), angle=""):
     system = "You write gripping, accurate educational documentaries that make one idea at a time clear."
     if persona:
         system += f" Your voice: {persona['style']}."
-    facts = "\n".join(f"[{i}] {f}" for i, f in enumerate(sheet["facts"], 1))
+    facts = "\n".join(f"[{i}] {f}" for i, f in enumerate(sheet["facts"][:PLAN_FACTS], 1))
     extra = (f"\nThis channel's point of view: {angle}" if angle else "") + "".join(f"\n- {g}" for g in guidance)
     outline, used = _ask(
         c, cfg, system,
@@ -119,7 +116,7 @@ def write(c, pid, sheet, cfg, profile, persona, guidance=(), angle=""):
         "- chapters: 3 to 5, each building on the one before. title: 1 to 6 words. question: the one question it answers. "
         "model: the mental model or mechanism the viewer keeps. facts: the numbers of at least 3 facts it uses; do not reuse a fact across chapters.\n"
         f"- takeaway: 40 to 90 spoken words that join the chapters into one insight and answer the cold open.\n{rules}{extra}",
-        OUTLINE, 1500, pid, lambda d: check_outline(d, sheet, cfg, profile["max_hook_words"]))
+        OUTLINE, 1000, pid, lambda d: check_outline(d, sheet, cfg, profile["max_hook_words"]))
     attempts = used
     words = (size["target_words"] - len((outline["cold_open"] + " " + outline["takeaway"]).split())) // len(outline["chapters"])
     chapters = [{"title": OPENING, "question": None, "text": outline["cold_open"]}]
@@ -157,7 +154,8 @@ def write(c, pid, sheet, cfg, profile, persona, guidance=(), angle=""):
 
 def timestamps(spans):
     """YouTube chapters: the first at 0:00, one line each. spans: render.chapter_spans. Pure."""
-    return "\n".join(f"{int(s) // 60}:{int(s) % 60:02d} {title}" for title, s, _ in spans)
+    return "\n".join(f"{(0 if i == 0 else int(s)) // 60}:{(0 if i == 0 else int(s)) % 60:02d} {title}"
+                     for i, (title, s, _) in enumerate(spans))
 
 
 def metadata(c, pid, script_text, sheet, ch, ch_name, niche, rules, formula_hint):
@@ -169,7 +167,7 @@ def metadata(c, pid, script_text, sheet, ch, ch_name, niche, rules, formula_hint
     plan = build_plan(style_for(c, pid), board, words, audio_s)
     busy = [(x["start"], x["end"]) for k in ("text", "counters", "callouts") for x in plan[k]]
     pack = packaging.packages(c, pid, ch, script_text, "\n".join(x for x in (formula_hint, captions.style_hint(rules)) if x))
-    accent = c.execute("SELECT strategy->'brand'->>'accent' FROM channels WHERE id=%s", (ch,)).fetchone()[0]
+    accent = c.execute("SELECT strategy->'brand'->>'accent' FROM channels WHERE id=%s", (ch,)).fetchone()[0] or "#F59E0B"
     packaging.thumbnails(c, pid, pack, times, busy, accent)
     tags = ["#" + re.sub(r"[^A-Za-z0-9]", "", w) for w in (niche.split("-")[0], sheet["article"].split("(")[0], "learn") if w]
     kw_lines, tags = captions.apply(script_text, [], tags, rules)
@@ -204,11 +202,12 @@ def scoreboard(c, limit=20):
         sent, minutes = m.get("from_shorts") or {}, m.get("estimatedMinutesWatched")
         test = c.execute("SELECT outcome, thumb_text FROM package_tests pt JOIN publications pu ON pu.id=pt.publication_id "
                          "WHERE pu.production_id=%s ORDER BY (outcome='won') DESC NULLS LAST, variant LIMIT 1", (pid,)).fetchone()
-        own = (minutes or 0) - sent.get("minutes", 0)
+        sent_views, sent_min = sent.get("views", 0), sent.get("minutes", 0)
+        own = (minutes or 0) - sent_min
         out.append({"id": pid, "channel_id": ch, "title": title, "url": url, "published_at": at, "views": m.get("views"),
                     "watch_minutes": minutes, "shorts": made, "shorts_views": int(clip_views) if clip_views is not None else None,
                     "from_shorts_views": sent.get("views"),
-                    "click_through_pct": round(100 * sent["views"] / float(clip_views), 2) if sent and clip_views else None,
-                    "watch_lift_pct": round(100 * sent["minutes"] / own, 1) if sent and own > 0 else None,
+                    "click_through_pct": round(100 * sent_views / float(clip_views), 2) if sent and clip_views else None,
+                    "watch_lift_pct": round(100 * sent_min / own, 1) if sent and own > 0 else None,
                     "thumbnail": test[1] if test and test[0] == "won" else None, "testing": bool(test and test[0] is None)})
     return out

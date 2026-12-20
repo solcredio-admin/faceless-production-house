@@ -279,8 +279,9 @@ def chapter_spans(board, times):
     """[(title, start, end)] of an episode's chapters; [] for a Short. Pure. times: scene_times of the board."""
     out = []
     for n, ch in enumerate(board.get("chapters") or []):
-        own = [t for sc, t in zip(board["scenes"], times) if sc["chapter"] == n]
-        out.append((ch["title"], own[0][0], own[-1][1]))
+        own = [t for sc, t in zip(board["scenes"], times) if sc.get("chapter") == n]
+        if own:
+            out.append((ch["title"], own[0][0], own[-1][1]))
     return out
 
 
@@ -451,7 +452,7 @@ def funnel(board, brand, cfg, total):
     acc = "&H%s%s%s&" % tuple(brand["accent"].lstrip("#").upper()[i:i + 2] for i in (4, 2, 0))
     W, H, ms = cfg["width"], cfg["height"], round(total * 1000)
     end, card = ass_time(total), ass_time(max(total - 3.0, 0))
-    title = re.sub(r"[{}\\]", "", no_dashes(board["funnel"]["title"]))
+    title = re.sub(r"[{}\\]", "", no_dashes(board["funnel"].get("title") or ""))
     lines, y = textwrap.wrap(title, 26)[:3], int(H * 0.55)   # above the captions, clear of the app's side buttons
     h = 130 + 76 * len(lines)
     return "\n".join([
@@ -702,9 +703,8 @@ def metadata(payload):
         desc = f"{first}\n\n{full}{credits(c, pid, sheet)}\n\n{''.join(l + chr(10) + chr(10) for l in kw_lines)}{' '.join(dict.fromkeys(tags))}".strip()
         meta = {"title": titles[0], "title_options": titles, "description": desc, "hashtags": list(dict.fromkeys(tags)),
                 "category": "Education", "made_for_kids": False, "synthetic_media_disclosure": False, "channel": ch_name}
-        if clip:  # no API pins a comment or sets a Short's related video, so the review page shows both for the owner to add
+        if clip:  # no API pins a comment or sets a Short's related video, so the review page shows the owner what to add
             meta["pinned_comment"] = f"Watch the full episode: {clip['parent_title']} {clip['parent_url']}"
-            meta["related_video"] = clip["parent_url"]
         save_artifact(c, pid, "metadata", "metadata/youtube-v{v}.json", meta)
         set_status(c, pid, "staging", {"title": titles[0]})  # archiver copies to TrueNAS; playback_check confirms it plays
         return {"production_id": pid, "title": titles[0]}

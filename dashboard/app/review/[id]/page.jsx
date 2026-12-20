@@ -135,7 +135,7 @@ export default async function ReviewPage({ params, searchParams }) {
           <h2>Script{p.script_meta?.human_supplied ? " (human-supplied)" : p.script_meta?.from === "speaker" ? " (your words, as kept)" : ""}</h2>
           <p className="script">{p.script}</p>
           <p className="note">
-            Persona {p.persona || "default"} · template {p.template} · hook {p.hook_type} · voice speed {p.voice_speed ?? 1}
+            Persona {p.persona || "default"} · template {p.template}{p.hook_type ? ` · hook ${p.hook_type}` : ""} · voice speed {p.voice_speed ?? 1}
             {p.narration?.duration_s ? ` · ${Math.round(p.narration.duration_s)} s` : ""}
           </p>
           {p.script_meta?.lessons_applied?.length > 0 && (

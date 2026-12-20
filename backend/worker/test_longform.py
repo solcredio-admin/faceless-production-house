@@ -55,6 +55,7 @@ class Chapters(unittest.TestCase):
         spans = render.chapter_spans(b, times)
         self.assertEqual([s[0] for s in spans], ["Part 0", "Part 1", "Part 2", "Part 3"])
         self.assertTrue(longform.timestamps(spans).startswith("0:00 Part 0\n0:14 Part 1\n"))
+        self.assertTrue(longform.timestamps([("Cold open", 1.8, 10.0), ("Gate 1", 10.0, 20.0)]).startswith("0:00 Cold open\n0:10 Gate 1"))
         shown = animate.cards(b, times)
         self.assertEqual(len(shown), 3)                       # the cold open shows its spoken hook instead
         plan = motion_plan.build_plan("flat-2d", b, words, audio)
@@ -130,6 +131,28 @@ class Packages(unittest.TestCase):
 
     def test_shorts_traffic(self):
         self.assertEqual(analytics.from_shorts([["YT_SEARCH", 5, 9], ["SHORTS_CONTENT_LINKS", 7, 21]]), {"views": 7, "minutes": 21})
+
+    def test_reach_aggregates_partitioned_rows_per_day(self):
+        csv_body = (
+            "date,video_id,country_code,video_thumbnail_impressions,video_thumbnail_impressions_ctr\n"
+            "20261202,vid1,US,1000,0.08\n"
+            "20261202,vid1,GB,500,0.02\n"
+            "20261202,other,US,999,0.50\n"
+        ).encode()
+        responses = [
+            json.dumps({"jobs": [{"id": "j1", "reportTypeId": "channel_reach_basic_a1"}]}).encode(),
+            json.dumps({"reports": [{"startTime": "2026-12-02T00:00:00Z", "createTime": "2026-12-04T00:00:00Z", "downloadUrl": "https://r/1"}]}).encode(),
+            csv_body,
+        ]
+        class _Resp:
+            def __init__(self, data): self._d = data
+            def read(self): return self._d
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        with mock.patch("urllib.request.urlopen", side_effect=[_Resp(r) for r in responses]):
+            got = packaging.reach("tok", {"20261202"}, "vid1")
+        self.assertEqual(got["20261202"][0], 1500)
+        self.assertAlmostEqual(got["20261202"][1], 90.0 / 1500, places=6)
 
 
 class FakeWriter:
@@ -250,7 +273,7 @@ class Chain(unittest.TestCase):
         self.drain()
         ep = self.one("SELECT id FROM productions WHERE format='long-16x9'")
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", ep), "awaiting_review")
-        self.assertEqual(sheet.call_args.kwargs["depth"], 2)
+        self.assertEqual(self.one("SELECT timeout_s FROM jobs WHERE kind='script' AND payload->>'production_id'=%s", ep), 7200)
         checks = self.one("SELECT checks FROM qa_reports WHERE production_id=%s", ep)
         self.assertEqual((checks["measurements"]["width"], checks["measurements"]["height"], checks["checks"]["aspect_16_9"]), (1920, 1080, True))
         meta = app.production_detail(ep)["metadata"]
@@ -287,6 +310,16 @@ class Chain(unittest.TestCase):
             clips.cut(c, kids[0][0])
         self.assertEqual(app.production_detail(kids[0][0])["script"], d["script"])
 
+        # episodes and clips say nothing about templates, hook types or the script rules for Shorts
+        with self.db() as c:
+            c.execute("UPDATE productions SET status='awaiting_review' WHERE id=%s", (kids[1][0],))
+            rules = c.execute("SELECT strategy->'qa' FROM channels WHERE id='CH03'").fetchone()[0]
+        app.review(kids[1][0], app.ReviewIn(decision="revise", reasons=["too_long", "weak_hook"], notes="", reviewer="owner"))
+        self.assertEqual(self.one("SELECT strategy->'qa' FROM channels WHERE id='CH03'"), rules)
+        with self.db() as c:
+            self.assertEqual(learning.arm_stats(c, "CH03", "hook_type"), {})
+            c.execute("UPDATE productions SET status='awaiting_review' WHERE id=%s", (kids[1][0],))
+
         # the retention curve starts a second wave from other parts of the episode
         with self.db() as c:
             c.execute("INSERT INTO metrics_snapshots (publication_id, age_bucket, metrics) VALUES (%s,'7d',%s)",
@@ -300,6 +333,22 @@ class Chain(unittest.TestCase):
         spans = self.rows("SELECT (clip->>'first')::int, (clip->>'last')::int FROM productions WHERE parent_id=%s ORDER BY 1", ep)
         self.assertGreaterEqual(len(spans), 3)
         self.assertTrue(all(a[1] < b[0] for a, b in zip(spans, spans[1:])), spans)
+
+        # every new version shows a part nobody refused yet, until none is left
+        seen = [tuple(r) for r in self.rows("SELECT (clip->>'first')::int, (clip->>'last')::int FROM productions WHERE parent_id=%s", ep)]
+        for _ in range(20):
+            with self.db() as c:
+                c.execute("INSERT INTO feedback (production_id, channel_id, decision, reviewer) VALUES (%s,'CH03','revise','owner')", (kids[0][0],))
+            try:
+                with production.db() as c:
+                    clips.cut(c, kids[0][0], may_move=True)
+            except RuntimeError as e:
+                self.assertIn("no other part", str(e))
+                break
+            seen.append(self.rows("SELECT (clip->>'first')::int, (clip->>'last')::int FROM productions WHERE id=%s", kids[0][0])[0])
+        else:
+            self.fail("clip revisions never run out")
+        self.assertTrue(all(a[1] < b[0] for a, b in zip(sorted(seen), sorted(seen)[1:])), seen)
 
         # no report, no test: the failure shows instead of leaving a test nobody can read
         with mock.patch.object(publishing.YouTube, "token", return_value="t"), mock.patch.object(packaging, "reach", side_effect=OSError("403")):

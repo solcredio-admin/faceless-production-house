@@ -512,6 +512,8 @@ def feed_once():
                     attempts, limit = MAX_ATTEMPTS.get(kind, 3), JOB_TIMEOUT_S.get(kind, 1800)
                     if kind == "render" and c.execute("SELECT format='long-16x9' FROM productions WHERE id=%s", (payload["production_id"],)).fetchone()[0]:
                         attempts, limit = 4, 6 * 3600   # finished chapters are kept, so each try goes on where the last one stopped
+                    if kind == "script" and c.execute("SELECT format='long-16x9' FROM productions WHERE id=%s", (payload["production_id"],)).fetchone()[0]:
+                        limit = 2 * 3600   # one model call per chapter, each tried up to three times
                     jid = c.execute("INSERT INTO jobs (kind, payload, priority, max_attempts, timeout_s) VALUES (%s,%s,%s,%s,%s) RETURNING id",
                                     (kind, Jsonb(payload), PRIORITY.get(kind, 200), attempts, limit)).fetchone()[0]
                     event(c, "feeder", "job", jid, "create", {"kind": kind, "payload": payload})
@@ -1117,7 +1119,7 @@ def review(pid: str, r: ReviewIn):
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (new, pid))
         event(c, r.reviewer, "production", pid, f"review_{r.decision}", {"reasons": r.reasons, "from": status, "to": new})
         import learning
-        qa_profile = None if curated_item else learning.calibrate(c, ch, r.reasons if r.decision != "approve" else ())  # QA learns from this review
+        qa_profile = None if curated_item else learning.calibrate(c, ch, r.reasons if r.decision != "approve" and template not in learning.NOT_A_SHORT else ())  # QA learns from this review
         if curated_item:
             event(c, r.reviewer, "production", pid, f"curated_{r.decision}", {**curated_stages.info(c, pid), "actor": r.reviewer})
         if status == "awaiting_review" and new in ("approved", "rejected"):

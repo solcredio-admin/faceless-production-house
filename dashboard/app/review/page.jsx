@@ -132,7 +132,7 @@ export default async function ReviewQueue({ searchParams }) {
               <Link href={`/review/${p.id}`} className="queue-link">
                 <span className="q-channel"><i className="ch-dot" style={{ background: channelColor(p.channel_id) }} />{p.channel_id}</span>
                 <span className="q-title">{p.source !== "auto" && <span className="status s-hold">Curated</span>} {p.topic}</span>
-                <span className="q-meta">{p.id} · {p.template} · {p.hook_type}{status === "awaiting_review" ? ` · arrived ${formatDate(p.updated_at)}` : ""}</span>
+                <span className="q-meta">{p.id} · {p.template}{p.hook_type ? ` · ${p.hook_type}` : ""}{status === "awaiting_review" ? ` · arrived ${formatDate(p.updated_at)}` : ""}</span>
               </Link>
             </li>
           ))}
