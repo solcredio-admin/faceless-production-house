@@ -168,10 +168,10 @@ Goal: Unlock high-RPM educational monetization, YPP watch-hour eligibility, and 
 3. **Automated Packaging Iteration:**
    - Generate 3 title + thumbnail pairs per long-form episode; run sequential or native YouTube A/B tests and let the Formula Bandit learn winning packaging archetypes.
 
-**Status (2026-12-20): built, audited, and unit-tested; not deployed, episodes off by default.** Unit and Mac chapter/composite tests pass (real-LLM and YouTube live runs still pending deployment). Three things differ from the plan:
+**Status (2026-12-20): built, audited, and unit-tested and deployed to emeruth; episodes off by default.** Unit and Mac chapter/composite tests pass (real-LLM and YouTube live runs still to do). Three things differ from the plan:
 - **By hand in YouTube Studio:** pinning the comment and setting each Short's related video link. Our API permissions cannot do either. The review page shows the text, and YouTube only counts click-through from that link.
 - **Thumbnail tests run one after another** and change the picture only, not the title. Studio's own Test & Compare gives a fairer split.
-- **Switch on** after deploying: `UPDATE settings SET value = jsonb_set(value,'{long,enabled}','true') WHERE key='content';` (channels, pace and length are in the same `long` object).
+- **Switch on:** `UPDATE settings SET value = jsonb_set(value,'{long,enabled}','true') WHERE key='content';` (channels, pace and length are in the same `long` object).
 
 **Exit criteria:** Automated pipeline produces >=10 publishable 5–10 min educational videos end-to-end; each spawns 3+ standalone Shorts; Shorts-to-parent traffic and watch-hour growth measured in Overview.
 

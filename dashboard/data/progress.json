@@ -535,17 +535,17 @@
         {
           "title": "Automated 16:9 multi-chapter educational pipeline on Mac",
           "status": "doing",
-          "note": "Built and tested, not deployed. Off until switched on; no real episode made yet."
+          "note": "Built, tested and deployed. Off until switched on; no real episode made yet."
         },
         {
           "title": "Own-content 9:16 Shorts clip engine",
           "status": "doing",
-          "note": "Built and tested, not deployed. The pinned comment and related video link are set by hand in YouTube Studio."
+          "note": "Built, tested and deployed. The pinned comment and related video link are set by hand in YouTube Studio."
         },
         {
           "title": "Automated title + thumbnail A/B packaging iteration",
           "status": "doing",
-          "note": "Built and tested, not deployed. Tests thumbnails one after another; titles stay as reviewed."
+          "note": "Built, tested and deployed. Tests thumbnails one after another; titles stay as reviewed."
         }
       ]
     },
