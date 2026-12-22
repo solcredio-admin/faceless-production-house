@@ -459,6 +459,15 @@ def dialogue_ok(turns, partner_name="Agy"):
     return speakers == {"A", "B"} and partner_name.lower() in full
 
 
+def local_model(c):
+    return c.execute("SELECT value->'writer'->>'model' FROM settings WHERE key='llm'").fetchone()[0]
+
+
+def structured_fits(c, role):
+    """The local 4B writer never passes the structured format's length check, so without the CLI bridge it writes plain narration."""
+    return role != "writer" or bool((os.environ.get("CLI_BRIDGE_URL") or "").strip() and llm.cli_subs_enabled(c))
+
+
 def script(payload):
     pid = payload["production_id"]
     with db() as c:
@@ -517,17 +526,19 @@ def script(payload):
         audience = learning.retention_lessons(c, ch)
         dialogue_mode = bool(strat.get("dialogue"))
         partner_name = strat.get("partner_name") or "Agy"
-        revising = cfg.get("script_revision") and not dialogue_mode
+        role = cfg.get("script_llm", "writer")
+        revising = cfg.get("script_revision") and not dialogue_mode and structured_fits(c, role)
         if revising:
             import script_revision  # imports this module, so not at the top
             ok, attempts = script_revision.generate(
                 c, sheet, persona, style_for(c, pid), cfg, quality_profile, target_words,
-                role=cfg.get("script_llm", "writer"), attempts=cfg["script_attempts"], lessons=guidance,
+                role=role, attempts=cfg["script_attempts"], lessons=guidance,
                 similarity=similarity, production_id=pid, angle_hint=strat.get("angle", ""), audience=audience)
             if ok:
                 last = attempts[-1]
                 return accept(last["script"], last["checks"], attempts, parts=last["parts"], claims=last["claims"])
             c.commit()
+            revising = attempts[-1]["model"] != local_model(c)  # subscriptions ran out: the local model gets the plain format
         used_angles = {r[0] for r in c.execute("SELECT a.meta->>'angle' FROM artifacts a JOIN productions p ON p.id=a.production_id "
                                               "WHERE a.kind='script' AND p.channel_id=%s ORDER BY a.created_at DESC LIMIT 2", (ch,))}
         angle = random.choice([a for a in ANGLES if a not in used_angles])

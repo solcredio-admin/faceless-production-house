@@ -69,6 +69,16 @@ class Phase115Tests(unittest.TestCase):
         self.assertEqual(u3["provider"], "http://llm:8080/v1")
         self.assertEqual(opener.call_count, 1)  # never called CLI bridge at all
 
+    def test_local_writer_gets_the_plain_script_format(self):
+        import production
+        on, off = _FakeConn({}), _FakeConn({}, cli_subs_enabled=False)
+        with mock.patch.dict(os.environ, {"CLI_BRIDGE_URL": "http://10.251.30.1:8765"}):
+            self.assertTrue(production.structured_fits(on, "writer"))
+            self.assertFalse(production.structured_fits(off, "writer"))
+            self.assertTrue(production.structured_fits(off, "claude"))
+        with mock.patch.dict(os.environ, {"CLI_BRIDGE_URL": ""}):
+            self.assertFalse(production.structured_fits(on, "writer"))
+
     def test_style_from_reference_video_md_and_llm_fallback(self):
         a = {
             "width": 1080, "height": 1920, "duration_s": 12.0, "has_audio": True,
