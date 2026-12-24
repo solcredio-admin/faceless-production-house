@@ -113,12 +113,12 @@ def evaluate_circuit_breakers(c):
             "WHERE p.channel_id=%s AND ms.age_bucket='7d' AND ms.metrics->>'avg_view_pct' IS NOT NULL",
             (ch_id,),
         ).fetchone()
-        # 2. Recent multimodal QA rejection rate (last 72h)
+        # 2. Recent multimodal QA rejection rate (last 72h, and only since the owner's last reset: older ones would trip it again at once)
         br = c.execute(
             "SELECT count(*), count(*) FILTER (WHERE br.decision='reject') FROM bot_reviews br "
             "JOIN productions p ON p.id=br.production_id "
-            "WHERE p.channel_id=%s AND br.created_at > now() - interval '72 hours'",
-            (ch_id,),
+            "WHERE p.channel_id=%s AND br.created_at > greatest(now() - interval '72 hours', %s::timestamptz)",
+            (ch_id, (cb or {}).get("reset_at")),
         ).fetchone()
         n_br, n_rej = int(br[0] or 0), int(br[1] or 0)
         # 3. Platform strikes / policy warnings (last 7d)

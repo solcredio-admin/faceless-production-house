@@ -22,6 +22,7 @@ import curated_stages
 import handlers
 import longform
 import remote
+import revise
 import stats
 from notifications import notify_review_decision, telegram
 
@@ -326,8 +327,9 @@ STAGES = [
 STAGES += [
     ("bot_review", "SELECT jsonb_build_object('production_id', p.id) FROM productions p JOIN settings s ON s.key='review_bot' "
                    "WHERE p.status='awaiting_review' AND p.source='auto' AND p.updated_at <= now() - interval '5 minutes' AND (s.value->>'enabled')::boolean "
-                   "AND NOT EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.render_sha256=("
-                   "SELECT a.sha256 FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY a.version DESC LIMIT 1))")
+                   "AND (NOT EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.render_sha256=("
+                   "SELECT a.sha256 FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY a.version DESC LIMIT 1)) "
+                   f"OR {revise.REPAIR_CHANGED_NOTHING})")
 ]
 
 STAGES += [
@@ -1575,7 +1577,8 @@ class AutonomyIn(BaseModel):
 
 @app.patch("/channels/{channel_id}/autonomy", dependencies=[Depends(auth)])
 def update_channel_autonomy(channel_id: str, body: AutonomyIn):
-    """Phase 11: Set per-channel autonomy tier (1=Supervised, 2=Spot-Check, 3=Autonomous) or reset a tripped circuit-breaker."""
+    """Phase 11: Set per-channel autonomy tier (1=Supervised, 2=Spot-Check, 3=Autonomous) or reset a tripped circuit-breaker,
+    which also approves the videos the bot passed while it was tripped."""
     with pool.connection() as c:
         row = c.execute(
             "SELECT coalesce(autonomy_tier, 2), coalesce(circuit_breaker, '{}'::jsonb) FROM channels WHERE id=%s",
@@ -1589,7 +1592,11 @@ def update_channel_autonomy(channel_id: str, body: AutonomyIn):
         c.execute("UPDATE channels SET autonomy_tier=%s, circuit_breaker=%s WHERE id=%s", (new_tier, Jsonb(new_cb), channel_id))
         event(c, body.actor, "channel", channel_id, "autonomy_updated",
               {"autonomy_tier": new_tier, "reset_circuit_breaker": body.reset_circuit_breaker})
-    return {"channel_id": channel_id, "autonomy_tier": new_tier, "circuit_breaker": new_cb}
+        released = []
+        if body.reset_circuit_breaker:
+            import review_bot
+            released = review_bot.release_held(c, channel_id, new_tier, body.actor)
+    return {"channel_id": channel_id, "autonomy_tier": new_tier, "circuit_breaker": new_cb, "released": released}
 
 
 @app.get("/portfolio", dependencies=[Depends(auth)])

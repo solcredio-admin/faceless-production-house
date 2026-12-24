@@ -231,6 +231,16 @@ def revert(c, pid, version, actor="owner"):
     return {"project": pid, "reverted_to": version, "restored": restored}
 
 
+# Conditions on productions p: a person stepped in after the bot last acted, so the bot leaves the video to them.
+TOUCHED_BY_PERSON = ("e.action IN ('revert','manual_review_reopened','review_revise','review_approve','review_reject') "
+                     "OR (e.action='revision' AND e.actor<>'quality-bot')")
+# The bot's own repair came back as the very file it already rejected: nothing would ever look at the video again.
+REPAIR_CHANGED_NOTHING = (
+    "(EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.decision='reject' AND br.render_sha256=("
+    "SELECT a.sha256 FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY a.version DESC LIMIT 1)) "
+    "AND (SELECT e.action FROM events e WHERE e.entity='production' AND e.entity_id=p.id "
+    f"AND (e.action='auto_revision' OR {TOUCHED_BY_PERSON}) ORDER BY e.id DESC LIMIT 1)='auto_revision')")
+
 SURGICAL_TARGETS = {
     "script": ("scripting", []),
     "audio": ("tts", ["tts", "subtitles", "render"]),

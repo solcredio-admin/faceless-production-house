@@ -4,7 +4,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from production import db, latest
+from production import db, latest, set_status
 import llm
 import multimodal_qa
 import revise
@@ -160,6 +160,42 @@ def review_messages(training, candidate, tags):
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
 
 
+def approve(c, pid, render_sha, metadata_sha, notes):
+    c.execute(
+        "INSERT INTO approvals (production_id, decision, reviewer, render_sha256, metadata_sha256, notes) "
+        "VALUES (%s,'approve','quality-bot',%s,%s,%s)",
+        (pid, render_sha, metadata_sha, notes),
+    )
+    c.execute("UPDATE productions SET status='approved', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
+
+
+def release_held(c, channel_id, tier, actor):
+    """Approve what the bot passed while the circuit-breaker held it. Spot checks, supervised channels, files changed
+    since the bot looked and videos a person has acted on since all stay with the owner."""
+    if tier == 1:
+        return []
+    row = c.execute("SELECT value FROM settings WHERE key='autonomy'").fetchone()
+    pct = int((row[0] if row else {}).get("spot_check_sample_pct", 10))
+    held = c.execute(
+        "SELECT p.id, r.sha256, m.sha256, br.notes FROM productions p "
+        "JOIN LATERAL (SELECT sha256 FROM artifacts WHERE production_id=p.id AND kind='render' ORDER BY version DESC LIMIT 1) r ON true "
+        "JOIN LATERAL (SELECT sha256, created_at FROM artifacts WHERE production_id=p.id AND kind='metadata' ORDER BY version DESC LIMIT 1) m ON true "
+        "JOIN bot_reviews br ON br.production_id=p.id AND br.render_sha256=r.sha256 AND br.decision='approve' AND m.created_at <= br.created_at "
+        "JOIN LATERAL (SELECT id, detail FROM events WHERE entity='production' AND entity_id=p.id AND action LIKE 'bot\\_review\\_%%' "
+        "ORDER BY id DESC LIMIT 1) b ON b.detail->>'held_for_human'='circuit_breaker_tripped' "
+        "WHERE p.channel_id=%s AND p.status='awaiting_review' AND NOT EXISTS (SELECT 1 FROM events e WHERE e.entity='production' "
+        f"AND e.entity_id=p.id AND e.id > b.id AND ({revise.TOUCHED_BY_PERSON})) ORDER BY p.id FOR UPDATE OF p", (channel_id,)).fetchall()
+    released = []
+    for pid, render_sha, metadata_sha, notes in held:
+        if tier == 2 and multimodal_qa.should_spot_check(pid, pct):
+            continue
+        approve(c, pid, render_sha, metadata_sha, notes)
+        c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s,'production',%s,'approved',%s)",
+                  (actor, pid, Jsonb({"released_by": "circuit_breaker_reset"})))
+        released.append(pid)
+    return released
+
+
 def review(payload):
     pid = payload["production_id"]
     notification = None
@@ -200,8 +236,12 @@ def review(payload):
             raise RuntimeError(f"{pid}: render or metadata is missing")
         render_sha, metadata_sha = render_sha[0], metadata_sha[0]
         previous = c.execute(
-            "SELECT decision FROM bot_reviews WHERE production_id=%s AND render_sha256=%s", (pid, render_sha)
+            "SELECT decision, notes FROM bot_reviews WHERE production_id=%s AND render_sha256=%s", (pid, render_sha)
         ).fetchone()
+        if previous and c.execute(f"SELECT 1 FROM productions p WHERE p.id=%s AND p.status='awaiting_review' AND {revise.REPAIR_CHANGED_NOTHING} "
+                                  "FOR UPDATE OF p", (pid,)).fetchone():
+            set_status(c, pid, "rejected", {"why": "the repair changed nothing", "notes": previous[1]})
+            return {"production_id": pid, "decision": "reject", "reason": "the repair changed nothing"}
         if previous:
             return {"production_id": pid, "decision": previous[0], "already_reviewed": True}
 
@@ -300,12 +340,7 @@ def review(payload):
             elif int(autonomy_tier) == 2 and multimodal_qa.should_spot_check(pid, int(autonomy_cfg.get("spot_check_sample_pct", 10))):
                 held_for_human = "tier_2_spot_check"
             else:
-                c.execute(
-                    "INSERT INTO approvals (production_id, decision, reviewer, render_sha256, metadata_sha256, notes) "
-                    "VALUES (%s,'approve','quality-bot',%s,%s,%s)",
-                    (pid, render_sha, metadata_sha, judgment["notes"]),
-                )
-                c.execute("UPDATE productions SET status='approved', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
+                approve(c, pid, render_sha, metadata_sha, judgment["notes"])
         elif judgment["decision"] == "reject":
             # Phase 11: Attempt surgical self-correction before blunt rejection (capped per video).
             target_kind, _ = multimodal_qa.diagnose_surgical_target(judgment["reasons"], judgment["notes"], mm_report)

@@ -59,7 +59,7 @@ export default function AutonomyControls({ channelId, tier = 2, circuitBreaker =
             disabled={busy}
             onClick={() => patch({ reset_circuit_breaker: true })}
           >
-            Reset Breaker
+            Reset and release held videos
           </button>
         </>
       )}
