@@ -51,7 +51,8 @@ export default function AutonomyControls({ channelId, tier = 2, circuitBreaker =
       {tripped && (
         <>
           <span className="error" role="alert">
-            Circuit breaker tripped: {circuitBreaker.reason || "safety pause"}
+            Circuit breaker tripped: {circuitBreaker.reason || "safety pause"}.
+            {circuitBreaker.metrics?.platform_strikes ? " Needs a manual reset." : " Resumes by itself after 24 hours."}
           </span>
           <button
             type="button"

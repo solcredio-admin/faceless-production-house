@@ -82,6 +82,8 @@ class PublishNotifications(unittest.TestCase):
                     row = ("P-2026-0001", "scheduled", platform, "cred", account_settings or {},
                            "render", "metadata", "History", "Main", approver)
                     return mock.Mock(fetchone=mock.Mock(return_value=row))
+                if query.startswith("SELECT pu.platform_account_id"):   # not late
+                    return mock.Mock(fetchone=mock.Mock(return_value=None))
                 if query.startswith("SELECT DISTINCT ON"):
                     return mock.Mock(fetchall=mock.Mock(return_value=[("render", "render"), ("metadata", "metadata")]))
                 if query.startswith("SELECT path FROM artifacts"):

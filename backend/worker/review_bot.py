@@ -171,7 +171,8 @@ def approve(c, pid, render_sha, metadata_sha, notes):
 
 def release_held(c, channel_id, tier, actor):
     """Approve what the bot passed while the circuit-breaker held it. Spot checks, supervised channels, files changed
-    since the bot looked and videos a person has acted on since all stay with the owner."""
+    since the bot looked and videos a person has acted on since all stay with the owner. Tier 3 has no spot checks,
+    so it also releases those left from tier 2."""
     if tier == 1:
         return []
     row = c.execute("SELECT value FROM settings WHERE key='autonomy'").fetchone()
@@ -182,9 +183,10 @@ def release_held(c, channel_id, tier, actor):
         "JOIN LATERAL (SELECT sha256, created_at FROM artifacts WHERE production_id=p.id AND kind='metadata' ORDER BY version DESC LIMIT 1) m ON true "
         "JOIN bot_reviews br ON br.production_id=p.id AND br.render_sha256=r.sha256 AND br.decision='approve' AND m.created_at <= br.created_at "
         "JOIN LATERAL (SELECT id, detail FROM events WHERE entity='production' AND entity_id=p.id AND action LIKE 'bot\\_review\\_%%' "
-        "ORDER BY id DESC LIMIT 1) b ON b.detail->>'held_for_human'='circuit_breaker_tripped' "
+        "ORDER BY id DESC LIMIT 1) b ON b.detail->>'held_for_human' = ANY(%s) "
         "WHERE p.channel_id=%s AND p.status='awaiting_review' AND NOT EXISTS (SELECT 1 FROM events e WHERE e.entity='production' "
-        f"AND e.entity_id=p.id AND e.id > b.id AND ({revise.TOUCHED_BY_PERSON})) ORDER BY p.id FOR UPDATE OF p", (channel_id,)).fetchall()
+        f"AND e.entity_id=p.id AND e.id > b.id AND ({revise.TOUCHED_BY_PERSON})) ORDER BY p.id FOR UPDATE OF p",
+        (["circuit_breaker_tripped"] + ["tier_2_spot_check"] * (tier == 3), channel_id)).fetchall()
     released = []
     for pid, render_sha, metadata_sha, notes in held:
         if tier == 2 and multimodal_qa.should_spot_check(pid, pct):

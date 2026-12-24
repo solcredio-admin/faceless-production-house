@@ -21,6 +21,7 @@ from production import db, latest
 SECRETS = os.environ.get("SECRETS_DIR", "/secrets")
 DEFAULT_PUBLISH_TIMES = ["09:00", "12:00", "15:00", "18:00", "21:00"]
 MAX_DAILY_PUBLICATIONS = 5
+LATE_AFTER_H = 2
 
 
 # ---------- scheduling (pure part is unit-tested) ----------
@@ -79,6 +80,11 @@ def preflight(c, pid, when=None):
     return {"timezone": tz, "next_slot": slot, "problems": slot_problems(now, when, taken) if when else []}
 
 
+def channel_slot(c, acc_id, strat, quota, lead):
+    taken = [r[0] for r in c.execute("SELECT scheduled_for FROM publications WHERE platform_account_id=%s AND status NOT IN ('failed','removed','blocked')", (acc_id,))]
+    return next_slot(datetime.now(ZoneInfo("UTC")), strat.get("publish_times", DEFAULT_PUBLISH_TIMES), strat.get("timezone", "Asia/Manila"), taken, quota or 1, lead)
+
+
 def schedule(payload):
     pid = payload["production_id"]
     with db() as c:
@@ -103,7 +109,7 @@ def schedule(payload):
             if publish_at and not slot_problems(now, publish_at, taken, lead):
                 slot = publish_at
             else:
-                slot = next_slot(now, strat.get("publish_times", DEFAULT_PUBLISH_TIMES), strat.get("timezone", "Asia/Manila"), taken, quota or 1, lead)
+                slot = channel_slot(c, acc_id, strat, quota, lead)
             c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, scheduled_for) VALUES (%s,%s,%s,%s)",
                       (pid, acc_id, approval[0], slot))
             made.append({"platform": platform, "slot": slot.isoformat()})
@@ -166,7 +172,12 @@ class YouTube:
             + ("true" if settings.get("notify_subscribers", True) else "false"),
             json.dumps(body).encode(), {"Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8",
                                         "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(video.stat().st_size)})
-        _, headers = _json(init)
+        try:
+            _, headers = _json(init)
+        except urllib.error.HTTPError as e:
+            if e.code != 401:
+                raise
+            raise NotConfigured(f"YouTube refused the upload for {account['credential_ref']}: check that this Google account has a YouTube channel, then reconnect it on the Accounts page")
         with video.open("rb") as body_file:  # streamed: a long-form render does not fit comfortably in memory
             put = urllib.request.Request(headers["Location"], body_file, {"Content-Type": "video/mp4", "Content-Length": str(video.stat().st_size)}, method="PUT")
             resp, _ = _json(put, timeout=1800)
@@ -350,6 +361,14 @@ def publish(payload):
         pid, status, platform, cred, acc_settings, r_sha, m_sha, channel_name, account_label, approver = row
         if status != "scheduled":
             return {"skipped": f"status is {status}"}
+        late = c.execute("SELECT pu.platform_account_id, ch.strategy, ch.daily_quota, s.value FROM publications pu "
+                         "JOIN platform_accounts pa ON pa.id=pu.platform_account_id JOIN channels ch ON ch.id=pa.channel_id, settings s "
+                         "WHERE s.key='publishing' AND pu.id=%s AND pu.scheduled_for < now() - make_interval(hours => %s)", (pub_id, LATE_AFTER_H)).fetchone()
+        if late:  # after an outage: back into the normal posting times, so a backlog does not go out all at once
+            acc_id, strat, quota, cfg = late
+            slot = channel_slot(c, acc_id, strat, quota, cfg.get("min_lead_minutes", 30))
+            c.execute("UPDATE publications SET scheduled_for=%s WHERE id=%s", (slot, pub_id))
+            return {"publication_id": pub_id, "rescheduled": slot.isoformat()}
         cur = dict(c.execute("SELECT DISTINCT ON (kind) kind, sha256 FROM artifacts WHERE production_id=%s AND kind IN ('render','metadata') "
                              "ORDER BY kind, version DESC", (pid,)).fetchall())
         if cur.get("render") != r_sha or cur.get("metadata") != m_sha:

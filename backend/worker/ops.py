@@ -6,7 +6,7 @@ reports:  daily (production, decisions, reasons, learning, storage, cost) and we
           best arms, throughput). Saved in `reports`, shown on the dashboard, sent to Telegram.
 """
 import json, os, shutil, urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
@@ -86,9 +86,13 @@ def transitions(current, opened):
     return to_open, to_resolve
 
 
+PAUSE_HOURS = 24
+
+
 def evaluate_circuit_breakers(c):
-    """Phase 11: Evaluate automatic safety circuit-breakers for Tier 2/3 autonomous channels."""
-    import multimodal_qa
+    """Phase 11: Evaluate automatic safety circuit-breakers for Tier 2/3 autonomous channels.
+    A pause ends by itself after PAUSE_HOURS and releases what it held; only a platform strike waits for the owner."""
+    import multimodal_qa, review_bot
     row = c.execute("SELECT value FROM settings WHERE key='autonomy'").fetchone()
     cfg = row[0] if row else {}
     tripped_now = []
@@ -98,6 +102,15 @@ def evaluate_circuit_breakers(c):
     ).fetchall()
     for ch_id, ch_name, tier, cb in channels:
         if (cb or {}).get("tripped"):
+            strike = (cb.get("metrics") or {}).get("platform_strikes")
+            if strike or datetime.now(timezone.utc) - datetime.fromisoformat(cb["tripped_at"]) < timedelta(hours=PAUSE_HOURS):
+                continue
+            state = {"tripped": False, "reset_at": datetime.now(timezone.utc).isoformat(), "reset_by": "watchdog"}
+            c.execute("UPDATE channels SET circuit_breaker=%s WHERE id=%s", (Jsonb(state), ch_id))
+            released = review_bot.release_held(c, ch_id, tier, "watchdog")
+            c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('watchdog','channel',%s,'circuit_breaker_reset',%s)",
+                      (ch_id, Jsonb({"released": released})))
+            telegram(f"FPHouse: automatic approvals are back on for {ch_id} ({ch_name}). {len(released)} held videos approved.")
             continue
         # 1. Recent 7-day retention vs rolling median
         rec = c.execute(

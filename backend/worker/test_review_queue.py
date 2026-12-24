@@ -3,7 +3,7 @@ import json, unittest
 from unittest import mock
 
 import test_curated as base
-import app, multimodal_qa, ops, review_bot
+import app, multimodal_qa, ops, publishing, review_bot
 
 
 @unittest.skipUnless((base.PG_BIN / "initdb").is_file() and base.shutil.which("ffmpeg"), "needs postgresql@17 and ffmpeg")
@@ -72,6 +72,43 @@ class Queue(unittest.TestCase):
                 self.assertEqual(ops.evaluate_circuit_breakers(c), [])     # the old rejections no longer count
                 c.execute("UPDATE bot_reviews SET created_at=now() + interval '1 second'")
                 self.assertEqual(len(ops.evaluate_circuit_breakers(c)), 1)  # new ones still do
+
+    def test_a_pause_ends_by_itself_unless_it_was_a_strike(self):
+        spot = next(p for i in range(999) if multimodal_qa.should_spot_check(p := f"P-{i:04d}", 10))
+        self.add(spot, "approve", held="tier_2_spot_check")
+        self.add("P-HELD", "approve", held="circuit_breaker_tripped")
+        def tick(age, strikes=0):
+            with self.db() as c, mock.patch.object(ops, "telegram"):
+                c.execute("UPDATE channels SET autonomy_tier=3, circuit_breaker=jsonb_build_object('tripped', true, 'tripped_at', now() - %s::interval, "
+                          "'metrics', jsonb_build_object('platform_strikes', %s::int)) WHERE id='CH01'", (age, strikes))
+                ops.evaluate_circuit_breakers(c)
+                return c.execute("SELECT (circuit_breaker->>'tripped')::boolean FROM channels WHERE id='CH01'").fetchone()[0]
+        self.assertTrue(tick("23 hours"))
+        self.assertTrue(tick("9 days", strikes=1))
+        self.assertEqual([self.status(p) for p in (spot, "P-HELD")], ["awaiting_review"] * 2)
+        self.assertFalse(tick("25 hours"))
+        self.assertEqual([self.status(p) for p in (spot, "P-HELD")], ["approved"] * 2)
+
+    def test_uploads_missed_in_an_outage_return_to_separate_posting_times(self):
+        with self.db() as c:
+            c.execute("UPDATE channels SET daily_quota=5 WHERE id='CH01'")
+            acc = app.acc.add(c, "CH01", "youtube", "main")
+        errors = {"P-NET": "URLError: <urlopen error [Errno -3] Temporary failure in name resolution>",
+                  "P-AUTH": "NotConfigured: YouTube sign-in expired", "P-HALF": "TimeoutError: timed out"}
+        for pid, error in errors.items():
+            self.add(pid, "approve")
+            with self.db() as c:
+                review_bot.approve(c, pid, "render" + pid, "metadata" + pid, "ok")
+                pub = c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, scheduled_for) "
+                                "SELECT %s, %s, max(id), now() - interval '4 days' FROM approvals RETURNING id", (pid, acc)).fetchone()[0]
+                c.execute("INSERT INTO jobs (kind, payload, status, error, finished_at) VALUES ('publish', %s, 'dead', %s, now() - interval '3 days')",
+                          (json.dumps({"publication_id": pub}), error))
+        with mock.patch.object(app, "ENABLED", {"publish"}), mock.patch.object(publishing.YouTube, "upload") as upload:
+            jobs = [p for k, p in app.feed_once()]
+            self.assertEqual(len(jobs), 2)                 # a cut-off upload may be on YouTube already: never repeated
+            slots = {publishing.publish(p)["rescheduled"] for p in jobs}
+        self.assertEqual(len(slots), 2)
+        upload.assert_not_called()
 
 
 if __name__ == "__main__":

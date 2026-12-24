@@ -486,14 +486,15 @@ def reset_stalled(c):
 
 
 # Dead jobs outside the production stages that are safe to repeat are released after a cool-off, so an outage
-# (LLM down, sign-in expired) fixes itself once the cause is gone. A publish is repeated only when it never started.
+# (LLM down, sign-in expired, no network) fixes itself once the cause is gone. A publish is repeated only when it never started.
 REVIVE_AFTER_H = 6
+NEVER_UPLOADED = ["NotConfigured%", "%Temporary failure in name resolution%", "%Network is unreachable%", "HTTPError: HTTP Error 401%"]
 
 
 def revive(c):
     c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND coalesce(finished_at, heartbeat_at, created_at) < now() - make_interval(hours => %s) "
-              "AND (kind IN ('analytics','bot_review','verify','clips','package_test') OR (kind='publish' AND error LIKE 'NotConfigured%%' AND payload->>'publication_id' IN ("
-              "SELECT pu.id::text FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.platform='youtube')))", (REVIVE_AFTER_H,))
+              "AND (kind IN ('analytics','bot_review','verify','clips','package_test') OR (kind='publish' AND error LIKE ANY(%s) AND payload->>'publication_id' IN ("
+              "SELECT pu.id::text FROM publications pu JOIN platform_accounts pa ON pa.id=pu.platform_account_id WHERE pa.platform='youtube')))", (REVIVE_AFTER_H, NEVER_UPLOADED))
 
 
 def feed_once():
