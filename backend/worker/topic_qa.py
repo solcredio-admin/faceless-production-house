@@ -10,6 +10,8 @@ import re
 import psycopg
 from psycopg.types.json import Jsonb
 
+from production import explicit
+
 
 def check(title, breakdown, n_sources, rules):
     """Pure function: returns (passed, status, reasons, checks). Unit-tested."""
@@ -27,7 +29,7 @@ def check(title, breakdown, n_sources, rules):
             or (breakdown.get("source") == "trend_radar" and (len(breakdown.get("trusted_sources") or []) >= 2 or len(breakdown.get("trend_summary") or "") >= 80))
         ),
         "not_sensitive": not hit(rules["sensitive"]),
-        "advertiser_friendly": not hit(rules["not_advertiser_friendly"]),
+        "advertiser_friendly": not hit(rules["not_advertiser_friendly"]) and not explicit(title),
         "not_duplicate": comps.get("originality", {}).get("score", 100) >= 40,
         "explainable": not re.match(r"^(list|lists|index|outline|timeline|glossary) of\b", t),  # list articles have no prose to script from
     }

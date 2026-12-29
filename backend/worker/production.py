@@ -362,6 +362,24 @@ def generation_targets(cfg, profile=None):
     return prof, target_words
 
 
+# Sexual, self-harm and gore wording or slurs that a channel must never post by itself. Only words that are unsafe in any
+# story: "kill", "drug" or "torture" are ordinary in history and science. `sex` alone is left to the topic check.
+# shortcut: a word list misses polite paraphrases, add a model check if one gets through.
+EXPLICIT = re.compile(
+    r"\b(porn\w*|nudes?|nudity|nudif\w*|naked(?!\s+(?:eye|mole|short|singularit))|undress\w*|lingerie|pubic|genital\w*|penis\w*|vagina\w*"
+    r"|orgasm\w*|erotic\w*|fetish\w*|masturbat\w*|onlyfans|incest\w*|p(?:a)?edophil\w*|molest\w*|rap(?:ed|ist|ists)"
+    r"|(?:having|have|had) sex|sex (?:acts?|tapes?|toys?|scenes?|videos?)|sexual(?:ly)? (?:explicit|acts?|assault\w*|abuse\w*|content|images?)"
+    r"|explicit (?:footage|images?|photos?|videos?|content|scenes?)"
+    r"|strip\w* (?:naked|(?:my|your|him|her|them)sel(?:f|ves)|(?:my|your|his|her|their) (?:selfies?|photos?|clothes))"
+    r"|suicid\w*|self-harm\w*|kill(?:ed|ing)? (?:my|your|him|her|them)sel(?:f|ves)|dismember\w*|disembowel\w*|gory"
+    r"|\w*fuck\w*|\w*shit|shitty|cunts?|nigg(?:er|a)s?|faggots?)\b", re.I)
+
+
+def explicit(text):
+    """The explicit words in a text, lower case, in order. Pure."""
+    return list(dict.fromkeys(m.group(0).lower() for m in EXPLICIT.finditer(text or "")))
+
+
 def script_qa(script, sheet, cfg, max_similarity_found, profile=None):
     prof, _ = generation_targets(cfg, profile)
     words = script.split()
@@ -373,6 +391,7 @@ def script_qa(script, sheet, cfg, max_similarity_found, profile=None):
         "no_markup": not re.search(r"[#*\[\]]|\b\d+\s*-\s*\d+\s*seconds?\b", script, re.I),
         "no_banned_phrases": not any(p in script.lower() for p in cfg["banned_phrases"]),
         "no_meta_narration": not META.search(script),
+        "not_explicit": not explicit(script),
         "short_hook": len(first.split()) <= prof["max_hook_words"],
         "specific": specificity(script) >= prof["min_specificity"],
         "not_repetitive": max_similarity_found < cfg["max_script_similarity"],
@@ -607,7 +626,8 @@ def script(payload):
                     extra.update({"turns": turns, "partner_name": partner_name})
                 return accept(text, checks, attempts, **extra)
             failed = [k for k, v in checks.items() if not v]
-            hints = {"no_meta_narration": "stop describing what the viewer will learn; state the facts directly as a story",
+            hints = {"not_explicit": "remove all sexual, graphic or self-harm wording; if the topic needs it, tell another part of the story",
+                     "no_meta_narration": "stop describing what the viewer will learn; state the facts directly as a story",
                      "specific": "name more concrete facts (names, places, numbers) from the fact sheet",
                      "short_hook": f"make the first sentence at most {(strat.get('qa') or {}).get('max_hook_words', 25)} words",
                      "dialogue": f"use 5 to 7 alternating HOST: and {partner_name.upper()}: lines and address {partner_name} by name in line 1",

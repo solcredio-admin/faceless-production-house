@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
 from notifications import notify_video_uploaded
-from production import db, latest
+from production import db, explicit, latest
 
 SECRETS = os.environ.get("SECRETS_DIR", "/secrets")
 DEFAULT_PUBLISH_TIMES = ["09:00", "12:00", "15:00", "18:00", "21:00"]
@@ -378,6 +378,13 @@ def publish(payload):
             return {"blocked": "files changed after approval; sent back to review"}
         video, _ = latest(c, pid, "render")
         meta = json.loads(latest(c, pid, "metadata")[0].read_text())
+        # Last look before it is public, also for videos approved under older rules. A person's approval stands.
+        unsafe = explicit(latest(c, pid, "script")[0].read_text() + " " + json.dumps(meta, ensure_ascii=False)) if approver == "quality-bot" else []
+        if unsafe and not c.execute("SELECT 1 FROM approvals WHERE production_id=%s AND decision='approve' AND reviewer<>'quality-bot' "
+                                    "AND render_sha256=%s AND metadata_sha256=%s", (pid, r_sha, m_sha)).fetchone():
+            c.execute("UPDATE publications SET status='blocked', error=%s WHERE id=%s", (f"explicit wording: {', '.join(unsafe[:5])}. To post it anyway, approve it, then retry this upload", pub_id))
+            c.execute("UPDATE productions SET status='awaiting_review', updated_at=now() WHERE id=%s", (pid,))
+            return {"blocked": "explicit wording; left for the owner", "words": unsafe}
         cfg = c.execute("SELECT value FROM settings WHERE key='publishing'").fetchone()[0]
         account_settings = acc_settings or {}
         settings = {**cfg.get(platform, {}), **account_settings}

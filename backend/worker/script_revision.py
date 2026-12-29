@@ -127,6 +127,7 @@ HINTS = {
     "claims_in_script": "copy each claim word for word from your narration",
     "claim_numbers_match": "cite the fact line that actually contains the claim's number",
     "numbers_claimed": "list a claim for every number you use",
+    "not_explicit": "remove all sexual, graphic or self-harm wording",
     "length": "stay inside the word range",
     "no_meta_narration": "state the facts directly, never what the viewer will learn",
     "specific": "name more concrete facts from the fact sheet",

@@ -114,6 +114,38 @@ class Queue(unittest.TestCase):
         self.assertEqual(len(slots), 2)
         upload.assert_not_called()
 
+    def test_explicit_script_is_rejected_and_a_queued_one_never_uploads_unless_a_person_approves(self):
+        script, metadata, video = self.tmp / "s.txt", self.tmp / "m.json", self.tmp / "v.mp4"
+        script.write_text("It let me strip myself without typing a word."); metadata.write_text('{"title": "AI"}'); video.write_bytes(b"v")
+        with self.db() as c:
+            acc = app.acc.add(c, "CH01", "youtube", "main")
+        for pid in ("P-NEW", "P-QUEUED"):
+            self.add(pid, "approve")
+            with self.db() as c:
+                c.execute("INSERT INTO artifacts (production_id, kind, version, path, sha256, meta) VALUES (%s,'script',1,%s,'s','{}')", (pid, str(script)))
+                c.execute("UPDATE artifacts SET path=%s WHERE production_id=%s AND kind='metadata'", (str(metadata), pid))
+                c.execute("UPDATE artifacts SET path=%s WHERE production_id=%s AND kind='render'", (str(video), pid))
+        with self.db() as c:
+            c.execute("DELETE FROM bot_reviews WHERE production_id='P-NEW'")
+            review_bot.approve(c, "P-QUEUED", "renderP-QUEUED", "metadataP-QUEUED", "ok")
+            pub = c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, scheduled_for) "
+                            "SELECT 'P-QUEUED', %s, max(id), now() FROM approvals RETURNING id", (acc,)).fetchone()[0]
+        with mock.patch.object(review_bot, "notify_bot_decision"), mock.patch.object(multimodal_qa, "inspect_production", return_value={"inspected": False}), \
+                mock.patch.object(review_bot.llm, "complete") as model:
+            out = review_bot.review({"production_id": "P-NEW"})
+        model.assert_not_called()
+        self.assertEqual((out["decision"], out["auto_revised"], self.status("P-NEW")), ("reject", None, "rejected"))
+
+        sent = {"external_id": "x", "url": "u", "status": "processing", "sent": {}}
+        with mock.patch.object(publishing.YouTube, "upload", return_value=sent) as upload, mock.patch.object(publishing, "notify_video_uploaded"), \
+                mock.patch.object(app, "notify_review_decision"):
+            self.assertIn("blocked", publishing.publish({"publication_id": pub}))
+            upload.assert_not_called()
+            self.assertEqual(self.status("P-QUEUED"), "awaiting_review")
+            app.review("P-QUEUED", app.ReviewIn(decision="approve", reviewer="don", notes="fine"))
+            app.retry_publication(pub, "don")
+            self.assertEqual(publishing.publish({"publication_id": pub})["status"], "processing")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 import unittest
-from production import clean_script, generation_targets, script_qa, specificity
+from production import clean_script, explicit, generation_targets, script_qa, specificity
 
 CFG = {"short": {"min_words": 5, "max_words": 60, "target_words": 20}, "banned_phrases": ["in this video"], "max_script_similarity": 0.45}
 SHEET = {"numbers": ["1901", "2"]}
@@ -32,6 +32,16 @@ class QA(unittest.TestCase):
     def test_meta_narration_fails(self):
         self.assertFalse(script_qa("You'd learn how feedback loops work in 1901.", SHEET, CFG, 0.1)[1]["no_meta_narration"])
         self.assertTrue(script_qa("Feedback loops ran water clocks in 1901.", SHEET, CFG, 0.1)[1]["no_meta_narration"])
+
+    def test_explicit_wording_fails_but_ordinary_history_and_science_pass(self):
+        # lines from real scripts; the first is the one that reached the upload queue
+        for bad in ("Nano Banana 3 let me strip myself without typing a word.", "just enough to expose pubic area",
+                    "Workers saw explicit footage.", "He killed himself in 1931."):
+            self.assertTrue(explicit(bad), bad)
+            self.assertFalse(script_qa(bad, SHEET, CFG, 0.1)[1]["not_explicit"])
+        for fine in ("Tiny particles kill 8 million people yearly.", "He was tortured into admitting it.", "tweets about drugs and addiction",
+                     "Visible to the naked eye.", "The sex of the offspring", "A grapeshot shell struck Essex.", "The bill was stripped of its clauses.", ""):
+            self.assertEqual(explicit(fine), [], fine)
 
     def test_banned_phrase_and_repetition_fail(self):
         self.assertFalse(script_qa("In this video we look at a very old machine.", SHEET, CFG, 0.1)[1]["no_banned_phrases"])

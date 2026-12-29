@@ -4,7 +4,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from production import db, latest, set_status
+from production import db, explicit, latest, set_status
 import llm
 import multimodal_qa
 import revise
@@ -256,7 +256,12 @@ def review(payload):
         subtitle_qa = subtitle_row[0] if subtitle_row else {}
         blocker = approval_gate(qa[0] if qa else False, qa[1] if qa else {}, subtitle_qa)
         mm_report = multimodal_qa.inspect_production(c, pid) if autonomy_cfg.get("vision_enabled", True) else {"inspected": False}
-        if blocker:
+        # everything a viewer hears or reads: the script, then the title, description and tags
+        unsafe = explicit(" ".join(latest(c, pid, kind)[0].read_text() for kind in ("script", "metadata")))
+        if unsafe:
+            judgment = {"decision": "reject", "confidence": 1.0, "reasons": ["other"], "notes": f"Explicit wording: {', '.join(unsafe[:5])}."}
+            model = "safety-gate"
+        elif blocker:
             judgment = {"decision": "reject", "confidence": 1.0, "reasons": ["subtitles" if blocker.startswith("Subtitle") else "other"],
                         "notes": blocker}
             model = "technical-gate"
@@ -345,7 +350,7 @@ def review(payload):
                 approve(c, pid, render_sha, metadata_sha, judgment["notes"])
         elif judgment["decision"] == "reject":
             # Phase 11: Attempt surgical self-correction before blunt rejection (capped per video).
-            target_kind, _ = multimodal_qa.diagnose_surgical_target(judgment["reasons"], judgment["notes"], mm_report)
+            target_kind, _ = (None, None) if model == "safety-gate" else multimodal_qa.diagnose_surgical_target(judgment["reasons"], judgment["notes"], mm_report)
             if target_kind:
                 auto_revised = revise.surgical_auto_revise(
                     c, pid, target_kind, judgment["notes"],
@@ -353,7 +358,7 @@ def review(payload):
                 )
             if not auto_revised:
                 # only a sure verdict from the model may retire a topic or tighten a channel's script checks
-                sure = judgment["reasons"] if model not in ("technical-gate", "multimodal-gate") and judgment["confidence"] >= MIN_CONFIDENCE else []
+                sure = judgment["reasons"] if model not in ("safety-gate", "technical-gate", "multimodal-gate") and judgment["confidence"] >= MIN_CONFIDENCE else []
                 c.execute("UPDATE productions SET status='rejected', updated_at=now() WHERE id=%s AND status='awaiting_review'", (pid,))
                 if {"boring_topic", "wrong_niche"} & set(sure):
                     c.execute("UPDATE topics SET status='rejected' WHERE id=(SELECT topic_id FROM productions WHERE id=%s)", (pid,))

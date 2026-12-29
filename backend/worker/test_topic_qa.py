@@ -20,6 +20,9 @@ class TopicQA(unittest.TestCase):
         self.assertTrue(check("History of the sextant", bd(), 1, RULES)[0])
         self.assertFalse(check("Sex in ancient Rome", bd(), 1, RULES)[0])
 
+    def test_explicit_headline_is_rejected(self):
+        self.assertEqual(check("Google\u2019s Latest AI Model Let Me Strip My Selfie", bd(), 1, RULES)[:2], (False, "rejected"))
+
     def test_thin_material_goes_back_to_research(self):
         ok, st, reasons, _ = check("Obscure stub", bd(bytes_=2000), 1, RULES)
         self.assertEqual((ok, st), (False, "research")); self.assertEqual(reasons, ["enough_material"])

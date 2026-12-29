@@ -99,7 +99,7 @@ class PublishNotifications(unittest.TestCase):
             }
             with (
                 mock.patch.object(publishing, "db", return_value=nullcontext(connection)),
-                mock.patch.object(publishing, "latest", side_effect=lambda _, __, kind: (video if kind == "render" else metadata, {})),
+                mock.patch.object(publishing, "latest", side_effect=lambda _, __, kind: (video if kind in ("render", "script") else metadata, {})),
                 mock.patch.dict(publishing.ADAPTERS, {platform: adapter}),
                 mock.patch.object(publishing, "notify_video_uploaded") as notify,
             ):
