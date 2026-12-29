@@ -159,6 +159,8 @@ def evaluate_circuit_breakers(c):
             )
             telegram(f"FPHouse CIRCUIT BREAKER tripped on {ch_id} ({ch_name}): {reason}. Autonomous approvals paused.\n{DASH}/portfolio")
             tripped_now.append({"channel_id": ch_id, "reason": reason})
+        else:  # a review under way when the pause ended still held its video
+            review_bot.release_held(c, ch_id, tier, "watchdog")
     return tripped_now
 
 

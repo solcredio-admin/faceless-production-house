@@ -88,6 +88,10 @@ class Queue(unittest.TestCase):
         self.assertEqual([self.status(p) for p in (spot, "P-HELD")], ["awaiting_review"] * 2)
         self.assertFalse(tick("25 hours"))
         self.assertEqual([self.status(p) for p in (spot, "P-HELD")], ["approved"] * 2)
+        self.add("P-LATE", "approve", held="circuit_breaker_tripped")   # its review ended after the pause did
+        with self.db() as c, mock.patch.object(ops, "telegram"):
+            self.assertEqual(ops.evaluate_circuit_breakers(c), [])
+        self.assertEqual(self.status("P-LATE"), "approved")
 
     def test_uploads_missed_in_an_outage_return_to_separate_posting_times(self):
         with self.db() as c:
