@@ -173,7 +173,10 @@ emeruth is a work drive; the NAS is the permanent store. `deploy/archiver.sh` en
 |---|---|---|
 | failed | never copied | deleted after `failed_days` (3) |
 | rejected | deleted after `rejected_days` (3) | removed `local_keep_days_after_archive` (1) day after the NAS copy is verified |
-| published | renders, subtitles, metadata kept forever; raw footage (`assets/`) deleted after `published_raw_days` (7) | as rejected |
-| approved, scheduled, in review | kept | kept until published (the publisher uploads from the local copy) |
+| published | renders, subtitles, metadata kept forever; raw footage (`assets/`) deleted after `published_raw_days` (7) | footage removed at once, the rest as rejected |
+| approved, scheduled | kept | small files only; the video comes back `local_fetch_hours` (24) before its upload |
+| in review | kept | kept; anything missing is fetched back |
+
+Footage and videos leave emeruth only after the NAS copy matches the sha256 recorded when the file was made, up to 60 files a minute. If the NAS is away, nothing is removed and uploads due within `local_fetch_hours` still work. `tests/archiver.sh` covers these rules.
 
 When emeruth has less than `ops.local_min_free_gb` free, the grace periods drop to zero for verified and failed projects.
