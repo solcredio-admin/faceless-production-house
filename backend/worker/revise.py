@@ -45,10 +45,13 @@ def skip(stage, payload):
     if stage not in INPUTS or not pid:
         return None
     with db() as c:
-        rev = c.execute("SELECT at, detail FROM events WHERE entity='production' AND entity_id=%s AND action IN ('revision','revert') "
+        rev = c.execute("SELECT at, detail, id FROM events WHERE entity='production' AND entity_id=%s AND action IN ('revision','revert') "
                         "ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
         if not rev or stage in rev[1].get("forced", []):
             return None
+        if c.execute("SELECT 1 FROM events WHERE entity='production' AND entity_id=%s AND id > %s AND action IN ('mac_fallback','auto_rework')",
+                     (pid, rev[2])).fetchone():
+            return None  # redone another way since (stock footage for Blender): the revision's hashes do not cover that
         runs = c.execute("SELECT count(*) FROM jobs WHERE kind=%s AND payload->>'production_id'=%s AND created_at >= %s",
                          (stage, pid, rev[0])).fetchone()[0]
         status, fmt = c.execute("SELECT status, format FROM productions WHERE id=%s", (pid,)).fetchone()

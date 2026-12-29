@@ -10,6 +10,8 @@ import soundfile as sf
 from production import db, latest, save_artifact, set_status
 
 MODELS = "/models"
+MAX_CPS = 22       # caption reading speed the review requires (p95, characters per second)
+MIN_SPEED = 0.75   # slower than this and the narrator drags
 
 ABBREV_END = re.compile(r"(?:^|\s)(?:(?:[A-Za-z]\.)+|(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|Inc|Ltd|No)\.)[\"')\u201d]*$")
 
@@ -279,12 +281,19 @@ def ts(t, sep):
     return f"{int(h):02d}:{int(m):02d}:{int(s):02d}{sep}{int(round((s % 1) * 1000)):03d}"
 
 
+def slower(speed, p95):
+    """Voice speed that brings captions under MAX_CPS (rounded down, 2% to spare), or None at the floor. Pure."""
+    if speed <= MIN_SPEED:
+        return None
+    return max(MIN_SPEED, int(speed * MAX_CPS / p95 * 98) / 100)
+
+
 def subtitles(payload):
     pid = payload["production_id"]
     from faster_whisper import WhisperModel
     with db() as c:
         script_text = latest(c, pid, "script")[0].read_text()
-        wav, _ = latest(c, pid, "narration")
+        wav, nmeta = latest(c, pid, "narration")
         audio, sr = sf.read(str(wav), dtype="float32")
         audio16 = np.interp(np.arange(0, len(audio), sr / 16000), np.arange(len(audio)), audio).astype("float32")
         audio16 = np.concatenate([audio16, np.zeros(16000, dtype="float32")])  # Whisper drops the last words if audio ends abruptly
@@ -303,10 +312,18 @@ def subtitles(payload):
         cps, p95 = rates[-1], rates[int(0.95 * (len(rates) - 1))]
         qa = {"asr_words": len(asr), "script_words": len(script_words), "aligned_ratio": ratio,
               "max_chars_per_line": max(len(t) for t, _, _ in cs), "max_chars_per_second": round(cps, 1),
-              "p95_chars_per_second": round(p95, 1), "sync_ok": ratio >= 0.9, "reading_speed_ok": p95 <= 22, "line_length_ok": all(len(t) <= 42 for t, _, _ in cs),
+              "p95_chars_per_second": round(p95, 1), "sync_ok": ratio >= 0.9, "reading_speed_ok": p95 <= MAX_CPS, "line_length_ok": all(len(t) <= 42 for t, _, _ in cs),
               "within_audio": cs[-1][2] <= audio_s + 0.05, "audio_s": round(audio_s, 2), "last_cue_end": cs[-1][2]}
         if not (qa["sync_ok"] and qa["within_audio"]):  # narration doesn't match the script: stop, don't pass it on
             raise RuntimeError(f"subtitle sync check failed (narration may be missing words): {qa}")
+        # The review rejects captions that go by too fast, and only a slower narration changes that: fix it before rendering.
+        if not qa["reading_speed_ok"] and c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "auto":
+            speed = slower(float(nmeta["voice"]["speed"]), p95)
+            if speed is None:
+                raise RuntimeError(f"captions too fast to read even at voice speed {MIN_SPEED}: {qa}")
+            c.execute("UPDATE productions SET voice_speed=%s WHERE id=%s", (speed, pid))
+            set_status(c, pid, "tts", {"slower_voice": speed, "p95_chars_per_second": qa["p95_chars_per_second"]})
+            return {"production_id": pid, "slower_voice": speed, **qa}
         save_artifact(c, pid, "words", "subtitles/words-v{v}.json", [{"w": w, "s": s, "e": e} for w, s, e in timed])
         save_artifact(c, pid, "srt", "subtitles/captions-v{v}.srt", srt, qa)
         save_artifact(c, pid, "vtt", "subtitles/captions-v{v}.vtt", vtt)

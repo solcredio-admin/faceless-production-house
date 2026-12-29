@@ -3,8 +3,8 @@
 Inspects rendered videos with eyes and ears:
 1. Keyframe extraction & signal/composition diagnostics (opening hook frame, scene midpoints,
    densest caption frame, final frame) via ffmpeg signalstats + optional vision LLM.
-2. Audio diagnostics: silence gaps (>1.2s), speech rate variance (WPM across windows), and
-   estimated voice-to-music SNR.
+2. Audio diagnostics: silence gaps (>1.2s) and speech rate variance (WPM across windows). Voice and music
+   levels are set by the mix itself (sound.audio_graph), so they are not judged from the source files.
 3. Surgical defect diagnosis: maps detected defects to the narrowest responsible stage
    (script / motion / subtitles / audio) for self-correcting auto-revision.
 4. Graduated autonomy & safety circuit-breaker evaluation.
@@ -140,12 +140,12 @@ def diagnose_surgical_target(reasons: list[str], notes: str = "", multimodal: di
     if {"boring_topic", "wrong_niche"} & rset:
         return None, None
 
-    # 1. Audio / pronunciation / silence / SNR issues -> re-run tts + subtitles + render
+    # 1. Audio / pronunciation / silence issues -> re-run tts + subtitles + render
     audio_issues = mm.get("audio", {}).get("issues") or []
     if (
         "bad_voice" in rset
         or audio_issues
-        or any(k in low_notes for k in ("pronunciation", "silence gap", "audio", "snr", "voice"))
+        or any(k in low_notes for k in ("pronunciation", "silence gap", "audio", "voice"))
     ):
         return "audio", "tts"
 
@@ -252,13 +252,6 @@ def _detect_silence(video_path: Path, duration_s: float) -> list[dict]:
     return parse_silence_gaps(p.stderr, duration_s)
 
 
-def _measure_mean_volume_db(audio_path: Path) -> float | None:
-    cmd = ["ffmpeg", "-v", "info", "-i", str(audio_path), "-af", "volumedetect", "-f", "null", "-"]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-    m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", p.stderr)
-    return float(m.group(1)) if m else None
-
-
 def _run_vision_llm(frames: list[tuple[str, Path]], scenes: list[dict], vision_cfg: dict) -> dict:
     """Optional OpenAI-compatible multimodal vision pass when settings.llm.vision is configured."""
     if not vision_cfg or not vision_cfg.get("url") or not frames:
@@ -353,30 +346,16 @@ def inspect_production(conn, pid: str) -> dict:
     except Exception:
         pass
     rate = speech_rate_stats(words, duration_s)
-    snr_db = None
-    try:
-        narr_path, _ = latest(conn, pid, "narration")
-        music_path, _ = latest(conn, pid, "music")
-        if narr_path.is_file() and music_path.is_file():
-            v_db = _measure_mean_volume_db(narr_path)
-            m_db = _measure_mean_volume_db(music_path)
-            if v_db is not None and m_db is not None:
-                snr_db = round(v_db - (m_db - 10.0), 1)  # accounts for -24 LUFS bed + ducking
-    except Exception:
-        pass
 
     audio_issues = []
     if silence_gaps:
         audio_issues.append(f"{len(silence_gaps)} mid-video silence gap(s) >= {SILENCE_GAP_MAX_S}s")
     if not rate["ok"]:
         audio_issues.append(f"speech rate out of range ({rate['wpm']} wpm, cv={rate['window_wpm_cv']})")
-    if snr_db is not None and snr_db < 6.0:
-        audio_issues.append(f"low voice-to-music SNR ({snr_db} dB)")
 
     audio = {
         "silence_gaps": silence_gaps,
         "speech_rate": rate,
-        "voice_to_music_snr_db": snr_db,
         "issues": audio_issues,
         "ok": not audio_issues,
     }

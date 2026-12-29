@@ -20,6 +20,7 @@ import ops
 import production
 import remote
 import render
+import revise
 import sandbox
 
 PG_BIN = Path(os.environ.get("PG_BIN", "/opt/homebrew/opt/postgresql@17/bin"))
@@ -304,6 +305,57 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(app.release_from_mac(c), ["P-MAC"])
         self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id='P-MAC'"), "assets stock")
         self.assertEqual(self.one("SELECT status FROM jobs WHERE kind='render'"), "failed")
+
+    def test_only_a_persons_revision_waits_for_the_mac_and_it_holds_no_slot(self):
+        start = next(sql for kind, sql in app.STAGES if kind == "start_production")
+        with self.db() as c:
+            c.execute("UPDATE settings SET value = value || '{\"max_in_flight_per_channel\": 1}' WHERE key='content'")
+            c.execute("UPDATE channels SET status='active' WHERE id='CH02'")
+            c.execute("INSERT INTO topics (channel_id, title, normalized, status, score, qa) VALUES ('CH02', 'next', 'next', 'candidate', 99, '{\"passed\": true}')")
+            for pid, actor in (("P-BOT", "quality-bot"), ("P-OWNER", "owner")):
+                tid = c.execute("INSERT INTO topics (channel_id, title, normalized, status) VALUES ('CH02', %s, %s, 'used') RETURNING id", (pid, pid)).fetchone()[0]
+                c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source, visuals) "
+                          "VALUES (%s, 'CH02', %s, 'short-9x16', 'explainer', %s, 'rendering', 'auto', 'blender')", (pid, tid, str(self.tmp / pid)))
+                baseline = {stage: revise.input_hash(c, pid, stage) for stage in revise.INPUTS}
+                c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s, 'production', %s, 'revision', %s)",
+                          (actor, pid, json.dumps({"baseline": baseline, "forced": []})))
+                c.execute("INSERT INTO feedback (production_id, channel_id, decision, reviewer) VALUES (%s, 'CH02', 'revise', %s)", (pid, actor))
+            self.assertEqual(app.release_from_mac(c), ["P-BOT"])
+        self.assertIsNone(revise.skip("assets", {"production_id": "P-BOT"}))   # inputs are unchanged, but it has no footage yet
+        with self.db() as c:
+            c.execute("UPDATE productions SET status='failed' WHERE id='P-BOT'")
+            waiting = [p["channel_id"] for (p,) in c.execute(start).fetchall()]
+            self.assertIn("CH02", waiting)                                      # P-OWNER still waits, without blocking the channel
+            c.execute("UPDATE productions SET status='tts' WHERE id='P-OWNER'")
+            self.assertNotIn("CH02", [p["channel_id"] for (p,) in c.execute(start).fetchall()])   # real work still counts
+
+    def test_captions_too_fast_slow_the_voice_before_rendering(self):
+        import numpy as np, soundfile, io
+        import speech
+        text = "Extraordinarily complicated manufacturing requirements notwithstanding everybody succeeded."
+        wav = io.BytesIO(); soundfile.write(wav, np.zeros(24000 * 3, dtype="float32"), 24000, format="WAV")
+        said = [mock.Mock(word=w, start=0.4 * i, end=0.4 * i + 0.35) for i, w in enumerate(text.split())]
+        whisper = mock.Mock(WhisperModel=lambda *a, **k: mock.Mock(transcribe=lambda *a, **k: ([mock.Mock(words=said)], None)))
+        with self.db() as c:
+            tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH01', 'fast', 'fast') RETURNING id").fetchone()[0]
+            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source, voice_speed) "
+                      "VALUES ('P-FAST', 'CH01', %s, 'short-9x16', 'explainer', %s, 'subtitles', 'auto', 1.0)", (tid, str(self.tmp / "P-FAST")))
+            production.save_artifact(c, "P-FAST", "script", "script-v{v}.txt", text)
+            production.save_artifact(c, "P-FAST", "narration", "n-v{v}.wav", wav.getvalue(), {"duration_s": 3, "voice": {"speed": 1.0}})
+        with mock.patch.dict(sys.modules, {"faster_whisper": whisper}):
+            out = speech.subtitles({"production_id": "P-FAST"})
+            self.assertEqual(self.one("SELECT status FROM productions WHERE id='P-FAST'"), "tts")
+            self.assertEqual(float(self.one("SELECT voice_speed FROM productions WHERE id='P-FAST'")), out["slower_voice"])
+            self.assertLess(out["slower_voice"], 1.0)
+            self.assertEqual(self.one("SELECT count(*) FROM artifacts WHERE production_id='P-FAST' AND kind='srt'"), 0)
+            with self.db() as c:   # already at the slowest voice: stop here, a render would only be rejected
+                production.save_artifact(c, "P-FAST", "narration", "n-v{v}.wav", wav.getvalue(), {"duration_s": 3, "voice": {"speed": speech.MIN_SPEED}})
+            with self.assertRaisesRegex(RuntimeError, "too fast to read"):
+                speech.subtitles({"production_id": "P-FAST"})
+            with self.db() as c:   # a person's own script keeps the voice they chose
+                c.execute("UPDATE productions SET source='script' WHERE id='P-FAST'")
+            self.assertFalse(speech.subtitles({"production_id": "P-FAST"})["reading_speed_ok"])
+        self.assertEqual(self.one("SELECT status FROM productions WHERE id='P-FAST'"), "assets")
 
     def test_a_revised_script_video_goes_back_to_blender(self):
         script = ("Most shops answer too slowly. " + "We reply to every customer message within five minutes, and sales follow. " * 10).encode()

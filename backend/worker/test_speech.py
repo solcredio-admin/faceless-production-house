@@ -45,6 +45,18 @@ class Cues(unittest.TestCase):
         self.assertEqual(ts(3661.5, ","), "01:01:01,500")
 
 
+class SlowerVoice(unittest.TestCase):
+    def test_slows_just_enough_and_always_ends(self):
+        from speech import MAX_CPS, MIN_SPEED, slower
+        self.assertEqual(slower(0.95, 24.0), 0.85)
+        self.assertEqual(slower(1.0, 60.0), MIN_SPEED)
+        self.assertIsNone(slower(MIN_SPEED, 25.0))
+        speed, steps = 1.08, 0
+        while speed is not None:   # even if slowing never helps, it reaches the floor
+            speed, steps = slower(speed, MAX_CPS + 0.01), steps + 1
+        self.assertLess(steps, 25)
+
+
 class JoinNumbers(unittest.TestCase):
     def test_whisper_split_figures_match_the_script_again(self):
         from speech import join_numbers

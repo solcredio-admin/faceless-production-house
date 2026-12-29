@@ -1,5 +1,9 @@
 """Unit tests for Phase 11: Multimodal QA, Surgical Auto-Revision & Graduated Autonomy."""
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import multimodal_qa
 import revise
@@ -45,6 +49,26 @@ class TestMultimodalDiagnostics(unittest.TestCase):
         ])
         self.assertFalse(bad_frames["ok"])
         self.assertEqual(len(bad_frames["issues"]), 2)
+
+
+    def test_a_loud_music_file_is_not_a_defect(self):
+        """The mix sets voice and music levels itself, so the source file's own loudness says nothing about the video."""
+        with tempfile.TemporaryDirectory() as tmp:
+            made = {}
+            for kind, name, source in (("render", "r.mp4", "sine=f=300:d=4"), ("narration", "n.wav", "sine=f=300:d=4,volume=-20dB"), ("music", "m.wav", "sine=f=200:d=4,volume=10dB")):
+                made[kind] = Path(tmp) / name
+                video = ["-f", "lavfi", "-i", "testsrc=s=320x240:d=4", "-shortest"] if kind == "render" else []
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", source, *video, str(made[kind])], check=True)
+
+            def latest(c, pid, kind):
+                if kind not in made:
+                    raise RuntimeError(kind)
+                return made[kind], {"duration_s": 4}
+            conn = mock.Mock(); conn.execute.return_value.fetchone.return_value = [{}]
+            with mock.patch("production.latest", latest):
+                report = multimodal_qa.inspect_production(conn, "P-1")
+        self.assertTrue(report["inspected"])
+        self.assertEqual(report["audio"]["issues"], [])
 
 
 class TestSurgicalDiagnosisAndAutonomy(unittest.TestCase):

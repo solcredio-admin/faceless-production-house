@@ -204,9 +204,15 @@ def cli_subs_on(c):
     return not row or row[0] == "true"
 
 
-# sent back by a reviewer (or `fph revise`): such a Blender video is never redone with stock footage, it waits for the Mac
-REVISED = ("(EXISTS (SELECT 1 FROM feedback f WHERE f.production_id=p.id AND f.decision='revise') "
-           "OR EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_id=p.id AND e.action='revision'))")
+# sent back by a person (or `fph revise`): such a Blender video is never redone with stock footage, it waits for the Mac.
+# The bot's own repairs are not: nobody asked for Blender, and they would wait forever while the Mac is off.
+REVISED = ("(EXISTS (SELECT 1 FROM feedback f WHERE f.production_id=p.id AND f.decision='revise' AND f.reviewer<>'quality-bot') "
+           "OR EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_id=p.id AND e.action='revision' AND e.actor<>'quality-bot'))")
+
+
+# The Mac renderer is switched on and was heard from in the last 5 minutes.
+MAC_HERE = ("(coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_render'), 'true') = 'true' "
+            f"AND EXISTS (SELECT 1 FROM workers w WHERE w.host<>'{HOST}' AND 'render' = ANY(string_to_array(w.kind, '+')) AND w.heartbeat_at > now() - interval '5 minutes'))")
 
 
 def release_from_mac(c):
@@ -304,10 +310,10 @@ STAGES = [
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
     ("start_production",  # active channels only; boost in-flight cap by +2/channel while remote Mac renderer is online
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
-     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review')) "
-     "    < ((s.value->>'max_in_flight_per_channel')::int + CASE WHEN coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_render'), 'true') = 'true' "
-     f"       AND EXISTS (SELECT 1 FROM workers w WHERE w.host<>'{HOST}' AND 'render' = ANY(string_to_array(w.kind, '+')) AND w.heartbeat_at > now() - interval '5 minutes') "
-     "       THEN 2 ELSE 0 END) "
+     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review') "
+     # a video waiting for an absent Mac holds no slot: two of them stopped CH02 for two weeks
+     f"    AND NOT (p.visuals IS NOT DISTINCT FROM 'blender' AND p.status='rendering' AND NOT {MAC_HERE})) "
+     f"    < ((s.value->>'max_in_flight_per_channel')::int + CASE WHEN {MAC_HERE} THEN 2 ELSE 0 END) "
      # videos waiting for the owner don't stop production until they pile up
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status='awaiting_review') "
      "    < coalesce((s.value->>'max_awaiting_review')::int, 10) "

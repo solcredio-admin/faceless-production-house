@@ -110,7 +110,7 @@ Goal: Close the gap between "automated pipeline with human bottleneck" and **tru
 ### Components
 
 1. **Vision + Audio Inspection for Review Bot:**
-   - Extract key rendered frames per video (opening hook frame, every scene midpoint, densest caption frame, final frame) plus audio diagnostics (silence gaps, speech rate variance, voice-to-music SNR).
+   - Extract key rendered frames per video (opening hook frame, every scene midpoint, densest caption frame, final frame) plus audio diagnostics (silence gaps, speech rate variance).
    - Run a vision-capable QA pass (local multimodal model on Mac or budgeted API) checking:
      - Visual-to-narration alignment (does the Blender scene actually depict what is being spoken?).
      - Readability & composition (no overlapping/clipped captions, no broken/obscured 3D geometry, mobile safe-zone compliance).
