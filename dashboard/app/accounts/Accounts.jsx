@@ -29,6 +29,11 @@ export default function Accounts({ initial, niches, styles, connected, error: fi
     if (await call(`/apps/${platform}`, "PUT", { client_id: f.get("client_id"), client_secret: f.get("client_secret") })) { form.reset(); setNotice(`${NAME[platform]} app keys saved.`); }
   }
   async function connect(a) {
+    const home = new URL(data.redirect_uri);   // the login cookie is per address, so sign-in must start where the platform returns
+    if (window.location.origin !== home.origin) {
+      if (confirm(`Accounts can only be connected from ${home.host}. Open it now? Sign in there if asked, then press the button again.`)) window.location.assign(`${home.origin}/accounts`);
+      return;
+    }
     const out = await call(`/${a.id}/connect`, "POST", {});
     if (out?.url) window.location.assign(out.url);
   }
