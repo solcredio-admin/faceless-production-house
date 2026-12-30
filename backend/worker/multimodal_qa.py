@@ -129,6 +129,10 @@ def analyze_frame_stats(frame_metrics: list[dict]) -> dict:
     return {"frames_checked": len(frame_metrics or []), "issues": issues, "ok": not issues}
 
 
+# Reasons only a new script can fix. The visuals are made from the script, so a rewrite redoes those too.
+SCRIPT_REASONS = {"weak_hook", "weak_ending", "too_generic", "too_long", "repetitive", "bad_structure", "factual_error", "tone", "pacing"}
+
+
 def diagnose_surgical_target(reasons: list[str], notes: str = "", multimodal: dict = None) -> tuple[str | None, str | None]:
     """Map defect reasons + multimodal diagnostics to the narrowest surgical revision target.
     Returns (target_kind, restart_status) or (None, None) if topic itself is bad or unfixable. Pure."""
@@ -140,10 +144,14 @@ def diagnose_surgical_target(reasons: list[str], notes: str = "", multimodal: di
     if {"boring_topic", "wrong_niche"} & rset:
         return None, None
 
+    # 0. The stated reasons outrank words in the notes: "the hook does not match scene 1" is still a weak hook
+    if SCRIPT_REASONS & rset:
+        return "script", "scripting"
+
     # 1. Audio / pronunciation / silence issues -> re-run tts + subtitles + render
     audio_issues = mm.get("audio", {}).get("issues") or []
     if (
-        "bad_voice" in rset
+        {"bad_voice", "voice"} & rset
         or audio_issues
         or any(k in low_notes for k in ("pronunciation", "silence gap", "audio", "voice"))
     ):
@@ -160,18 +168,15 @@ def diagnose_surgical_target(reasons: list[str], notes: str = "", multimodal: di
     frame_issues = mm.get("visual", {}).get("issues") or []
     vision_issues = mm.get("vision", {}).get("issues") or []
     if (
-        {"bad_visuals", "visual_mismatch"} & rset
+        {"bad_visuals", "visuals"} & rset
         or frame_issues
         or vision_issues
         or any(k in low_notes for k in ("visual", "scene", "blender", "dark frame", "obscured", "geometry"))
     ):
         return "motion", "animating"
 
-    # 4. Weak hook / flat takeaway / generic / meta narration / too long -> re-run script
-    if (
-        {"weak_hook", "too_generic", "too_long", "bad_pacing", "inaccurate"} & rset
-        or any(k in low_notes for k in ("hook", "takeaway", "meta narration", "generic", "script", "flat"))
-    ):
+    # 4. No usable reason, but the notes describe the script
+    if any(k in low_notes for k in ("hook", "takeaway", "meta narration", "generic", "script", "flat")):
         return "script", "scripting"
 
     return None, None

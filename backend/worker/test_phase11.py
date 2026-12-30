@@ -77,6 +77,10 @@ class TestSurgicalDiagnosisAndAutonomy(unittest.TestCase):
         self.assertEqual(multimodal_qa.diagnose_surgical_target(["subtitles"], "clipped caption"), ("subtitles", "subtitles"))
         self.assertEqual(multimodal_qa.diagnose_surgical_target(["bad_visuals"], "broken 3d prop"), ("motion", "animating"))
         self.assertEqual(multimodal_qa.diagnose_surgical_target(["bad_voice"], "pronunciation slip"), ("audio", "tts"))
+        # a real verdict: "scene" in the notes used to send this to a redraw
+        self.assertEqual(multimodal_qa.diagnose_surgical_target(["visuals", "weak_hook"], "The hook is generic. In scene 4 the asset query does not match the voice."), ("script", "scripting"))
+        self.assertEqual(multimodal_qa.diagnose_surgical_target(["visuals"], "Scene 2 shows a waterfall"), ("motion", "animating"))
+        self.assertEqual(multimodal_qa.diagnose_surgical_target(["weak_hook", "boring_topic"], "dull hook"), (None, None))
         self.assertEqual(multimodal_qa.diagnose_surgical_target(["boring_topic"], "dull subject"), (None, None))
         for k in ("script", "audio", "subtitles", "motion"):
             self.assertIn(k, revise.SURGICAL_TARGETS)
