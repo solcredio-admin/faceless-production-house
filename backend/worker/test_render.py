@@ -109,7 +109,7 @@ class Stock(unittest.TestCase):
             )
 
         self.assertEqual(path, Path("/tmp/police.mp4"))
-        self.assertEqual(queries, ["Police officers reviewing maps", "Police officers", "police"])
+        self.assertEqual(queries, ["Police officers reviewing maps", "police officers", "officers reviewing", "reviewing maps", "police"])
 
     def test_stock_clip_uses_channel_fallback_after_scene_terms(self):
         requests = []
@@ -141,9 +141,10 @@ class Stock(unittest.TestCase):
     def test_stock_clip_uses_nearest_footage_when_tags_do_not_match(self):
         hits = {
             "Police officers reviewing maps": [{**self.hit(1, 720, 1280), "tags": "city street"}],
-            "Police officers": [{**self.hit(2, 1080, 1920), "tags": "people walking"}],
+            "police officers": [{**self.hit(2, 1080, 1920), "tags": "people walking"}],
             "police": [{**self.hit(3, 1920, 1080), "tags": "street market"}],
             "officers": [{**self.hit(4, 720, 1280), "tags": "crosswalk"}],
+            "officers reviewing": [], "reviewing maps": [], "reviewing": [], "maps": [],
         }
         for entries in hits.values():
             for entry in entries:
@@ -166,6 +167,25 @@ class Stock(unittest.TestCase):
             )
 
         self.assertEqual(path, Path("/tmp/nearest.mp4"))
+        self.assertEqual(used, {2})
+
+    def test_unrelated_footage_loses_to_the_channels_subject(self):
+        orchid = {**self.hit(1, 1080, 1920), "tags": "orchid, flower, chip shop"}  # one word of "gpu chip" is not a match
+        board = {**self.hit(2, 1920, 1080), "tags": "circuit board"}
+        for clip in (orchid, board):
+            clip["videos"]["medium"]["url"] = "https://example.test/x.mp4"
+        connection = mock.Mock()
+        connection.execute.return_value.fetchone.return_value = (1,)
+        used = set()
+        with (
+            mock.patch.dict(render.os.environ, {"PIXABAY_API_KEY": "test-key"}),
+            mock.patch.object(render, "pixabay_search", side_effect=lambda _c, _k, q, _cat: {"hits": [board] if q == "circuit board" else [orchid]}),
+            mock.patch.object(render, "save_artifact", return_value=(Path("/tmp/x.mp4"), {})),
+            mock.patch("urllib.request.urlopen") as download,
+        ):
+            download.return_value.read.return_value = b"x"
+            render.stock_clip(connection, "P-2026-0004", {"scene": 1, "asset_query": "GPU pipelines", "keyword_query": "GPU chip"},
+                              used, 5, None, ["circuit board"])
         self.assertEqual(used, {2})
 
     def test_nearest_stock_clip_can_be_shorter_than_the_scene(self):

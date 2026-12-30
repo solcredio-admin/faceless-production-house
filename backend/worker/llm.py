@@ -78,7 +78,7 @@ def _anthropic(cfg, messages, schema):
     return text, r.usage.input_tokens, r.usage.output_tokens, "anthropic"
 
 
-CLI_TASKS = {"script_revision", "storyboard_edit", "style_draft", "motion_2d", "long_script", "packaging"}
+CLI_TASKS = {"script_revision", "storyboard_edit", "style_draft", "motion_2d", "long_script", "packaging", "visual_queries"}
 
 
 def cli_subs_enabled(conn):

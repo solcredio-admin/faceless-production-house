@@ -608,6 +608,7 @@ def script(payload):
                 system += f" Your voice: {persona['style']}."
             raw_text, usage = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                                            max_tokens=550 if dialogue_mode else 450, production_id=pid, task="script",
+                                           prefer_cli=dialogue_mode or None,  # two-voice scripts have no structured format, so this is their only writer
                                            temperature=persona.get("temperature") if persona else None)
             turns = []
             if dialogue_mode:

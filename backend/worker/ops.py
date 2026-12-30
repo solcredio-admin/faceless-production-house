@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
+import llm
 from production import WORK, db
 
 DASH = os.environ.get("ADMIN_URL", "https://fphouse.ts.solcredio.net")
@@ -39,6 +40,10 @@ def checks(c, cfg):
     free_gb = shutil.disk_usage(os.environ.get("WORK_DIR", "/work")).free / 1e9
     out["disk_local"] = None if free_gb >= cfg["local_min_free_gb"] else f"emeruth disk low: {free_gb:.1f} GB free (minimum {cfg['local_min_free_gb']} GB)"
     out["llm"] = None if _probe("http://llm:8080/health") else "local LLM (llama.cpp) is not answering: scripts and titles are stalled"
+    bridge = (os.environ.get("CLI_BRIDGE_URL") or "").strip().rstrip("/")
+    out["cli_bridge"] = ("Claude and Agy are not reachable from the server: the small local model is writing the scripts "
+                         "(on emeruth: systemctl --user restart fphouse-cli-bridge)"
+                         if bridge and llm.cli_subs_enabled(c) and not _probe(f"{bridge}/health") else None)
     out["media"] = None if _probe("http://media:8080/media/none") else "media server is down: review videos can't play"
     nas = (c.execute("SELECT value FROM settings WHERE key='nas_usage'").fetchone() or [None])[0]
     cap = c.execute("SELECT value FROM settings WHERE key='storage'").fetchone()[0]

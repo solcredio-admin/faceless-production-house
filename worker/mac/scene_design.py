@@ -54,16 +54,10 @@ Visual storytelling for education:
   - "orbit": 3D mechanisms, architecture, and hero objects with depth.
 - Depth & silhouette: separate foreground hero (y 0..4), midground props (y 5..7), and secondary context (y 8..14). Make Scene 1 an immediately arresting focal silhouette that pairs cleanly with the opening hook.
 
-Talking-head duo direction (used whenever the brief requests a 3D dialogue stage):
-- Two built-in low-poly 3D characters converse across the center table: Speaker A (curious human host at x=-2.45) and Speaker B (expressive companion bot at x=+2.45). Do NOT build the two characters yourself; only build the educational topic props on/above the center table inside x -1.6..1.6, y -0.3..1.4, z 1.5..4.8 so they never collide with the characters.
-- Pick a video-level "setting": "cozy_room" (warm lamp-lit desk studio, great for tech/business/stories) or "clean_studio" (crisp white gallery studio, great for science/psychology/mechanisms).
-- For every scene pick:
-  - "speaker": "A" (host poses hook/question/stakes), "B" (companion explains mechanism/twist/insight), "both" (lively back-and-forth), or "none" (pure prop cutaway). Alternate A and B across scenes so it feels like a dynamic conversation!
-  - "shot": vary cinematic cuts across consecutive scenes: "two_shot" (establishing duo + center prop, great for Scene 1 and close), "ots_a" (over B's shoulder onto A), "ots_b" (over A's shoulder onto B), "closeup_a", "closeup_b", or "prop_focus" (dramatic close-up on the center educational prop).
-  - "emotion": "curious", "excited", "skeptical", "thinking", "explaining", or "surprised".
-
 Coordinates & 9:16 safe zones: x is right, y is away from the camera, z is up; the floor is at z=0. The camera looks along +y.
-When no talking-head stage is active, keep the main focal subject inside x -3.2..3.2, z 1.8..6.8, y -1..5 so bottom captions (z < 1.4) and top UI never block it, and place secondary context at y 7..14.
+Keep the main focal subject inside x -3.2..3.2, z 1.8..6.8, y -1..5 so bottom captions (z < 1.4) and top UI never block it, and place secondary context at y 7..14.
+Fill that space: together the main subject's parts span at least 5 units of width and 4 of height in every scene. Phones are small, so a few big
+bold parts beat many tiny ones. Things stand on the floor or fill the air; never shrink them onto a small table, tray or floating platform.
 Objects: "at" is the centre; "size" is full width x, depth y, height z; "turn" is rotation in degrees. box, sphere, cylinder
 (upright), cone (point up), ring (a thin hoop lying flat; turn [90,0,0] to face the camera).
 Color: "accent", "secondary", "text" (the palette) or "#rrggbb" for real colours that contrast strongly against the background.

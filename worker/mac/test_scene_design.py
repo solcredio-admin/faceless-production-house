@@ -34,7 +34,8 @@ class Sanitize(unittest.TestCase):
         brief = scene_design.build_brief(inputs)
         self.assertIn("counter 24h", brief)
         self.assertIn("callout 'VOYAGER'", brief)
-        self.assertIn("talking-head dialogue stage", brief)
+        self.assertIn("no 3D talking-head characters", brief)
+        self.assertNotIn("center table", scene_design.SYSTEM)  # the duo is off: its small props left the frame empty
 
     def test_sanitize_clamps_dialogue_direction_fields(self):
         reply = {"setting": "cozy_room", "scenes": [
@@ -78,7 +79,6 @@ class Sanitize(unittest.TestCase):
         brief = scene_design.build_brief(inputs)
         self.assertIn("[Speaker A: Host]", brief)
         self.assertIn("[Speaker B: Agy]", brief)
-        self.assertIn("LOCKED to 'cozy_room'", brief)
 
     def test_deterministic_fallback_when_both_clis_exhausted(self):
         from unittest import mock
@@ -102,10 +102,8 @@ class Sanitize(unittest.TestCase):
         with mock.patch("scene_design.claude_cli.complete", side_effect=RuntimeError("claude: limit ; agy: quota exhausted")):
             usage = scene_design.design(inputs)
         self.assertEqual(usage["provider"], "deterministic-fallback")
-        self.assertEqual(inputs["motion_plan"]["setting"], "cozy_room")
         for sc in inputs["motion_plan"]["scenes"]:
             self.assertGreaterEqual(len(sc["objects"]), 4)
-            self.assertIn(sc["speaker"], ("A", "B"))
             self.assertIn(sc["camera"], scene_design.CAMERAS)
 
 

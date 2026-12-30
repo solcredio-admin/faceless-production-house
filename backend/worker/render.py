@@ -114,17 +114,18 @@ def pixabay_search(c, key, q, category):
 
 
 def stock_queries(scene, fallback_terms=()):
-    """Try the descriptive query first, then keywords, nouns, and channel fallbacks."""
+    """Try the descriptive query first, then word pairs from it, keywords, single nouns, and channel fallbacks.
+    Pixabay wants every word to match, so a long phrase finds nothing while a pair from it still shows the right thing."""
     query = (scene.get("asset_query") or "").strip()
     keywords = (scene.get("keyword_query") or "").strip()
-    source = keywords or query
-    terms = [word.lower() for word in re.findall(r"[A-Za-z]+", source)
-             if len(word) > 2 and word.lower() not in STOPWORDS]
+    words = lambda text: [w.lower() for w in re.findall(r"[A-Za-z]+", text) if len(w) > 2 and w.lower() not in STOPWORDS]
+    terms = words(query)[:4]
+    pairs = [" ".join(p) for p in zip(terms, terms[1:])] if len(terms) > 2 else []
     if not keywords:
         terms = terms[:1]
     candidates = []
     seen = set()
-    for candidate in (query, keywords, *terms, *(fallback_terms or ())):
+    for candidate in (query, *pairs, keywords, *terms, *(fallback_terms or ())):
         candidate = candidate.strip() if isinstance(candidate, str) else ""
         normalized = candidate.casefold()
         if candidate and len(candidate) > 2 and normalized not in seen:
@@ -143,10 +144,11 @@ def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=(), relevant
     scene_queries = stock_queries(sc)
     channel_queries = [q for q in queries if q not in scene_queries]
     primary_query = (sc.get("asset_query") or "").strip()
-    fallback_hits, selected, query = [], None, scene_queries[0] if scene_queries else ""
+    fallback_hits, channel_hits, selected, query = [], [], None, scene_queries[0] if scene_queries else ""
     for q in scene_queries:
         hits = pixabay_search(c, key, q, category if q == primary_query else None).get("hits", [])
-        selected = pick_clip(hits, used, dur, q, wide=wide)
+        # half of a two-word search is one word, and "graphics processing" must not bring back dough processing
+        selected = pick_clip(hits, used, dur, q, min_relevance=1.0 if len(q.split()) == 2 else 0.5, wide=wide)
         if selected:
             query = q
             break
@@ -156,9 +158,12 @@ def stock_clip(c, pid, sc, used, dur, category=None, fallback_terms=(), relevant
     if not selected:
         for q in channel_queries:
             hits = pixabay_search(c, key, q, None).get("hits", [])
-            fallback_hits.extend(hits)
+            channel_hits.extend(hits)
     if not selected:
-        selected = nearest_clip(fallback_hits, used, dur, scene_queries)
+        related = [h for h in fallback_hits if h["id"] not in used and any(relevance(q, h.get("tags", "")) > 0.5 for q in scene_queries)]  # right, but short
+        # footage on the channel's subject beats a random clip that shares no word with the scene
+        selected = nearest_clip(related, used, dur, scene_queries) or nearest_clip(channel_hits, used, dur, scene_queries) \
+            or nearest_clip(fallback_hits, used, dur, scene_queries)
         if selected:
             query = "nearest available"
     if not selected:

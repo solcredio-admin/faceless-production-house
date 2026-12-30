@@ -1,0 +1,20 @@
+# Host-side Claude/Agy bridge for the worker container (scripts/cli_bridge.py). Runs as a user service on emeruth.
+# Install or update: copy scripts/cli_bridge.py and scripts/claude_cli.py to ~/compose/fphouse/cli-bridge/ and this file to
+# ~/.config/systemd/user/, then: loginctl enable-linger; systemctl --user daemon-reload; systemctl --user enable fphouse-cli-bridge;
+# systemctl --user restart fphouse-cli-bridge
+[Unit]
+Description=FPHouse Claude/Agy CLI bridge
+
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# agy only reads its saved login file when it believes it is in an SSH session; otherwise it asks for a keyring
+Environment=SSH_CONNECTION=1
+WorkingDirectory=%h/compose/fphouse/cli-bridge
+# Only the token is read from .env: the CLIs inherit this environment. No token, no start (the bridge would accept anyone).
+ExecStart=/bin/sh -c 'CLI_BRIDGE_TOKEN=$$(sed -n "s/^WORKER_TOKEN=//p" ../.env | tr -d "\\"\\047"); [ -n "$$CLI_BRIDGE_TOKEN" ] || exit 1; export CLI_BRIDGE_TOKEN; exec python3 cli_bridge.py'
+# The address is Docker's fphouse network, which appears a little after boot.
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target
