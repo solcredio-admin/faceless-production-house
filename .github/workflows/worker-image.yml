@@ -20,6 +20,11 @@ permissions:
   contents: read
   packages: write
 
+# one at a time: parallel builds broke each other's push, and an older one could finish last and become "latest"
+concurrency:
+  group: worker-image-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
