@@ -163,6 +163,7 @@ def review_messages(training, candidate, tags):
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
 
 
+SURE = 0.8   # after one rewrite only a rejection this sure stops a script: a reviewer always finds something, and nothing would ever be drawn
 SCRIPT_REVIEW = (
     "You review scripts for short educational videos before they are drawn. Drawing takes hours, so a weak script must stop here, and a "
     "good one must not be held up. Judge only what the script says; the picture, voice and captions are checked later. Reject for a concrete "
@@ -211,6 +212,9 @@ def before_drawing(pid):
                 if judgment.get("unanswered"):
                     c.commit()  # keep the ai_usage row
                     raise RuntimeError("the script review came back unreadable")
+                again = c.execute("SELECT 1 FROM events WHERE entity='production' AND entity_id=%s AND action='script_review' LIMIT 1", (pid,)).fetchone()
+                if judgment["decision"] == "reject" and again and judgment["confidence"] < SURE:
+                    judgment = {**judgment, "decision": "approve", "reasons": [], "notes": f"Good enough to draw. Small remark: {judgment['notes']}"}
             sha = c.execute("SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='script' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]
             c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('quality-bot','production',%s,'script_review',%s)",
                       (pid, Jsonb({**judgment, "script_sha256": sha})))

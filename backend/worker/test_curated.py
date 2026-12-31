@@ -347,6 +347,13 @@ class EndToEnd(unittest.TestCase):
             self.assertIsNone(review_bot.before_drawing("P-WEAK"))
             self.assertIsNone(review_bot.before_drawing("P-WEAK"))              # the same script is not paid for twice
             self.assertEqual(asked.call_count, 2)
+        mild = {**verdicts[0], "confidence": 0.7}
+        with self.db() as c:
+            production.save_artifact(c, "P-WEAK", "script", "script-v{v}.txt", "In 1912, 40 ships sank in one night.")
+        with mock.patch.object(llm, "complete", return_value=(json.dumps(mild), {})):
+            self.assertIsNone(review_bot.before_drawing("P-WEAK"))              # after a rewrite, only a sure rejection stops it
+        with self.db() as c:
+            self.assertEqual(review_bot.script_verdict(c, "P-WEAK")["decision"], "approve")
 
     def test_captions_too_fast_slow_the_voice_before_rendering(self):
         import numpy as np, soundfile, io
