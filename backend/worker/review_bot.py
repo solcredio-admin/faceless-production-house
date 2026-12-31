@@ -28,7 +28,7 @@ INITIAL_GUIDANCE = [
 
 
 def reply_schema(tags):
-    """Constrains the local model so its answer is always readable: a verdict can only carry reasons of its own kind.
+    """Constrains the model so its answer is always readable: a verdict can only carry reasons of its own kind.
     Free choice let it say reject with praise tags, which parse_judgment throws out as unreadable."""
     def verdict(decision, positive):
         names = sorted(t for t in tags if bool(tags[t].get("positive")) == positive)
@@ -37,7 +37,9 @@ def reply_schema(tags):
                                "reasons": {"type": "array", "items": {"type": "string", "enum": names}, "minItems": 1, "maxItems": 4},
                                "notes": {"type": "string", "minLength": 20, "maxLength": 600}}}
 
-    return {"anyOf": [verdict("approve", True), verdict("reject", False)]}
+    # wrapped: Agy and Claude only accept an object at the root of a schema
+    return {"type": "object", "additionalProperties": False, "required": ["verdict"],
+            "properties": {"verdict": {"anyOf": [verdict("approve", True), verdict("reject", False)]}}}
 
 
 def parse_judgment(text, tags, threshold=MIN_CONFIDENCE):
@@ -47,6 +49,7 @@ def parse_judgment(text, tags, threshold=MIN_CONFIDENCE):
         if not match:
             raise ValueError("missing JSON")
         result = json.loads(match.group())
+        result = result.get("verdict", result)
         decision = result["decision"]
         if isinstance(result["confidence"], bool) or not isinstance(result["confidence"], (int, float)):
             raise ValueError("invalid confidence")

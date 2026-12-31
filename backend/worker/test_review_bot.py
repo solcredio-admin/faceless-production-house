@@ -59,7 +59,8 @@ class Judgment(unittest.TestCase):
 
     def test_the_model_must_answer_with_a_decision_and_a_reason(self):
         schema = review_bot.reply_schema(TAGS)
-        approve, reject = schema["anyOf"]
+        self.assertEqual(schema["type"], "object")   # Agy and Claude refuse any other root
+        approve, reject = schema["properties"]["verdict"]["anyOf"]
         for variant, decision, positive in ((approve, "approve", True), (reject, "reject", False)):
             self.assertEqual(variant["properties"]["decision"]["enum"], [decision])
             self.assertEqual(variant["properties"]["reasons"]["minItems"], 1)
