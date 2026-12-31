@@ -172,7 +172,7 @@ There is no stock footage: Blender draws every video. Each channel has its own p
 
 The presenters and worlds are in `worker/mac/motion/casts.py`. All looks are drawn with Cycles on the CPU, every second frame (15 drawn frames per second); an interrupted render continues with the frames it already has.
 
-Every picture is designed from the script: before rendering, the renderer asks Antigravity (`agy -p`, first the Gemini quota, then its Claude quota) and then Claude (`claude -p`) when agy's 5-hour limit or this week's share is used up (`LLM_CLI_ORDER`, see `scripts/claude_cli.py`). The reply is clamped data, never code. Mouths and gestures follow the real spoken word timings (`speech_spans`).
+Every picture is designed from the script: before rendering, the renderer asks Antigravity (`agy -p`, Gemini models only) and then Claude (`claude -p`) when agy's 5-hour limit or this week's share is used up (`LLM_CLI_ORDER`, see `scripts/claude_cli.py`). The reply is clamped data, never code. Mouths and gestures follow the real spoken word timings (`speech_spans`).
 
 ## Overview and V2 roadmap
 

@@ -1,14 +1,14 @@
 """Subscription CLI runner for the server bridge and the Mac worker: Antigravity (`agy -p`) first, then Claude (`claude -p`).
 
-Both CLIs run on the owner's installed local logins with zero API keys. There are three lanes, tried in this order: agy's
-Gemini models, agy's Claude/GPT models (a separate quota), then Claude's own CLI. A lane is used only while its 5-hour
+Both CLIs run on the owner's installed local logins with zero API keys. There are two lanes, tried in this order: agy's
+Gemini models, then Claude's own CLI. Agy's Claude/GPT quota is too small to be useful and is not used. A lane is used only while its 5-hour
 window has room and its weekly use is within pace, so the week's quota lasts the week. When no lane is open,
 BudgetExhausted says when the next one opens; nothing of lower quality is used instead.
 
 Env controls (optional, set in worker/mac/.env or emeruth host env):
   LLM_CLI_ORDER=agy,claude   # default; also supports 'claude,agy', one name alone, or 'roundrobin'
-  AGY_MODEL, AGY_CLAUDE_MODEL, CLAUDE_MODEL                      # one per lane, see MODELS for the defaults
-  AGY_MODEL_LIGHT, AGY_CLAUDE_MODEL_LIGHT, CLAUDE_MODEL_LIGHT    # the same for menial tasks (tier="light")
+  AGY_MODEL, CLAUDE_MODEL                  # unset: the model chosen in that CLI's own settings
+  AGY_MODEL_LIGHT, CLAUDE_MODEL_LIGHT      # the same for menial tasks (tier="light")
   CLAUDE_COOLDOWN_S=900      # seconds a lane stays closed after a limit error (default 15 min)
   CLI_FALLBACK=always        # 'always' (default), 'limit' (only on rate/quota limits), or 'off'
 """
@@ -18,12 +18,11 @@ from pathlib import Path
 
 log = logging.getLogger("llm-cli")
 
-LANES = {"agy-gemini": "Agy (Gemini)", "agy-claude": "Agy (Claude and GPT)", "claude": "Claude"}
-MODELS = {  # lane: (env name, full model, light model)
-    "agy-gemini": ("AGY_MODEL", "gemini-4-neon-medium", "gemini-4-neon-low"),
-    "agy-claude": ("AGY_CLAUDE_MODEL", "claude-opus-5-5-medium", "claude-opus-5-5-low"),
-    "claude": ("CLAUDE_MODEL", "claude-opus-5-5", "claude-haiku-5-5"),
-}
+LANES = {"agy-gemini": "Agy (Gemini)", "claude": "Claude"}
+MODEL_ENV = {"agy-gemini": "AGY_MODEL", "claude": "CLAUDE_MODEL"}
+# One known weekly reset of each lane (Thursday 7:30 and Friday 10:00 in Manila), for when the CLI has not reported one.
+WEEKLY_RESET = {"agy-gemini": datetime(2027, 1, 6, 23, 30, tzinfo=timezone.utc).timestamp(),
+                "claude": datetime(2027, 1, 1, 2, 0, tzinfo=timezone.utc).timestamp()}
 DEFAULT_ORDER = "agy,claude"
 DEFAULT_COOLDOWN_S = 900
 WEEK_S = 7 * 86400
@@ -77,12 +76,13 @@ def _lane_order():
         order = [first, "agy" if first == "claude" else "claude"]
     else:
         order = [p.strip() for p in raw.split(",") if p.strip() in ("claude", "agy")] or DEFAULT_ORDER.split(",")
-    return [lane for p in order for lane in (("agy-gemini", "agy-claude") if p == "agy" else ("claude",))]
+    return [lane for p in order for lane in (("agy-gemini",) if p == "agy" else ("claude",))]
 
 
 def _model(lane, tier):
-    env, full, light = MODELS[lane]
-    return (os.environ.get(f"{env}_LIGHT") or light) if tier == "light" else (os.environ.get(env) or full)
+    """None: the CLI's own default."""
+    env = MODEL_ENV[lane]
+    return (tier == "light" and os.environ.get(f"{env}_LIGHT")) or os.environ.get(env) or None
 
 
 # ---------- budget ----------
@@ -98,7 +98,7 @@ def _read_agy_usage():
             lanes = {}
             for group in json.loads(r.stdout)["command"]["data"]["groups"]:
                 for b in group["buckets"]:
-                    lane = {"gemini": "agy-gemini", "3p": "agy-claude"}.get(b["id"].split("-")[0])
+                    lane = {"gemini": "agy-gemini"}.get(b["id"].split("-")[0])
                     reset = b.get("reset_time")
                     left = b.get("remaining_fraction", 0 if reset else None)  # a zero may be left out of the reply
                     if lane and left is not None:
@@ -147,6 +147,8 @@ def _lane_state(lane, windows, now):
         w = windows.get(key) or {"used": 0.0, "resets_at": None}
         if w["resets_at"] and w["resets_at"] <= now:
             w = {"used": 0.0, "resets_at": None}
+        if key == "weekly" and not w["resets_at"]:
+            w = {**w, "resets_at": now + ((WEEKLY_RESET[lane] - now) % WEEK_S or WEEK_S)}
         shown[key] = dict(w)
     five, week = shown["5h"], shown["weekly"]
     if five["used"] >= FIVE_HOUR_MAX:
@@ -224,7 +226,7 @@ def _run_claude(system, prompt, schema, model, timeout=600):
     exe = _find_bin("claude", "CLAUDE_BIN")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE"))}
     t0 = time.time()
-    cmd = [exe, "-p", "--model", model, "--effort", "medium", "--safe-mode", "--tools", "",
+    cmd = [exe, "-p", *(["--model", model] if model else []), "--effort", "medium", "--safe-mode", "--tools", "",
            "--strict-mcp-config", "--no-session-persistence", "--system-prompt", system,
            "--output-format", "stream-json", "--verbose"]  # only the stream carries the rate limit events
     if schema is not None:
@@ -246,7 +248,7 @@ def _run_claude(system, prompt, schema, model, timeout=600):
         out_text = d["result"]
     u = d.get("usage") or {}
     tokens_in = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    return out_text, {"provider": "claude-code-cli", "model": model, "seconds": round(time.time() - t0, 1),
+    return out_text, {"provider": "claude-code-cli", "model": model or "default", "seconds": round(time.time() - t0, 1),
                       "cost_usd": 0, "input_tokens": tokens_in, "output_tokens": u.get("output_tokens") or 0}
 
 
@@ -255,7 +257,7 @@ def _run_agy(system, prompt, schema, model, timeout=600):
     t0 = time.time()
     full_prompt = f"{system}\n\n---\n\n{prompt}" if system else prompt
     with tempfile.TemporaryDirectory() as empty:  # away from this repo and its instructions
-        cmd = [exe, "--model", model, "--disable-slash-commands", "--output-format", "json", "--print-timeout", f"{int(timeout)}s"]
+        cmd = [exe, *(["--model", model] if model else []), "--disable-slash-commands", "--output-format", "json", "--print-timeout", f"{int(timeout)}s"]
         if schema is not None:
             schema_file = Path(empty) / "schema.json"
             schema_file.write_text(json.dumps(schema))
@@ -281,7 +283,7 @@ def _run_agy(system, prompt, schema, model, timeout=600):
     else:
         out_text = str(d.get("response") or "")
     u = d.get("usage") or {}
-    return out_text, {"provider": "agy-cli", "model": model, "seconds": round(time.time() - t0, 1),
+    return out_text, {"provider": "agy-cli", "model": model or "default", "seconds": round(time.time() - t0, 1),
                       "cost_usd": 0, "input_tokens": int(u.get("input_tokens") or 0),
                       "output_tokens": int(u.get("output_tokens") or 0)}
 
