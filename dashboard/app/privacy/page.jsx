@@ -28,7 +28,7 @@ export default function Privacy() {
         <li>YouTube (Google): the videos, titles, descriptions and thumbnails you approve.</li>
         <li>Telegram: review notifications to the owner, which can include the video, its title or its script.</li>
         <li>Anthropic (Claude): the transcript text and timings of an uploaded video, to plan the edit. No audio or video is sent. If the owner turns on AI script writing, topic facts are sent too.</li>
-        <li>Pixabay and Wikipedia: search terms, to find footage and facts.</li>
+        <li>Wikipedia and RSS sources: search terms and article lookups, to verify facts.</li>
       </ul>
 
       <h2>Keeping and deleting data</h2>

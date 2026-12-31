@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Replace WORKER_TOKEN on emeruth, in n8n and on this Mac. Never prints a token. Run it on the Mac:
+"""Replace WORKER_TOKEN on emeruth, in n8n and (if present) in local worker/mac/.env for bin/fph. Never prints a token.
 
   python3 scripts/rotate_worker_token.py --check   look only, change nothing
   python3 scripts/rotate_worker_token.py           replace it, in a gap between jobs (waits up to 20 minutes)
   python3 scripts/rotate_worker_token.py --now     do not wait for a gap: running jobs start again (never cuts an upload)
-  python3 scripts/rotate_worker_token.py --mac     only copy the current token to this Mac (a second Mac, or a retry)
+  python3 scripts/rotate_worker_token.py --mac     only copy the current token to local worker/mac/.env (for bin/fph)
 
 If any check on emeruth or n8n fails, the old token is put back everywhere.
 """
@@ -91,9 +91,9 @@ class Server:
             raise RuntimeError("n8n did not keep the new login")
 
     def restart(self, token):
-        """Same images, new setting; then wait until both services work with this token."""
+        """Same images, new setting; then wait until the services work with this token."""
         write(self.env, token)
-        run("docker", "compose", "up", "-d", "--no-deps", "--pull", "never", "worker", "dashboard")
+        run("docker", "compose", "up", "-d", "--no-deps", "--pull", "never", "worker", "dashboard", "renderer")
         end = time.monotonic() + READY_S
         while status(f"{WORKER}/workers", token) != 200 or not self.dashboard_ok():
             if time.monotonic() > end:
@@ -102,8 +102,8 @@ class Server:
         try:  # it reads the token only when it starts
             run("systemctl", "--user", "restart", "fphouse-cli-bridge")
             say("ok: restarted the Claude/Agy bridge")
-        except (RuntimeError, OSError, subprocess.SubprocessError) as e:  # not worth undoing: scripts fall back to the local model
-            say(f"WARNING: the Claude/Agy bridge still has the previous token. On emeruth run: systemctl --user restart fphouse-cli-bridge ({e})")
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:  # LLM calls wait until the bridge restarts
+            say(f"WARNING: the Claude/Agy bridge still has the previous token (LLM calls will wait). On emeruth run: systemctl --user restart fphouse-cli-bridge ({e})")
 
     def dashboard_ok(self):
         js = "fetch(process.env.WORKER_URL+'/workers',{headers:{Authorization:'Bearer '+process.env.WORKER_TOKEN}}).then(r=>console.log(r.status),()=>console.log(0))"
@@ -125,12 +125,13 @@ class Server:
         say(f"jobs running now: {', '.join(jobs) or 'none'}")
 
     def wait_for_gap(self, now):
+        # renderer checkpoints finished frames and hands jobs back on SIGTERM, so render/curated_storyboard never block rotation
         end, told = time.monotonic() + WAIT_S, 0
-        while jobs := [j for j in self.running() if not now or j == "publish"]:
+        while jobs := [j for j in self.running() if j == "publish" or (not now and j not in ("render", "curated_storyboard"))]:
             if time.monotonic() > end:
                 raise RuntimeError(f"still busy ({', '.join(jobs)}). Try later, or add --now")
             if time.monotonic() > told + 60:
-                print(f"waiting for a gap between jobs: {', '.join(jobs)}", flush=True)  # stops here if the Mac has gone
+                print(f"waiting for a gap between jobs: {', '.join(jobs)}", flush=True)
                 told = time.monotonic()
             time.sleep(2)
 
@@ -147,7 +148,7 @@ class Server:
             print("replacing the token", flush=True)  # the last point where a closed connection stops it
             try:
                 self.restart(new)
-                say("ok: the worker and dashboard use the new token")
+                say("ok: the worker, dashboard and renderer use the new token")
                 self.set_n8n(new)
                 say("ok: n8n uses the new token")
                 if status(f"{WORKER}/workers", self.old) != 401:
@@ -209,7 +210,7 @@ def main(args):
         if "--check" in args:
             return say("Nothing was changed.")
     mac()
-    say("Done. If you render on another Mac, run this there with --mac.")
+    say("Done.")
 
 
 if __name__ == "__main__":

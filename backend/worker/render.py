@@ -292,7 +292,9 @@ def no_dashes(text):
 
 def credits(c, pid, sheet):
     """Sources, voice and footage lines every description carries."""
-    creators = [r[0] for r in c.execute("SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id WHERE pa.production_id=%s", (pid,))]
+    creators = [r[0] for r in c.execute(
+        "SELECT DISTINCT a.attribution FROM assets a JOIN production_assets pa ON pa.asset_id=a.id "
+        "JOIN productions p ON p.id=pa.production_id WHERE pa.production_id=%s AND p.visuals IS DISTINCT FROM 'blender'", (pid,))]
     visuals = ("Footage from Pixabay: " + "; ".join(x.replace(" on Pixabay", "") for x in creators) + ". Graphics: original.") if creators else "Visuals: original graphics."
     second = f"Also: {sheet['second_url']}\n" if sheet.get("second_url") else ""
     return f"Source: {sheet['source_url']} (Wikipedia, CC BY-SA)\n{second}Narration: AI voice (Kokoro). {visuals}"

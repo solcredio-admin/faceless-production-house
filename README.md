@@ -5,7 +5,7 @@ Self-hosted, multi-channel automated edutainment video production studio.
 - **Vision:** Produce quality videos with the right trending formula, fully automated.
 - **Mission:** Create quality content that is not just entertaining, but genuinely educational.
 
-V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Blender + Agy/Claude scene design, curated upload studio & cut editor, video-quality overhaul, YouTube/TikTok/Instagram adapters, 3D Worker Town) are built and running on emeruth + Mac. Next: [docs/ROADMAP.md](docs/ROADMAP.md) (V2 Phases 0 and 9–14: Trending Formula Engine, Edutainment Craft, Multimodal Autonomous QA, Automated Long-Form + Shorts Funnel, Multi-Platform Learning, Growth Loops).
+V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Blender + Agy/Claude scene design, curated upload studio & cut editor, video-quality overhaul, YouTube/TikTok/Instagram adapters, 3D Worker Town) are built and running on emeruth. Next: [docs/ROADMAP.md](docs/ROADMAP.md) (V2 Phases 0 and 9–14: Trending Formula Engine, Edutainment Craft, Multimodal Autonomous QA, Automated Long-Form + Shorts Funnel, Multi-Platform Learning, Growth Loops).
 
 ## Docs
 
