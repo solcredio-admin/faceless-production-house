@@ -58,14 +58,23 @@ def style_for(c, pid):
 MAC_BLENDER_BACKLOG = int(os.environ.get("MAC_BLENDER_BACKLOG", "6"))
 
 
+# SQL on productions p: a Short of a two-voice channel (Ask Agy) while videos are drawn in Blender.
+TALK = ("(p.source='auto' AND p.format<>'long-16x9' AND EXISTS (SELECT 1 FROM channels tc, settings ts WHERE tc.id=p.channel_id "
+        "AND (tc.strategy->>'dialogue')::boolean AND ts.key='render' AND ts.value->>'visuals'='blender'))")
+
+
 def draws_with_blender(c, pid):
     """Blender or stock for this production. Decided once, when first asked (the assets stage), then kept.
     Blender while render.visuals is 'blender', the production has a style, the Mac renderer is on and was heard
     from in the last 5 minutes, and fewer than MAC_BLENDER_BACKLOG Blender videos are waiting for it
-    (channels with lock_style=true like CH06 Ask Agy get extra priority headroom)."""
-    kept = c.execute("SELECT visuals FROM productions WHERE id=%s", (pid,)).fetchone()[0]
+    (channels with lock_style=true like CH06 Ask Agy get extra priority headroom).
+    A two-voice conversation is always Blender: its characters only exist there, so it waits for the Mac instead."""
+    kept, talk = c.execute("SELECT p.visuals, " + TALK + " FROM productions p WHERE p.id=%s", (pid,)).fetchone()
     if kept:
         return kept == "blender"
+    if talk:
+        c.execute("UPDATE productions SET visuals='blender' WHERE id=%s", (pid,))
+        return True
     host = os.environ.get("WORKER_HOST", socket.gethostname())
     blender = c.execute(
         "SELECT s.value->>'visuals' = 'blender' AND coalesce(p.style, ch.strategy->>'style') IS NOT NULL "

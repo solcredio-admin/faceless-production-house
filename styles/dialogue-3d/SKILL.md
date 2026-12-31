@@ -1,16 +1,17 @@
 # dialogue-3d
 
-Two stylized low-poly 3D characters converse across a cozy lamp-lit studio or minimalist gallery stage while custom 3D educational props animate on the center table between them.
+Two stylized low-poly 3D characters converse in a lamp-lit night room: the Host in an armchair and Agy, a hovering dark screen with the glowing four-colour arch. The topic's picture floats between them as a hologram.
 
 ## When to use
 
 - Conversational educational explainers (AI, tech, psychology, business, science misconceptions) where a curious host asks sharp questions and a companion breaks down how things really work.
-- Topics that benefit from rapid shot/reverse-shot dialogue cuts (`two_shot`, `ots_a`, `ots_b`, `closeup_a`, `closeup_b`, `prop_focus`) to hold viewer retention.
+- Topics that benefit from rapid shot/reverse-shot dialogue cuts (`two_shot`, `ots_a`, `ots_b`, `closeup_a`, `closeup_b`, `low_b`, `prop_focus`, `insert`) to hold viewer retention.
 
 ## How to apply
 
-- The Mac renderer uses `worker/mac/scene_design.py` (Claude Pro primary, `agy` CLI automatic failover) to choose the video `setting` (`cozy_room` or `clean_studio`) and per-scene `speaker`, `shot`, `emotion`, and center-table 3D educational props.
-- Keep topic props inside `x -1.6..1.6, y -0.3..1.4, z 1.5..4.8` so they frame cleanly between Speaker A and Speaker B above the caption zone.
+- The Mac renderer uses `worker/mac/scene_design.py` (Claude Pro primary, `agy` CLI automatic failover) to write a beat storyboard: per scene a `mood` (`warm`, `tense`, `dread`) and 2 to 4 `beats`. Each beat starts on a spoken word and names the `shot`, the Host's `emotion`, the speaker's `gesture` and the listener's `reaction`. Topic objects can also appear on a spoken word.
+- The characters need a two-voice script. A one-voice video in this style shows the topic picture full frame, without characters.
+- Topic props are designed inside `x -3.2..3.2, y -1..5, z 0.5..6.8` and shown at 42% as the hologram; anything outside is pulled in.
 - Alternate speakers and camera angles across consecutive scenes rather than holding one wide shot.
 
 ## Reviewer checklist

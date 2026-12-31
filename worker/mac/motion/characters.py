@@ -1,22 +1,21 @@
-"""Inside Blender: low-poly 3D talking-head duo, cozy room / clean studio sets, and shot/reverse-shot cameras.
-
-Inspired by trending 3D explainer Shorts: two expressive low-poly characters conversing across a stage/table
-with animated mouths & gestures synced to real spoken word timings, blinking eyes, emotion poses, warm practical
-lighting, floating dust motes, and over-the-shoulder shallow depth-of-field camera cuts.
-"""
+"""Inside Blender: the Ask Agy conversation. A low-poly Host and the hovering Agy talk across a hologram table in a lamp-lit
+night room. Everything moves: mouths follow the spoken words, gestures and cameras follow the storyboard's beats, and the
+room lives (fish, bubbles, clock, steam, dust) and changes light with the mood. Primitives only."""
 import math
 
 import bpy
-from mathutils import Euler, Vector
+from mathutils import Vector
+
+import poses
 
 TAU = math.tau
-
-# Anchor points for the two speakers and the center educational prop stage.
-POS_A = Vector((-2.15, 0.65, 0.0))   # Host (low-poly faceted human, left)
-POS_B = Vector((2.15, 0.65, 0.0))    # Partner (expressive companion bot, right)
-FACE_A = Vector((-2.15, 0.65, 3.55))
-FACE_B = Vector((2.15, 0.65, 3.30))
-PROP_CENTER = Vector((0.0, 0.45, 2.65))
+POS_A = Vector((-1.72, 0.65, 0.0))  # Host, left
+POS_B = Vector((1.72, 0.65, 0.0))   # Agy, right
+FACE_A = POS_A + Vector((0, 0, 3.45))
+FACE_B = POS_B + Vector((0, 0, 3.15))
+# The topic's picture is designed full size, then shown as a hologram over the table; an "insert" shot fills the frame with it.
+HOLO_SCALE, HOLO_AT = 0.42, Vector((0.0, 1.0, 4.05))
+MOODS = {"warm": (1.0, 1.0), "tense": (0.55, 1.5), "dread": (0.16, 2.3)}  # lamp, Agy's own light
 
 
 def is_talking(time_s, spans):
@@ -60,121 +59,126 @@ def _blink_scale(time_s, offset=0.0):
     return 1.0
 
 
-def build_stage(group, setting, pal, mesh_for, material, mix):
-    """Build either a warm cozy low-poly room (@agentmorphy vibe) or a crisp minimalist studio (@ceterasilent vibe).
-    Returns a list of (obj, anim_fn) for subtle background motion (floating dust motes) and extra lights."""
+def build_stage(group, mesh_for, material):
+    """The room. Returns room(time_s, lamp, glow): fish, clock, steam and dust move, and the light follows the mood."""
     moves = []
-    lights = []
-    bg, accent, second, text = pal["bg"], pal["accent"], pal["secondary"], pal["text"]
 
-    if setting == "clean_studio":
-        floor_col = "#dfe4ec"
-        table_col = "#cbd3df"
-        pedestal_col = "#b8c2d1"
-        _add_part(group, None, "cylinder", mesh_for, material(floor_col, roughness=0.78), (0, 0, -0.2), (70, 70, 0.4))
-        # Curved minimalist discussion table / center pedestal
-        _add_part(group, None, "cylinder", mesh_for, material(table_col, roughness=0.5), (0, 0.45, 1.32), (2.9, 1.55, 0.14))
-        _add_part(group, None, "cylinder", mesh_for, material(pedestal_col, roughness=0.58), (0, 0.45, 0.66), (1.0, 0.85, 1.32))
-        # Subtle glowing accent ring embedded around the pedestal
-        _add_part(group, None, "ring", mesh_for, material(accent, glow=1.2), (0, 0.45, 1.40), (2.86, 1.52, 0.16))
-        # Soft matte studio backdrop wall
-        _add_part(group, None, "cube", mesh_for, material("#e6eaf0", roughness=0.92), (0, 12.5, 6.0), (28, 0.4, 16))
-        return moves, lights
+    def part(kind, color, at, size, rot=(0, 0, 0), glow=0.0, rough=0.8, move=None):
+        obj = _add_part(group, None, kind, mesh_for, material(color, glow=glow, roughness=rough), at, size, rot)
+        if move:
+            moves.append((obj, move, Vector(at), Vector(size)))
+        return obj
 
-    # Default: cozy_room (warm evening studio with rugs, lamp, wall frames, books, monitor, dust motes)
-    floor_col = mix(bg, "#3a2942", 0.52)
-    wall_col = mix(bg, "#262344", 0.58)
-    wood_dark = "#5a3a2d"
-    wood_warm = "#8c5940"
-    _add_part(group, None, "cube", mesh_for, material(floor_col, roughness=0.75), (0, 2.0, -0.2), (32, 24, 0.4))
-    # Subtle wood floor plank dividers
-    for px in range(-6, 7, 2):
-        _add_part(group, None, "cube", mesh_for, material(mix(floor_col, "#120e1e", 0.35), roughness=0.8),
-                  (px * 1.4, 2.0, 0.005), (0.06, 20, 0.02))
-    # Back & side walls
-    _add_part(group, None, "cube", mesh_for, material(wall_col, roughness=0.88), (0, 7.6, 5.5), (26, 0.4, 13))
-    _add_part(group, None, "cube", mesh_for, material(mix(wall_col, "#16132b", 0.25), roughness=0.88), (-9.2, 1.0, 5.5), (0.4, 16, 13))
-    _add_part(group, None, "cube", mesh_for, material(mix(wall_col, "#16132b", 0.25), roughness=0.88), (9.2, 1.0, 5.5), (0.4, 16, 13))
+    def light(kind, name, at, energy, color, size, rot=(0, 0, 0)):
+        data = bpy.data.lights.new(name, kind)
+        data.energy, data.color = energy, color
+        setattr(data, "size" if kind == "AREA" else "shadow_soft_size", size)
+        obj = bpy.data.objects.new(name, data)
+        obj.location, obj.rotation_euler = at, rot
+        group.objects.link(obj)
+        return data
 
-    # Layered circular rugs on the floor between/under the characters (inspired by @agentmorphy)
-    for rx, ry, r_out, col_out in ((-1.1, -1.5, 1.65, "#c5823d"), (0.4, -0.3, 1.55, "#3b7d8a"), (1.3, -1.8, 1.35, "#b34958")):
-        _add_part(group, None, "cylinder", mesh_for, material(col_out, roughness=0.9), (rx, ry, 0.02), (r_out, r_out, 0.04))
-        _add_part(group, None, "cylinder", mesh_for, material("#efe6d5", roughness=0.9), (rx, ry, 0.03), (r_out * 0.72, r_out * 0.72, 0.04))
-        _add_part(group, None, "cylinder", mesh_for, material(col_out, roughness=0.9), (rx, ry, 0.04), (r_out * 0.56, r_out * 0.56, 0.04))
+    # Shell: indigo walls, plum plank floor
+    part("cube", "#5d4168", (0, 1.0, -0.2), (24, 26, 0.4))
+    for px in range(-7, 8):
+        part("cube", "#38274a", (px * 1.3, 1.0, 0.005), (0.05, 26, 0.02))
+    part("cube", "#3a3a86", (0, 7.6, 6.0), (24, 0.4, 14))
+    part("cube", "#2f2f74", (-7.2, 0.0, 6.0), (0.4, 16, 14))
+    part("cube", "#2f2f74", (7.2, 0.0, 6.0), (0.4, 16, 14))
+    part("cube", "#5a3f63", (0, 7.35, 0.25), (24, 0.12, 0.5))
 
-    # Center studio desk/table where the educational 3D props appear
-    _add_part(group, None, "cube", mesh_for, material(wood_warm, roughness=0.55), (0, 0.45, 1.30), (2.75, 1.55, 0.16))
-    for lx in (-1.20, 1.20):
-        for ly in (-0.20, 1.10):
-            _add_part(group, None, "cube", mesh_for, material(wood_dark, roughness=0.6), (lx, ly, 0.62), (0.15, 0.15, 1.24))
+    for x, y, r, col in ((-1.5, -1.9, 1.7, "#d98a3d"), (0.3, -1.0, 1.6, "#2f8a92"), (1.8, -2.1, 1.5, "#c94a5c")):
+        for k, (f, c) in enumerate(((1.0, col), (0.72, "#f3e6d2"), (0.6, col))):
+            part("cylinder", c, (x, y, 0.02 + 0.012 * k), (r * f, r * f, 0.04), rough=0.95)
 
-    # Warm floor lamp behind left side (glowing shade + real warm POINT light!)
-    lamp_x, lamp_y = -4.2, 4.2
-    _add_part(group, None, "cylinder", mesh_for, material("#3c3340", roughness=0.4), (lamp_x, lamp_y, 0.06), (1.05, 1.05, 0.12))
-    _add_part(group, None, "cylinder", mesh_for, material("#c8a96e", roughness=0.35), (lamp_x, lamp_y, 2.8), (0.10, 0.10, 5.5))
-    _add_part(group, None, "cone", mesh_for, material("#fde68a", glow=2.4), (lamp_x, lamp_y, 5.55), (1.50, 1.50, 1.12))
-    lamp_data = bpy.data.lights.new("cozy_lamp", "POINT")
-    lamp_data.energy = 360.0
-    lamp_data.color = (1.0, 0.80, 0.50)
-    lamp_data.shadow_soft_size = 1.1
-    lamp_obj = bpy.data.objects.new("cozy_lamp", lamp_data)
-    lamp_obj.location = (lamp_x + 0.5, lamp_y - 0.8, 5.0)
-    group.objects.link(lamp_obj)
-    lights.append(lamp_obj)
+    # Low hologram table: sparks climb from its ring up to the topic's picture
+    part("cylinder", "#8a4f35", (0, 0.75, 0.62), (1.25, 1.25, 1.24), rough=0.6)
+    part("cylinder", "#b8683f", (0, 0.75, 1.28), (1.75, 1.75, 0.14), rough=0.55)
+    part("cylinder", "#101528", (0, 0.75, 1.37), (1.15, 1.15, 0.06), rough=0.3)
+    part("ring", "#3186FF", (0, 0.75, 1.41), (1.2, 1.2, 0.9), glow=1.6)
+    part("ring", "#3186FF", (0, HOLO_AT.y, HOLO_AT.z - 0.02), (1.5, 1.5, 0.8), glow=1.3)
+    for i in range(14):
+        a = i * 2.4
 
-    # Soft front warm bounce light so both faces read warmly without harsh dark shadows
-    bounce_data = bpy.data.lights.new("front_bounce", "AREA")
-    bounce_data.energy = 240.0
-    bounce_data.color = (1.0, 0.90, 0.78)
-    bounce_data.size = 5.0
-    bounce_obj = bpy.data.objects.new("front_bounce", bounce_data)
-    bounce_obj.location = (0.0, -5.8, 5.4)
-    bounce_obj.rotation_euler = (math.radians(62), 0, 0)
-    group.objects.link(bounce_obj)
-    lights.append(bounce_obj)
+        def rise(obj, t, at, size, a=a, i=i):
+            p = (t * 0.32 + i / 14) % 1.0
+            r = 0.35 + 0.65 * p
+            obj.location = (r * math.cos(a + t * 0.8), 0.75 + r * math.sin(a + t * 0.8) * 0.8, 1.45 + 2.5 * p)
+            obj.scale = size * (math.sin(math.pi * p) + 0.02)
+        part("ball", "#7fc0ff", (0, 0.75, 1.5), (0.07, 0.07, 0.07), glow=1.8, move=rise)
 
-    # Framed geometric poster + floating bookshelf on back wall
-    _add_part(group, None, "cube", mesh_for, material("#2c2544", roughness=0.6), (-1.4, 7.25, 4.9), (2.4, 0.12, 3.0))
-    _add_part(group, None, "cube", mesh_for, material("#32476b", roughness=0.7), (-1.4, 7.18, 4.9), (2.1, 0.08, 2.7))
-    _add_part(group, None, "cone", mesh_for, material("#e89a54", roughness=0.6), (-1.75, 7.12, 4.35), (1.1, 0.15, 1.45))
-    _add_part(group, None, "cone", mesh_for, material("#d97742", roughness=0.6), (-0.95, 7.12, 4.15), (0.95, 0.15, 1.05))
-    _add_part(group, None, "ball", mesh_for, material("#fcd34d", glow=0.8), (-0.85, 7.12, 5.55), (0.45, 0.12, 0.45))
+    # Lamp behind the Host
+    part("cylinder", "#4a3350", (-3.1, 4.4, 0.06), (1.0, 1.0, 0.12))
+    part("cylinder", "#c8963e", (-3.1, 4.4, 2.9), (0.10, 0.10, 5.7), rough=0.4)
+    shade = bpy.data.materials.new("shade")
+    if not shade.node_tree:
+        shade.use_nodes = True
+    shade_bsdf = shade.node_tree.nodes["Principled BSDF"]
+    shade_bsdf.inputs["Base Color"].default_value = shade_bsdf.inputs["Emission Color"].default_value = _linear("#f2c14e")
+    _add_part(group, None, "taper", mesh_for, shade, (-3.1, 4.4, 5.95), (1.7, 1.7, 1.15))
+    lamp = light("POINT", "lamp", (-2.7, 3.4, 5.4), 420, (1.0, 0.70, 0.40), 0.9)
 
-    # Wall shelf with colorful low-poly books
-    _add_part(group, None, "cube", mesh_for, material(wood_warm, roughness=0.6), (-4.2, 7.1, 3.1), (2.2, 0.55, 0.12))
-    book_cols = ("#d9534f", "#f0ad4e", "#5bc0de", "#7c6fa8", "#5cb85c")
-    for bi, bcol in enumerate(book_cols):
-        bh = 0.72 + (bi % 3) * 0.14
-        _add_part(group, None, "cube", mesh_for, material(bcol, roughness=0.65), (-4.9 + bi * 0.32, 7.1, 3.16 + bh / 2), (0.24, 0.42, bh))
+    # Poster and books
+    part("cube", "#3a3f86", (-3.3, 7.3, 8.6), (2.5, 0.12, 3.0))
+    part("cone", "#e88a3a", (-3.7, 7.2, 8.0), (1.4, 0.1, 1.6))
+    part("cone", "#c9663a", (-2.8, 7.15, 7.8), (1.1, 0.1, 1.1))
+    part("ball", "#f5b942", (-2.7, 7.2, 9.3), (0.5, 0.1, 0.5), glow=0.5)
+    part("cube", "#a85f3c", (-4.3, 7.0, 4.3), (2.4, 0.6, 0.14))
+    for i, col in enumerate(("#d9534f", "#4a5fc1", "#f0ad4e", "#7c4fa8", "#2f8a92", "#e0703a")):
+        h = 0.85 + (i * 7 % 4) * 0.13
+        part("cube", col, (-5.2 + i * 0.33, 7.0, 4.37 + h / 2), (0.26, 0.42, h), (0, 0.16 if i == 5 else 0, 0))
 
-    # Back-right glowing monitor / ambient aquarium screen + cool fill light
-    _add_part(group, None, "cube", mesh_for, material(wood_dark, roughness=0.55), (4.2, 5.4, 1.15), (3.0, 1.1, 2.3))
-    _add_part(group, None, "cube", mesh_for, material("#1e293b", roughness=0.4), (4.2, 5.5, 3.4), (2.7, 0.22, 1.9))
-    _add_part(group, None, "cube", mesh_for, material(mix(accent, "#38bdf8", 0.5), glow=1.35), (4.2, 5.36, 3.4), (2.42, 0.08, 1.62))
-    screen_data = bpy.data.lights.new("screen_fill", "POINT")
-    screen_data.energy = 110.0
-    screen_data.color = (0.45, 0.72, 1.0)
-    screen_data.shadow_soft_size = 1.0
-    screen_obj = bpy.data.objects.new("screen_fill", screen_data)
-    screen_obj.location = (3.8, 4.4, 3.4)
-    group.objects.link(screen_obj)
-    lights.append(screen_obj)
+    # Wall clock: the seconds hand really turns
+    part("cylinder", "#f3e6d2", (3.2, 7.3, 7.6), (1.1, 1.1, 0.12), (math.pi / 2, 0, 0))
+    part("ring", "#c8963e", (3.2, 7.22, 7.6), (1.1, 1.1, 1.6), (math.pi / 2, 0, 0))
+    for length, wide, rate in ((0.42, 0.05, 1.0), (0.30, 0.08, 0.12)):
+        def hand(obj, t, at, size, length=length, rate=rate):
+            a = t * rate
+            obj.location = (3.2 + math.sin(a) * length / 2, 7.16, 7.6 + math.cos(a) * length / 2)
+            obj.rotation_euler = (0, a, 0)
+        part("cube", "#2a2140", (3.2, 7.16, 7.6), (wide, 0.04, length), move=hand)
 
-    # Floating warm dust motes drifting softly through the room
-    mote_mat = material("#fff1d6", glow=2.0)
-    for mi in range(16):
-        mx = -4.2 + (mi * 1.37 % 8.4)
-        my = 1.2 + (mi * 0.91 % 4.8)
-        mz = 1.8 + (mi * 0.73 % 4.5)
-        mote = _add_part(group, None, "ball", mesh_for, mote_mat, (mx, my, mz), (0.055, 0.055, 0.055))
-        base = Vector((mx, my, mz))
+    # Aquarium behind Agy: fish patrol, bubbles rise, weed sways
+    part("cube", "#7a4632", (3.9, 6.2, 1.3), (4.0, 1.6, 2.6), rough=0.6)
+    part("cube", "#1d2a55", (3.9, 6.5, 4.25), (3.8, 0.9, 3.2), rough=0.4)
+    part("cube", "#1f8ca3", (3.9, 6.02, 4.25), (3.5, 0.06, 2.9), glow=0.55)
+    part("cube", "#d9b06a", (3.9, 5.9, 2.95), (3.5, 0.2, 0.3))
+    for i, (col, z, rate) in enumerate((("#f2a33a", 4.9, 0.55), ("#ef5d6b", 4.0, -0.42), ("#f7d154", 5.25, -0.34), ("#ff8a5c", 3.6, 0.38))):
+        for kind, size, back in (("ball", (0.52, 0.10, 0.30), 0.0), ("cone", (0.30, 0.08, 0.26), 0.34)):
+            def swim(obj, t, at, size, i=i, z=z, rate=rate, back=back, kind=kind):
+                a = t * rate + i * 1.9
+                facing = 1 if math.cos(a) * rate > 0 else -1
+                obj.location = (3.9 + 1.25 * math.sin(a) - facing * back, 5.9, z + 0.10 * math.sin(t * 1.6 + i))
+                if kind == "cone":
+                    obj.rotation_euler = (0, facing * (math.pi / 2 + 0.35 * math.sin(t * 9 + i)), 0)
+            part(kind, col, (3.9, 5.9, z), size, glow=0.35, move=swim)
+    for i in range(6):
+        def bubble(obj, t, at, size, i=i):
+            p = (t * 0.28 + i / 6) % 1.0
+            obj.location = (2.6 + 0.08 * math.sin(t * 4 + i) + 0.5 * (i % 2), 5.88, 3.1 + 2.4 * p)
+        part("ball", "#c9f4ff", (2.6, 5.88, 3.1), (0.11, 0.06, 0.11), glow=0.6, move=bubble)
+    for i in range(4):
+        def weed(obj, t, at, size, i=i):
+            obj.rotation_euler = (0, 0.22 * math.sin(t * 1.4 + i), 0)
+        part("cone", "#2fae7a", (4.5 + i * 0.24, 5.9, 3.5), (0.22, 0.08, 1.0 + 0.25 * (i % 2)), glow=0.15, move=weed)
+    light("POINT", "tank", (3.4, 4.8, 4.4), 130, (0.25, 0.75, 1.0), 1.0)
 
-        def drift(obj, t, u, time_s, b=base, idx=mi):
-            obj.location = b + Vector((0.22 * math.sin(time_s * 0.6 + idx), 0.12 * math.cos(time_s * 0.45 + idx),
-                                       0.28 * math.sin(time_s * 0.8 + idx * 1.3)))
-        moves.append((mote, drift))
+    # Dust in the lamp light
+    for i in range(18):
+        def drift(obj, t, at, size, i=i):
+            obj.location = at + Vector((0.3 * math.sin(t * 0.6 + i), 0.15 * math.cos(t * 0.45 + i), 0.35 * math.sin(t * 0.7 + i * 1.3)))
+        part("ball", "#ffe9c4", (-3.6 + i * 1.37 % 7.2, 1.6 + i * 0.91 % 3.6, 1.8 + i * 1.13 % 6.4), (0.045, 0.045, 0.045), glow=1.4, move=drift)
 
-    return moves, lights
+    front = light("AREA", "front", (-1.5, -6.5, 7.5), 700, (1.0, 0.82, 0.66), 5.0, (math.radians(52), 0, math.radians(-12)))
+    aura = light("POINT", "aura", tuple(POS_B + Vector((-0.7, -1.5, 3.0))), 45, (0.25, 0.5, 1.0), 0.6)
+
+    def room(time_s, lamp_level, glow_level):
+        for obj, move, at, size in moves:
+            move(obj, time_s, at, size)
+        flicker = 1 + 0.03 * math.sin(time_s * 9.1) * math.sin(time_s * 3.7)
+        lamp.energy, front.energy, aura.energy = 420 * lamp_level * flicker, 700 * (0.25 + 0.75 * lamp_level), 45 * glow_level ** 2
+        shade_bsdf.inputs["Emission Strength"].default_value = 1.15 * lamp_level * flicker
+    return room
 
 
 def _linear(hex_color):
@@ -247,247 +251,149 @@ def _build_antigravity_arch(group, parent, loc=(0, -0.57, 1.15), scale=1.0):
     return obj, bsdf
 
 
-def build_duo(group, setting, pal, mesh_for, material, mix, character_preset="default"):
-    """Create Speaker A (low-poly faceted human host) and Speaker B (companion bot or unified 'Agy' with Antigravity logo).
-    Returns a controller function pose_duo(t, u, time_s, speaker, emotion, speech_spans)."""
-    accent, second = pal["accent"], pal["secondary"]
-    studio = setting == "clean_studio"
-    is_agy = character_preset == "agy_antigravity"
+def build_duo(group, mesh_for, material):
+    """The Host and Agy, always the same two. Returns act(t, time_s, scene, glow, spans)."""
 
-    # ---------- Speaker A: Faceted low-poly human host (left, facing +X right toward center/B) ----------
-    skin_col = "#d8dfe9" if studio else "#f2c6a0"
-    hair_col = "#94a3b8" if studio else ("#1f2332" if is_agy else "#232533")
-    shirt_col = "#c2ccd9" if studio else ("#2f4569" if is_agy else mix(second, "#535fa8", 0.65))
-    eye_col = "#161822"
-    mouth_col = "#4a2520" if not studio else "#222633"
+    def part(parent, kind, color, at, size, rot=(0, 0, 0), glow=0.0, rough=0.7):
+        return _add_part(group, parent, kind, mesh_for, material(color, glow=glow, roughness=rough), at, size, rot)
 
-    # +42 deg around Z turns local -Y (face front) to point right (+X) and slightly toward camera (-Y)
-    root_a = _make_empty(group, "char_A", POS_A, (0, 0, math.radians(42)))
-    # Seated/standing plinth/chair stool
-    if not studio:
-        _add_part(group, root_a, "cube", mesh_for, material("#8c583a", roughness=0.6), (0, 0, 0.75), (1.25, 1.05, 1.5))
-        _add_part(group, root_a, "cube", mesh_for, material("#6e422b", roughness=0.65), (0, 0.44, 1.75), (1.25, 0.20, 1.35))
-    else:
-        _add_part(group, root_a, "cube", mesh_for, material("#cfd7e3", roughness=0.55), (-0.26, 0, 0.85), (0.38, 0.40, 1.70))
-        _add_part(group, root_a, "cube", mesh_for, material("#cfd7e3", roughness=0.55), (0.26, 0, 0.85), (0.38, 0.40, 1.70))
+    # ---------- Host: low-poly, spiky dark hair, violet hoodie, orange armchair. Faces -Y, turned toward Agy ----------
+    skin, hair, hoodie, hoodie_dark, ink = "#eeb086", "#2b2338", "#6a6fc9", "#5257a8", "#17131f"
+    root_a = _make_empty(group, "host", POS_A, (0, 0, math.radians(30)))
+    for at, size in (((0, 0.05, 0.72), (1.55, 1.3, 0.75)), ((0, 0.68, 1.45), (1.6, 0.36, 2.2)),
+                     ((-0.80, 0.02, 1.05), (0.30, 1.25, 1.05)), ((0.80, 0.02, 1.05), (0.30, 1.25, 1.05))):
+        part(root_a, "cube", "#d0763a", at, size)
+    part(root_a, "cube", "#8a4f35", (0, 0.1, 0.18), (1.7, 1.3, 0.36))
+    for x in (-0.28, 0.28):  # legs over the seat edge
+        part(root_a, "cube", "#3b4a8c", (x, -0.42, 1.20), (0.40, 0.95, 0.36))
+        part(root_a, "cube", "#3b4a8c", (x, -0.86, 0.68), (0.34, 0.34, 0.95))
+        part(root_a, "cube", "#f1e7dc", (x, -0.98, 0.14), (0.38, 0.62, 0.26))
+    body_a = _make_empty(group, "host_body", (0, 0, 1.30), parent=root_a)
+    part(body_a, "taper", hoodie, (0, 0, 0.68), (1.28, 0.92, 1.42))
+    part(body_a, "taper", hoodie_dark, (0, 0.02, 1.40), (0.78, 0.70, 0.24))  # hood
+    part(body_a, "cube", hoodie_dark, (0, -0.40, 0.36), (0.56, 0.12, 0.34))   # pocket
+    for x in (-0.12, 0.12):
+        part(body_a, "cylinder", "#f1e7dc", (x, -0.40, 1.05), (0.035, 0.035, 0.36), (0.10, 0, 0))
+    part(body_a, "cylinder", skin, (0, 0, 1.50), (0.30, 0.30, 0.26))
+    head_a = _make_empty(group, "host_head", (0, -0.02, 2.10), parent=body_a)
+    part(head_a, "faceted2", skin, (0, 0, 0), (1.12, 1.06, 1.22))
+    for x in (-0.55, 0.55):
+        part(head_a, "faceted", skin, (x, 0.04, -0.04), (0.18, 0.24, 0.28))
+    part(head_a, "cone", "#e09a70", (0, -0.56, -0.08), (0.17, 0.18, 0.20), (math.radians(80), 0, 0))
+    part(head_a, "faceted2", hair, (0, 0.13, 0.22), (1.22, 1.08, 1.04))
+    for x, y, z, rx, ry, k in ((-0.42, -0.22, 0.52, 0.5, -0.7, 1.0), (-0.16, -0.32, 0.64, 0.6, -0.25, 1.15), (0.14, -0.32, 0.66, 0.55, 0.2, 1.2),
+                               (0.42, -0.2, 0.52, 0.45, 0.7, 1.0), (0.0, 0.02, 0.80, 0.0, 0.0, 1.2), (-0.34, 0.12, 0.70, -0.1, -0.5, 1.1),
+                               (0.34, 0.12, 0.70, -0.1, 0.5, 1.1), (0.0, 0.45, 0.62, -0.8, 0.0, 1.2)):
+        part(head_a, "cone4", hair, (x, y, z), (0.40 * k, 0.40 * k, 0.52 * k), (rx, ry, 0))
+    eyes = [part(head_a, "ball", ink, (x, -0.495, 0.05), (0.13, 0.08, 0.17), rough=0.9) for x in (-0.21, 0.21)]
+    glints = [part(head_a, "ball", "#ffffff", (x + 0.03, -0.535, 0.09), (0.04, 0.03, 0.04), glow=0.8) for x in (-0.21, 0.21)]
+    brows = [part(head_a, "cube", hair, (x, -0.51, 0.23), (0.22, 0.07, 0.05)) for x in (-0.21, 0.21)]
+    mouth_a = part(head_a, "ball", "#6b2430", (0, -0.475, -0.27), (0.22, 0.08, 0.05), rough=0.9)
 
-    body_a = _make_empty(group, "body_A", (0, 0, 1.55), parent=root_a)
-    _add_part(group, body_a, "cube", mesh_for, material(shirt_col, roughness=0.6), (0, 0, 0.72), (1.12, 0.64, 1.36))
-    _add_part(group, body_a, "cylinder", mesh_for, material(skin_col, roughness=0.55), (0, 0, 1.48), (0.32, 0.32, 0.28))
+    def arm(x):
+        shoulder = _make_empty(group, "arm", (x, -0.02, 1.18), parent=body_a)
+        shoulder.rotation_mode = "YXZ"  # out first, then swing: a raised arm still opens away from the face
+        part(shoulder, "taper", hoodie, (0, 0, -0.28), (0.36, 0.36, 0.66), (math.pi, 0, 0))
+        elbow = _make_empty(group, "elbow", (0, 0, -0.58), parent=shoulder)
+        part(elbow, "faceted", hoodie, (0, 0, 0), (0.33, 0.33, 0.33))
+        part(elbow, "taper", hoodie, (0, 0, -0.26), (0.32, 0.32, 0.56), (math.pi, 0, 0))
+        part(elbow, "faceted", skin, (0, 0, -0.62), (0.29, 0.29, 0.33))
+        return shoulder, elbow
+    arm_l, arm_r = arm(-0.60), arm(0.60)
+    finger = part(arm_r[1], "cube", skin, (0, -0.03, -0.80), (0.09, 0.09, 0.22))
 
-    head_a = _make_empty(group, "head_A", (0, 0, 1.98), parent=body_a)
-    _add_part(group, head_a, "faceted", mesh_for, material(skin_col, roughness=0.52), (0, 0, 0), (1.06, 1.02, 1.12))
-    # Nose wedge + sculpted low-poly hair cap & swept spikes hugging the skull
-    _add_part(group, head_a, "cone", mesh_for, material(mix(skin_col, "#c78b63", 0.35), roughness=0.55),
-              (0, -0.52, -0.02), (0.16, 0.20, 0.22), (math.radians(-85), 0, 0))
-    _add_part(group, head_a, "faceted", mesh_for, material(hair_col, roughness=0.72), (0, 0.10, 0.36), (0.98, 0.96, 0.56))
-    _add_part(group, head_a, "cube", mesh_for, material(hair_col, roughness=0.72), (0, 0.36, 0.04), (0.86, 0.36, 0.72))
-    for hx, hy, hz, rx, ry in ((-0.28, -0.05, 0.56, -0.25, 0.32), (0.02, -0.10, 0.64, -0.30, -0.08), (0.28, -0.02, 0.54, -0.22, -0.35)):
-        _add_part(group, head_a, "cone", mesh_for, material(hair_col, roughness=0.72), (hx, hy, hz), (0.34, 0.34, 0.44), (rx, ry, 0))
+    # ---------- Agy: hovering dark screen with the glowing four-colour arch ----------
+    root_b = _make_empty(group, "agy", POS_B, (0, 0, math.radians(-30)))
+    part(root_b, "cube", "#2b2d52", (0, 0, 0.80), (1.55, 1.3, 1.60), rough=0.5)
+    part(root_b, "ring", "#3186FF", (0, 0, 1.63), (1.22, 1.22, 1.6), glow=1.6)
+    part(root_b, "cylinder", "#0f172a", (0, 0, 1.61), (1.1, 1.1, 0.06), rough=0.35)
+    body_b = _make_empty(group, "agy_body", (0, 0, 3.10), parent=root_b)
+    part(body_b, "cube", "#262d4d", (0, 0, 0), (1.62, 1.08, 1.54), rough=0.4)
+    part(body_b, "cube", "#3d4a6b", (0, -0.53, 0), (1.42, 0.08, 1.32), rough=0.5)
+    part(body_b, "cube", "#090d18", (0, -0.56, 0), (1.29, 0.06, 1.19), rough=0.6)
+    _, logo = _build_antigravity_arch(group, body_b, loc=(0, -0.63, 0.13), scale=0.95)
+    voice = [part(body_b, "cube", "#3186FF", (-0.24 + 0.12 * i, -0.61, -0.42), (0.08, 0.05, 0.08), glow=1.4) for i in range(5)]
+    halo = part(body_b, "ring", "#3186FF", (0, 0, 0.98), (0.86, 0.86, 1.2), glow=1.5)
+    orb = part(body_b, "ball", "#7fc0ff", (0, 0, 1.14), (0.20, 0.20, 0.20), glow=1.6)
 
-    eye_al = _add_part(group, head_a, "cube", mesh_for, material(eye_col, roughness=0.2), (-0.20, -0.49, 0.08), (0.12, 0.08, 0.15))
-    eye_ar = _add_part(group, head_a, "cube", mesh_for, material(eye_col, roughness=0.2), (0.20, -0.49, 0.08), (0.12, 0.08, 0.15))
-    brow_al = _add_part(group, head_a, "cube", mesh_for, material(hair_col, roughness=0.6), (-0.20, -0.50, 0.22), (0.19, 0.07, 0.05))
-    brow_ar = _add_part(group, head_a, "cube", mesh_for, material(hair_col, roughness=0.6), (0.20, -0.50, 0.22), (0.19, 0.07, 0.05))
-    mouth_a = _add_part(group, head_a, "cube", mesh_for, material(mouth_col, roughness=0.4), (0, -0.50, -0.22), (0.26, 0.08, 0.07))
+    def fin(x, color):
+        hinge = _make_empty(group, "fin", (x, 0, 0.18), parent=body_b)
+        hinge.rotation_mode = "YXZ"
+        part(hinge, "cube", "#303a61", (0, -0.04, -0.20), (0.22, 0.28, 0.66), rough=0.4)
+        part(hinge, "cube", color, (0, -0.19, -0.20), (0.11, 0.04, 0.42), glow=1.3)
+        return hinge
+    fin_l, fin_r = fin(-1.02, "#3186FF"), fin(1.02, "#00B95C")
 
-    # Articulated arms on Speaker A
-    arm_al = _make_empty(group, "arm_AL", (-0.66, 0, 1.24), parent=body_a)
-    _add_part(group, arm_al, "cube", mesh_for, material(shirt_col, roughness=0.6), (0, -0.16, -0.32), (0.24, 0.24, 0.74), (0.45, 0, 0))
-    _add_part(group, arm_al, "faceted", mesh_for, material(skin_col, roughness=0.55), (0, -0.34, -0.64), (0.22, 0.22, 0.22))
+    brow_tilt = {"curious": (0.05, 0.20, 0.05), "skeptical": (-0.02, 0.05, -0.30), "excited": (0.07, -0.12, 0.12), "surprised": (0.11, -0.20, 0.20),
+                 "thinking": (0.02, 0.22, 0.0), "worried": (0.05, -0.35, 0.35), "ominous": (-0.04, 0.28, -0.28)}  # rise, left, right
+    squash = {"surprised": 1.3, "excited": 1.12, "skeptical": 0.62, "thinking": 0.8, "ominous": 0.7}
 
-    arm_ar = _make_empty(group, "arm_AR", (0.66, 0, 1.24), parent=body_a)
-    _add_part(group, arm_ar, "cube", mesh_for, material(shirt_col, roughness=0.6), (0, -0.16, -0.32), (0.24, 0.24, 0.74), (0.45, 0, 0))
-    _add_part(group, arm_ar, "faceted", mesh_for, material(skin_col, roughness=0.55), (0, -0.34, -0.64), (0.22, 0.22, 0.22))
+    def act(t, time_s, scene, glow, spans):
+        beats = scene["beats"]
+        now = beats[poses.beat_at(beats, t)[0]]
+        talking, speaker = is_talking(time_s, spans), scene["speaker"]
+        a_talks, b_talks = talking and speaker == "A", talking and speaker == "B"
+        mine, theirs = ("gesture", "reaction") if speaker == "A" else ("reaction", "gesture")
 
-    # ---------- Speaker B: Unified 'Agy' (Antigravity logo hovering AI) or default companion bot ----------
-    # -42 deg around Z turns local -Y (face front) to point left (-X) and slightly toward camera (-Y)
-    root_b = _make_empty(group, "char_B", POS_B, (0, 0, math.radians(-42)))
-    stool_col = "#cbd3df" if studio else ("#2b2d42" if is_agy else "#644030")
-    _add_part(group, root_b, "cube", mesh_for, material(stool_col, roughness=0.5), (0, 0, 0.92), (1.65, 1.35, 1.84))
+        lean, sway, rise, nod, tilt, turn, *arms = poses.acting(poses.host, beats, mine, t)
+        body_a.location, body_a.rotation_euler = (0, 0, 1.30 + rise), (lean, sway, 0)
+        head_a.rotation_euler = (nod, tilt, turn + 0.18)
+        for (shoulder, elbow), side, (swing, out, bend) in ((arm_l, 1, arms[:3]), (arm_r, -1, arms[3:])):
+            shoulder.rotation_euler, elbow.rotation_euler = (swing, side * out, 0), (bend, 0, 0)
+        finger.hide_render = not now[mine].startswith("point")  # a raised fist with a finger out means something else
+        # two rates that never line up read as syllables, one alone reads as a machine
+        wave = abs(math.sin(time_s * 13.0) * 0.7 + math.sin(time_s * 7.3) * 0.3) if a_talks else 0.0
+        smile = 0.24 if now["emotion"] in ("excited", "curious", "explaining") else 0.17
+        mouth_a.scale = (smile - 0.04 * wave, 0.08, 0.045 + 0.19 * wave)
+        lid = _blink_scale(time_s) * squash.get(now["emotion"], 1.0)
+        for eye, glint in zip(eyes, glints):
+            eye.scale, glint.scale = (0.13, 0.08, 0.17 * lid), (0.04, 0.03, 0.04 * min(lid, 1))
+        up, left, right = brow_tilt.get(now["emotion"], (0.0, 0.0, 0.0))
+        for brow, x, r in zip(brows, (-0.21, 0.21), (left, right)):
+            brow.location, brow.rotation_euler = (x, -0.51, 0.23 + up), (0, r, 0)
 
-    agy_logo_bsdf = None
-    eye_bl = eye_br = None
-    if is_agy:
-        # Glowing antigravity emitter pad on top of the pedestal
-        _add_part(group, root_b, "ring", mesh_for, material("#3186FF", glow=2.4), (0, 0, 1.88), (1.28, 1.28, 0.16))
-        _add_part(group, root_b, "cylinder", mesh_for, material("#0f172a", roughness=0.35), (0, 0, 1.86), (1.16, 1.16, 0.06))
-        # Floating Agy chassis (hovering cleanly above the emitter ring — true antigravity!)
-        body_b = _make_empty(group, "body_B", (0, 0, 2.26), parent=root_b)
-        _add_part(group, body_b, "cube", mesh_for, material("#1e2438", roughness=0.32), (0, 0, 0.92), (1.56, 1.08, 1.48))
-        # Sleek dark visor bezel & recessed face panel framing the glowing 4-color Antigravity Arch logo
-        _add_part(group, body_b, "cube", mesh_for, material("#334155", roughness=0.42), (0, -0.53, 0.92), (1.36, 0.08, 1.26))
-        _add_part(group, body_b, "cube", mesh_for, material("#090d18", roughness=0.34), (0, -0.56, 0.92), (1.24, 0.06, 1.14))
-        _, agy_logo_bsdf = _build_antigravity_arch(group, body_b, loc=(0, -0.61, 1.04), scale=0.92)
-        # Animated voice-bar beneath the Antigravity logo
-        mouth_b = _add_part(group, body_b, "cube", mesh_for, material("#3186FF", glow=2.2), (0, -0.60, 0.50), (0.48, 0.06, 0.09))
-        # Floating Gemini-blue halo ring & orb hovering above Agy's head
-        _add_part(group, body_b, "ring", mesh_for, material("#3186FF", glow=1.9), (0, 0, 1.84), (0.82, 0.82, 0.14))
-        orb_b = _add_part(group, body_b, "ball", mesh_for, material("#60a5fa", glow=2.2), (0, 0, 1.98), (0.19, 0.19, 0.19))
-        # Detached hovering wing-fins (antigravity arms)
-        arm_bl = _make_empty(group, "arm_BL", (-0.98, 0, 0.90), parent=body_b)
-        _add_part(group, arm_bl, "cube", mesh_for, material("#28314d", roughness=0.35), (-0.08, -0.06, 0), (0.22, 0.24, 0.58))
-        _add_part(group, arm_bl, "cube", mesh_for, material("#3186FF", glow=1.6), (-0.08, -0.19, 0), (0.10, 0.04, 0.34))
-        arm_br = _make_empty(group, "arm_BR", (0.98, 0, 0.90), parent=body_b)
-        _add_part(group, arm_br, "cube", mesh_for, material("#28314d", roughness=0.35), (0.08, -0.06, 0), (0.22, 0.24, 0.58))
-        _add_part(group, arm_br, "cube", mesh_for, material("#00B95C", glow=1.6), (0.08, -0.19, 0), (0.10, 0.04, 0.34))
-    else:
-        bot_col = "#dde3ec" if studio else "#e86335"
-        bot_trim = accent
-        body_b = _make_empty(group, "body_B", (0, 0, 1.98), parent=root_b)
-        # 4 cute stubby voxel legs
-        for lx in (-0.38, -0.13, 0.13, 0.38):
-            _add_part(group, body_b, "cube", mesh_for, material(mix(bot_col, "#9a3412", 0.25 if not studio else 0.12), roughness=0.48),
-                      (lx, 0, 0.14), (0.16, 0.26, 0.30))
-        # Main blocky companion torso/head
-        _add_part(group, body_b, "cube", mesh_for, material(bot_col, roughness=0.45), (0, 0, 1.02), (1.48, 1.08, 1.42))
-        # Top antenna / crown detail
-        _add_part(group, body_b, "cylinder", mesh_for, material("#475569", roughness=0.35), (0, 0, 1.86), (0.08, 0.08, 0.28))
-        orb_b = _add_part(group, body_b, "ball", mesh_for, material(bot_trim, glow=2.0), (0, 0, 2.05), (0.21, 0.21, 0.21))
-        # Expressive face: eyes + glowing accent emblem/mouth
-        eye_bl = _add_part(group, body_b, "cube", mesh_for, material(eye_col, roughness=0.2), (-0.32, -0.55, 1.15), (0.15, 0.08, 0.30))
-        eye_br = _add_part(group, body_b, "cube", mesh_for, material(eye_col, roughness=0.2), (0.32, -0.55, 1.15), (0.15, 0.08, 0.30))
-        mouth_b = _add_part(group, body_b, "cube", mesh_for, material(bot_trim, glow=1.8), (0, -0.55, 0.70), (0.42, 0.08, 0.11))
-        if studio:
-            for deg in (0, 45, 90, 135):
-                _add_part(group, body_b, "cube", mesh_for, material(bot_trim, glow=1.6),
-                          (0, -0.56, 1.50), (0.38, 0.04, 0.05), (0, math.radians(deg), 0))
-        arm_bl = _make_empty(group, "arm_BL", (-0.82, 0, 0.94), parent=body_b)
-        _add_part(group, arm_bl, "cube", mesh_for, material(bot_col, roughness=0.48), (-0.12, -0.10, -0.04), (0.28, 0.26, 0.32))
-        arm_br = _make_empty(group, "arm_BR", (0.82, 0, 0.94), parent=body_b)
-        _add_part(group, arm_br, "cube", mesh_for, material(bot_col, roughness=0.48), (0.12, -0.10, -0.04), (0.28, 0.26, 0.32))
+        x, y, z, pitch, roll, yaw, grow, l_swing, l_out, r_swing, r_out = poses.acting(poses.agy, beats, theirs, t)
+        body_b.location, body_b.scale = (x, y, 3.10 + z), (grow, grow, grow)
+        body_b.rotation_euler = (pitch, roll, yaw + poses.spin_turn(beats, theirs, t))
+        fin_l.rotation_euler, fin_r.rotation_euler = (l_swing, l_out, 0), (r_swing, -r_out, 0)
+        fin_l.location, fin_r.location = (-1.02 - 0.18 * l_out, 0, 0.18), (1.02 + 0.18 * r_out, 0, 0.18)
+        loud = abs(math.sin(time_s * 14.0) * 0.6 + math.sin(time_s * 8.1) * 0.4) if b_talks else 0.0
+        for i, bar in enumerate(voice):
+            level = abs(math.sin(time_s * (9 + 2.3 * i) + i)) if b_talks else 0.05 * (1 + math.sin(time_s * 2 + i))
+            bar.scale = (0.08, 0.05, 0.06 + 0.24 * level)
+        logo.inputs["Emission Strength"].default_value = 0.55 + 0.12 * glow + 0.30 * loud
+        halo.rotation_euler = (0.22 * math.sin(time_s * 1.9), 0.22 * math.cos(time_s * 1.9), 0)
+        orb.location = (0, 0, 1.14 + 0.06 * math.sin(time_s * 3.1))
+        orb.scale = (0.20 * (1 + 0.35 * loud),) * 3
 
-    def pose_duo(t, u, time_s, speaker, emotion, speech_spans):
-        active = is_talking(time_s, speech_spans)
-        a_talks = active and speaker in ("A", "both")
-        b_talks = active and speaker in ("B", "both")
-        # In "both" scenes, alternate emphasis every ~1.6s so they visually converse back and forth
-        if speaker == "both":
-            turn = int(t / 1.6) % 2
-            a_talks = active and turn == 0
-            b_talks = active and turn == 1
-
-        hide = speaker == "none"
-        for root in (root_a, root_b):
-            for obj in [root] + list(root.children_recursive):
-                obj.hide_render = hide
-        if hide:
-            return
-
-        # Emotion modifiers
-        speed = {"excited": 1.35, "surprised": 1.4, "skeptical": 0.75, "thinking": 0.65}.get(emotion, 1.0)
-        brow_tilt = {"curious": (0.18, -0.08), "skeptical": (-0.22, 0.24), "excited": (0.14, -0.14),
-                     "surprised": (0.25, -0.25), "thinking": (-0.15, 0.08)}.get(emotion, (0.0, 0.0))
-
-        # --- Animate Speaker A ---
-        talk_wave_a = abs(math.sin(time_s * 14.5 * speed)) if a_talks else 0.0
-        mouth_a.scale = (0.26, 0.08, 0.06 + 0.16 * talk_wave_a)
-        blink_a = _blink_scale(time_s, 0.0)
-        eye_al.scale = (0.12, 0.08, 0.15 * blink_a)
-        eye_ar.scale = (0.12, 0.08, 0.15 * blink_a)
-        brow_al.rotation_euler = (0, brow_tilt[0], 0)
-        brow_ar.rotation_euler = (0, brow_tilt[1], 0)
-
-        if a_talks:
-            head_a.rotation_euler = (0.08 * math.sin(time_s * 5.2 * speed), 0.10 * math.sin(time_s * 3.1), 0.10 * math.sin(time_s * 2.4))
-            body_a.location = (0, -0.08, 1.55 + 0.04 * math.sin(time_s * 4.0))
-            arm_al.rotation_euler = (0.35 + 0.42 * math.sin(time_s * 5.5 * speed), 0, -0.15)
-            arm_ar.rotation_euler = (0.45 + 0.48 * math.cos(time_s * 4.8 * speed), 0, 0.25)
-        else:
-            head_a.rotation_euler = (0.09 * math.sin(time_s * 2.2), 0.04, 0.14)
-            body_a.location = (0, 0.0, 1.55 + 0.02 * math.sin(time_s * 1.8))
-            arm_al.rotation_euler = (0.05, 0, -0.05)
-            arm_ar.rotation_euler = (0.05, 0, 0.05)
-
-        # --- Animate Speaker B (Agy antigravity hover or default bot) ---
-        talk_wave_b = abs(math.sin(time_s * 15.0 * speed + 0.7)) if b_talks else 0.0
-        if is_agy:
-            hover = 0.14 * math.sin(time_s * 2.6)
-            mouth_b.scale = (0.42 + 0.24 * talk_wave_b, 0.06, 0.07 + 0.12 * talk_wave_b)
-            if agy_logo_bsdf is not None:
-                agy_logo_bsdf.inputs["Emission Strength"].default_value = 1.25 + 0.65 * talk_wave_b
-            orb_b.scale = (0.19 * (1 + 0.24 * talk_wave_b),) * 3
-            if b_talks:
-                body_b.location = (0, -0.10, 2.26 + hover + 0.08 * talk_wave_b)
-                body_b.rotation_euler = (0.06 * math.sin(time_s * 4.2), 0.08 * math.sin(time_s * 3.0), -0.05 * math.sin(time_s * 2.5))
-                arm_bl.rotation_euler = (0.42 + 0.45 * math.sin(time_s * 6.0 * speed), 0, 0.18)
-                arm_br.rotation_euler = (0.38 + 0.42 * math.cos(time_s * 5.6 * speed), 0, -0.18)
-            else:
-                body_b.location = (0, 0.0, 2.26 + hover)
-                body_b.rotation_euler = (0.04 * math.sin(time_s * 1.8), -0.07, -0.08)
-                arm_bl.rotation_euler = (0.06, 0, 0.05)
-                arm_br.rotation_euler = (0.06, 0, -0.05)
-        else:
-            mouth_b.scale = (0.42 + 0.08 * talk_wave_b, 0.08, 0.08 + 0.18 * talk_wave_b)
-            blink_b = _blink_scale(time_s, 1.7)
-            eye_bl.scale = (0.15, 0.08, 0.30 * blink_b)
-            eye_br.scale = (0.15, 0.08, 0.30 * blink_b)
-            orb_b.scale = (0.21 * (1 + 0.22 * talk_wave_b),) * 3
-            if b_talks:
-                bounce = abs(math.sin(time_s * 7.0 * speed))
-                body_b.location = (0, -0.08, 1.98 + 0.14 * bounce)
-                body_b.scale = (1.0 + 0.04 * (1 - bounce), 1.0, 0.97 + 0.06 * bounce)
-                body_b.rotation_euler = (0.06 * math.sin(time_s * 4.5), 0.08 * math.sin(time_s * 3.3), -0.06 * math.sin(time_s * 2.7))
-                arm_bl.rotation_euler = (0.55 + 0.55 * math.sin(time_s * 6.8 * speed), 0, 0.22)
-                arm_br.rotation_euler = (0.45 + 0.50 * math.cos(time_s * 6.2 * speed), 0, -0.22)
-            else:
-                body_b.location = (0, 0.0, 1.98 + 0.03 * math.sin(time_s * 2.1))
-                body_b.scale = (1.0, 1.0, 1.0)
-                body_b.rotation_euler = (0.05 * math.sin(time_s * 2.0), -0.07, -0.10)
-                arm_bl.rotation_euler = (0.08, 0, 0.05)
-                arm_br.rotation_euler = (0.08, 0, -0.05)
-
-    return pose_duo
+    return act
 
 
-def aim_dialogue(cam, shot, u):
-    """Directed shot/reverse-shot framing with shallow Depth of Field on OTS and close-up cuts."""
-    drift = (u - 0.5) * 0.48
-    cam.data.type = "PERSP"
-    cam.data.dof.use_dof = False
+# shot: camera place, target, how it moves over the shot, lens (36 mm tall sensor), f-stop or None for everything sharp
+SHOTS = {
+    "two_shot": ((-0.5, -11.0, 4.6), (0.0, 0.7, 3.55), (0.9, 0.9, -0.1), 38, None),
+    "ots_a": ((3.15, -2.9, 4.1), FACE_A + Vector((0.35, 0, -0.10)), (-0.25, 0.35, 0.0), 40, 2.8),
+    "ots_b": ((-3.15, -2.9, 4.25), FACE_B + Vector((-0.35, 0, 0.0)), (0.25, 0.35, 0.0), 40, 2.8),
+    "closeup_a": ((-0.55, -3.7, 3.70), FACE_A + Vector((0.0, 0, -0.25)), (-0.15, 0.6, 0.0), 40, 2.4),
+    "closeup_b": ((0.55, -4.1, 3.35), FACE_B + Vector((0.0, 0, 0.0)), (0.15, 0.6, 0.0), 38, 2.4),
+    "low_b": ((-0.2, -4.0, 2.15), FACE_B + Vector((0.0, 0, 0.05)), (0.25, 0.5, -0.1), 34, 3.2),
+    "insert": ((0.0, -4.5, 5.0), (0.0, 1.8, 5.35), None, 40, 2.0),
+    "prop_focus": ((0.5, -8.2, 3.7), (0.0, 0.9, 4.45), (-0.9, 0.8, 0.2), 42, 4.0),
+}
 
-    if shot == "ots_a":
-        # Over Speaker B's foreground shoulder looking onto Speaker A's face (sharp on A, blurred B edge)
-        loc = Vector((2.65 + drift * 0.30, -3.55 + u * 0.35, 3.65 + 0.06 * math.sin(u * math.pi)))
-        target = FACE_A + Vector((0.15, 0.0, -0.25))
-        cam.data.lens = 48.0
-        cam.data.dof.use_dof = True
-        cam.data.dof.focus_distance = (target - loc).length
-        cam.data.dof.aperture_fstop = 2.4
-    elif shot == "ots_b":
-        # Over Speaker A's foreground shoulder looking onto Speaker B's face (sharp on B, blurred A edge)
-        loc = Vector((-2.65 - drift * 0.30, -3.55 + u * 0.35, 3.62 + 0.06 * math.sin(u * math.pi)))
-        target = FACE_B + Vector((-0.15, 0.0, -0.18))
-        cam.data.lens = 48.0
-        cam.data.dof.use_dof = True
-        cam.data.dof.focus_distance = (target - loc).length
-        cam.data.dof.aperture_fstop = 2.4
-    elif shot == "closeup_a":
-        loc = Vector((-0.45 + drift * 0.25, -4.4 + u * 0.45, 3.68))
-        target = FACE_A + Vector((0.05, 0.0, -0.20))
-        cam.data.lens = 54.0
-        cam.data.dof.use_dof = True
-        cam.data.dof.focus_distance = (target - loc).length
-        cam.data.dof.aperture_fstop = 2.4
-    elif shot == "closeup_b":
-        loc = Vector((0.35 - drift * 0.25, -4.85 + u * 0.45, 3.55))
-        target = FACE_B + Vector((-0.05, 0.0, -0.10))
-        cam.data.lens = 46.0
-        cam.data.dof.use_dof = True
-        cam.data.dof.focus_distance = (target - loc).length
-        cam.data.dof.aperture_fstop = 2.4
-    elif shot == "prop_focus":
-        loc = Vector((drift * 0.75, -8.8 + u * 1.35, 3.85 - u * 0.20))
-        target = PROP_CENTER
-        cam.data.lens = 44.0
-        cam.data.dof.use_dof = True
-        cam.data.dof.focus_distance = (target - loc).length
-        cam.data.dof.aperture_fstop = 2.8
-    else:
-        # two_shot: wide establishing frame keeping BOTH characters & center topic prop cleanly inside 9:16
-        loc = Vector((drift * 0.65, -13.0 + u * 0.85, 4.75 - u * 0.15))
-        target = Vector((0.0, 0.55, 2.55))
-        cam.data.lens = 38.0
 
+INSERT_DRIFT = {"push-in": (0.2, 1.1, 0), "pull-out": (-0.2, -1.1, 0), "pan-left": (-1.3, 0.2, 0), "pan-right": (1.3, 0.2, 0), "orbit": (2.4, 0.3, 0.3)}
+
+
+def aim_dialogue(cam, shot, u, move):
+    """One directed shot, always drifting. The lens focuses on whoever the shot is about."""
+    at, target, drift, lens, fstop = SHOTS[shot]
+    drift = drift or INSERT_DRIFT.get(move, (0.5, 0.5, 0))
+    loc, target = Vector(at) + Vector(drift) * (u - 0.5), Vector(target)
+    cam.data.lens = lens
+    cam.data.dof.use_dof = fstop is not None
+    if fstop:
+        cam.data.dof.focus_distance = (target - loc).length - (0 if shot in ("insert", "prop_focus") else 0.5)  # the face, not the middle of the head
+        cam.data.dof.aperture_fstop = fstop
     cam.location = loc
     cam.rotation_euler = (target - loc).to_track_quat("-Z", "Y").to_euler()

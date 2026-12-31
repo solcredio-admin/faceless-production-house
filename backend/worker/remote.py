@@ -71,10 +71,6 @@ def render_inputs(c, pid):
             cues.append({"at_s": cue["at_s"], "gain_db": cue.get("gain_db", 0), "file": ref})
     if blender:
         plan["topic"] = c.execute("SELECT t.title FROM productions p JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()[0]
-        if strategy.get("character_preset"):
-            plan["character_preset"] = strategy["character_preset"]
-        if strategy.get("setting"):
-            plan["setting"] = strategy["setting"]
         if strategy.get("partner_name"):
             plan["partner_name"] = strategy["partner_name"]
     return {"production_id": pid, "style_id": style_id, "visuals": "blender" if blender else "stock", "render": cfg, "brand": strategy["brand"], "storyboard": board,

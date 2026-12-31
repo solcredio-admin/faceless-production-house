@@ -306,6 +306,23 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id='P-MAC'"), "assets stock")
         self.assertEqual(self.one("SELECT status FROM jobs WHERE kind='render'"), "failed")
 
+    def test_a_conversation_waits_for_the_mac_and_never_becomes_stock(self):
+        import production
+        start = next(sql for kind, sql in app.STAGES if kind == "start_production")
+        with self.db() as c:
+            c.execute("UPDATE settings SET value = value || '{\"max_in_flight_per_channel\": 1}' WHERE key='content'")
+            c.execute("UPDATE channels SET status='active' WHERE id='CH06'")
+            c.execute("INSERT INTO topics (channel_id, title, normalized, status, score, qa) VALUES ('CH06', 'next', 'next', 'candidate', 99, '{\"passed\": true}')")
+            queued = lambda: {"channel_id": "CH06"} in [r[0] for r in c.execute(start).fetchall()]
+            self.assertTrue(queued())
+            tid = c.execute("INSERT INTO topics (channel_id, title, normalized, status) VALUES ('CH06', 'talk', 'talk', 'used') RETURNING id").fetchone()[0]
+            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source) "
+                      "VALUES ('P-TALK', 'CH06', %s, 'short-9x16', 'explainer', '/tmp/p-talk', 'rendering', 'auto')", (tid,))
+            c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', '{\"enabled\": false}') ON CONFLICT (key) DO UPDATE SET value=excluded.value")
+            self.assertTrue(production.draws_with_blender(c, "P-TALK"))
+            self.assertEqual(app.release_from_mac(c), [])
+            self.assertFalse(queued())                                          # it holds its slot, so AI news does not pile up
+
     def test_only_a_persons_revision_waits_for_the_mac_and_it_holds_no_slot(self):
         start = next(sql for kind, sql in app.STAGES if kind == "start_production")
         with self.db() as c:

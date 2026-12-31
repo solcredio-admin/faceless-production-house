@@ -25,6 +25,7 @@ import remote
 import revise
 import stats
 from notifications import notify_review_decision, telegram
+from production import TALK
 
 log = logging.getLogger("fphouse")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -208,6 +209,7 @@ def cli_subs_on(c):
 # The bot's own repairs are not: nobody asked for Blender, and they would wait forever while the Mac is off.
 REVISED = ("(EXISTS (SELECT 1 FROM feedback f WHERE f.production_id=p.id AND f.decision='revise' AND f.reviewer<>'quality-bot') "
            "OR EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_id=p.id AND e.action='revision' AND e.actor<>'quality-bot'))")
+WAITS = f"({REVISED} OR {TALK})"  # never redone with stock footage
 
 
 # The Mac renderer is switched on and was heard from in the last 5 minutes.
@@ -217,7 +219,7 @@ MAC_HERE = ("(coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_re
 
 def release_from_mac(c):
     """The Mac is an add-on: while it is switched off or away, Blender work waiting for it goes back to the assets stage
-    and is redone here with stock footage. Revisions are not: they stay queued for the Mac.
+    and is redone here with stock footage. Revisions and conversations are not: they stay queued for the Mac.
     A job the Mac is still running is left alone until the reaper frees it."""
     if mac_renders(c) and cli_subs_on(c) and (FALLBACK_MIN <= 0 or c.execute(
             "SELECT EXISTS (SELECT 1 FROM workers WHERE 'render' = ANY(string_to_array(kind, '+')) AND host<>%s "
@@ -226,7 +228,7 @@ def release_from_mac(c):
     pids = [r[0] for r in c.execute(
         "UPDATE productions p SET visuals='stock', status='assets', updated_at=now() WHERE p.visuals='blender' "
         "AND p.status IN ('assets','animating','rendering') AND NOT EXISTS (SELECT 1 FROM jobs j "
-        "WHERE j.status='running' AND j.payload->>'production_id'=p.id) AND NOT " + REVISED + " RETURNING p.id").fetchall()]
+        "WHERE j.status='running' AND j.payload->>'production_id'=p.id) AND NOT " + WAITS + " RETURNING p.id").fetchall()]
     if pids:
         c.execute("UPDATE jobs SET status='failed', error='Mac away: redone here with stock footage' WHERE status IN ('queued','dead') "
                   "AND kind IN ('assets','animate','render') AND payload->>'production_id' = ANY(%s)", (pids,))
@@ -312,7 +314,8 @@ STAGES = [
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review') "
      # a video waiting for an absent Mac holds no slot: two of them stopped CH02 for two weeks
-     f"    AND NOT (p.visuals IS NOT DISTINCT FROM 'blender' AND p.status='rendering' AND NOT {MAC_HERE})) "
+     # (conversations do: all of that channel's videos wait, so without a limit AI news would pile up and go stale)
+     f"    AND NOT (p.visuals IS NOT DISTINCT FROM 'blender' AND p.status='rendering' AND NOT {MAC_HERE} AND NOT {TALK})) "
      f"    < ((s.value->>'max_in_flight_per_channel')::int + CASE WHEN {MAC_HERE} THEN 2 ELSE 0 END) "
      # videos waiting for the owner don't stop production until they pile up
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status='awaiting_review') "
@@ -439,7 +442,7 @@ def heal(c):
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (target, pid))
         if kind == "render":  # whoever drew it failed: fetch footage and draw it the plain way here
             c.execute("UPDATE productions p SET visuals='stock' WHERE p.id=%s AND p.visuals IS DISTINCT FROM 'stock' "
-                      "AND NOT (p.visuals='blender' AND " + REVISED + ")", (pid,))
+                      "AND NOT (p.visuals='blender' AND " + WAITS + ")", (pid,))
         detail = {"job_id": jid, "stage": kind, "to": target, "rework": n + 1, "error": error}
         event(c, "feeder", "production", pid, "auto_rework" if target != "failed" else "auto_failed", detail)
         log.info("healer %s %s", pid, detail)

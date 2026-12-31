@@ -181,6 +181,9 @@ the VM and use no Claude. Acceptance tests: `docs/ACCEPTANCE.md`.
 
 ## Blender-only visuals
 
+Ask Agy (CH06) Shorts are always Blender: they wait for the Mac and never fall back to stock. While the Mac is off the channel stops at its
+in-flight limit, so old AI news does not pile up. The CLI writes a beat storyboard for them (`DIALOGUE_SYSTEM` in `worker/mac/scene_design.py`).
+
 `settings.render.visuals` is `"blender"` by default (migration 0031); set it to `"stock"` to go back to Pixabay footage.
 Blender and stock run side by side: the choice is made once per production at the assets stage (`productions.visuals`,
 migration 0032). It is Blender if the Mac switch is on, a Mac renderer was heard from in the last 5 minutes and fewer than
@@ -190,8 +193,8 @@ A Blender video replaces stock footage with scenes the Mac draws for every produ
 
 | style | look |
 |---|---|
-| blender-3d | lit 3D sets with low-poly talking-head duo, shot/reverse-shot cuts, and custom topic props |
-| dialogue-3d | dedicated cozy-room / clean-studio talking-head duo with shallow depth-of-field cuts |
+| blender-3d | lit 3D scenes built from the topic, no characters |
+| dialogue-3d | the Host and Agy talking in an animated night room, the topic as a hologram between them (CH06) |
 | flat-2d | flat cut-outs with outlines |
 | vox-explainer | flat colour with bold bars and a dot grid |
 | stick-figure | marker drawings that draw themselves, with a stick presenter |

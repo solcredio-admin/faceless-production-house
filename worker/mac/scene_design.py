@@ -1,8 +1,8 @@
-"""Claude / AGY designs each scene's 3D picture and talking-head direction from the script (local CLI login, no API key).
+"""Claude / AGY designs each scene's 3D picture from the script (local CLI login, no API key). For a two-voice script it also
+directs the Host and Agy: beats that start on a spoken word, each with a shot, an emotion and what both of them do.
 
-The reply is data, never code: primitives with positions, sizes, colours and motions, plus dialogue shot/speaker
-direction for 3D looks. Everything is clamped here, and blender_scenes.py only draws what is left."""
-import json, math, re
+The reply is data, never code: primitives with positions, sizes, colours and motions, plus names from fixed lists. Everything is clamped here, and blender_scenes.py only draws what is left."""
+import copy, json, math, re
 
 import claude_cli
 
@@ -10,20 +10,20 @@ SHAPES = ("box", "sphere", "cylinder", "cone", "ring")
 MOTIONS = ("none", "bob", "spin", "grow", "drop", "move", "pulse", "sway")
 CAMERAS = ("push-in", "pull-out", "pan-left", "pan-right", "orbit")
 EDU_GRAPHICS = ("comparison_bars", "scale_comparison", "timeline", "flow_steps", "route_map")
-SPEAKERS = ("A", "B", "both", "none")
-SHOTS = ("two_shot", "ots_a", "ots_b", "closeup_a", "closeup_b", "prop_focus")
-EMOTIONS = ("curious", "excited", "skeptical", "thinking", "explaining", "surprised")
-SETTINGS = ("cozy_room", "clean_studio")
+SHOTS = ("two_shot", "ots_a", "ots_b", "closeup_a", "closeup_b", "low_b", "prop_focus", "insert")
+EMOTIONS = ("curious", "excited", "skeptical", "thinking", "explaining", "surprised", "worried", "ominous")
+GESTURES = ("idle", "talk", "point_up", "point_prop", "look_prop", "shrug", "lean_in", "facepalm", "wave", "nod", "shake_head", "think",
+            "throw_hands", "recoil", "loom", "spin")
+MOODS = ("warm", "tense", "dread")
+MAX_BEATS, MIN_BEAT_S = 5, 0.9
 MAX_OBJECTS = 220  # per scene, after copies
 
 _vec = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
 SCHEMA = {"type": "object", "required": ["scenes"], "properties": {
-    "setting": {"enum": list(SETTINGS)},
     "scenes": {"type": "array", "items": {
         "type": "object", "required": ["scene", "shows", "floor", "objects"], "properties": {
             "scene": {"type": "integer"}, "shows": {"type": "string"}, "floor": {"type": "boolean"},
             "camera": {"enum": list(CAMERAS)},
-            "speaker": {"enum": list(SPEAKERS)}, "shot": {"enum": list(SHOTS)}, "emotion": {"enum": list(EMOTIONS)},
             "edu_graphics": {"type": "array", "items": {"type": "object", "required": ["kind"], "properties": {
                 "kind": {"enum": list(EDU_GRAPHICS)}, "at": _vec, "scale": {"type": "number"},
                 "values": {"type": "array", "items": {"type": "number"}},
@@ -33,6 +33,17 @@ SCHEMA = {"type": "object", "required": ["scenes"], "properties": {
                 "glow": {"type": "boolean"}, "motion": {"enum": list(MOTIONS)}, "speed": {"type": "number"}, "delay": {"type": "number"},
                 "axis": {"enum": ["x", "y", "z"]}, "pivot": _vec, "to": _vec,
                 "copies": {"type": "integer"}, "step": _vec, "scatter": _vec}}}}}}}}
+
+DIALOGUE_SCHEMA = copy.deepcopy(SCHEMA)
+_scene = DIALOGUE_SCHEMA["properties"]["scenes"]["items"]
+_scene["required"] += ["mood", "beats"]
+_scene["properties"].update({
+    "mood": {"enum": list(MOODS)},
+    "beats": {"type": "array", "minItems": 1, "maxItems": MAX_BEATS, "items": {
+        "type": "object", "required": ["on", "shot", "emotion", "gesture", "reaction"], "properties": {
+            "on": {"type": "string"}, "shot": {"enum": list(SHOTS)}, "emotion": {"enum": list(EMOTIONS)},
+            "gesture": {"enum": list(GESTURES)}, "reaction": {"enum": list(GESTURES)}}}}})
+_scene["properties"]["objects"]["items"]["properties"]["on"] = {"type": "string"}
 
 SYSTEM = """You are a 3D motion designer and director for educational vertical (9:16) explainer videos. For each scene you build one custom animated picture that
 clearly teaches and dramatizes what that sentence says, using only primitive shapes. Be specific to the script: the actual things, places,
@@ -67,6 +78,31 @@ orbit); grow (rises from its base after "delay" seconds); drop (falls into place
 something meaningful happens during the scene.
 Repeat with "copies" plus "step" (a row) and/or "scatter" (random spread around "at"): coins, crowds, windows, stars.
 "floor": false for sky, space or open sea. Use 15 to 60 entries per scene. "shows" is one line saying what the picture is."""
+
+DIALOGUE_SYSTEM = SYSTEM + """
+
+THIS VIDEO IS A CONVERSATION, and you direct it as an animated short film. The Host (a low-poly guy in an armchair, left) talks with Agy
+(a hovering dark screen with a glowing four-colour arch, right) in a lamp-lit night room. They, the room and their looks are already built:
+never build people, robots, furniture or walls. Your objects are the TOPIC'S picture. It floats between them as a hologram, and an "insert"
+shot cuts to it full frame. So design it as one clear, bold, centred model with nothing behind it: every object inside x -3.2..3.2, y -1..5,
+z 0.5..6.8. Skip background layers.
+
+First read the whole script and plan the arc: hook, build-up, the unsettling turn, payoff. Then give every scene:
+- "mood": the room's light. "warm" (lamp on), "tense" (dimmed), "dread" (nearly dark, Agy's glow takes over). Follow the arc and save dread for the turn.
+- "beats": 2 to 4 per scene (1 if it is under 2 s). A beat starts when its "on" word is spoken: copy one word exactly from that scene's
+  narration, in spoken order; the first beat starts with the scene. Each beat is a camera cut plus acting, at least 1 second long:
+  - "shot": two_shot (both plus the hologram), ots_a / closeup_a (Host), ots_b / closeup_b (Agy), low_b (looking up at Agy, menacing),
+    prop_focus (hologram with both reacting), insert (the picture full frame, no characters).
+  - "gesture" is what the scene's speaker does, "reaction" what the listener does at the same moment: idle, talk, point_up, point_prop (at the
+    hologram), look_prop, shrug, lean_in, facepalm, wave, nod, shake_head, think, throw_hands, recoil, loom (Agy rises and tips over the Host),
+    spin (Agy whirls once).
+  - "emotion": the Host's face, whether he is speaking or listening.
+- Objects may carry "on" too: a spoken word at which that part appears, so the picture builds up as it is explained.
+
+Directing rules: open the video on two_shot or a close-up with an instant gesture, never on idle. Cut to the listener for a reaction at the
+strongest line. Use insert for the one moment a scene really explains something, at most once per scene and never as its first beat
+in scene 1. Do not repeat a shot in two beats running. Match gestures to the words ("three" is point_up, "I don't know" is shrug, a scary fact is
+recoil for the listener). The acting must be readable with the sound off."""
 
 
 def _num(v, lo, hi, default=0.0):
@@ -164,14 +200,63 @@ def expand_edu_graphic(spec):
     return objs
 
 
-def sanitize(reply, scenes, rng_seed=0, dialogue=False, locked_speakers=None):
+def _plain(word):
+    return re.sub(r"[^a-z0-9]", "", str(word).lower())
+
+
+def spoken_words(board, plan_scenes, words):
+    """Per scene, [(plain word, seconds into the scene)] from the subtitle timings (scenes are read in order, as in motion_plan)."""
+    out, k = [], 0
+    for b, s in zip(board, plan_scenes):
+        n = len(b.get("narration", "").split())
+        out.append([(_plain(w["w"]), max(w["s"] - s["start"], 0.0)) for w in words[k:k + n]])
+        k += n
+    return out
+
+
+def _said_at(word, spoken, after=0.0):
+    want = _plain(word)
+    return next((t for w, t in spoken if want and w == want and t >= after), None)
+
+
+def make_beats(raw, speaker, spoken, length):
+    """The scene's beats with times in seconds: known names only, in order, at least MIN_BEAT_S long, never twice the same shot running."""
+    face, other = ("a", "b") if speaker == "A" else ("b", "a")
+    spare = ("two_shot", f"ots_{face}", f"closeup_{face}", f"closeup_{other}")
+    raw = [b for b in raw if isinstance(b, dict)][:MAX_BEATS] if isinstance(raw, list) else []
+    raw = raw or [{"shot": f"ots_{face}"}, {"shot": f"closeup_{face}"}]  # a scene never plays as one still shot
+    beats = []
+    for i, b in enumerate(raw):
+        last = beats[-1]["t"] if beats else 0.0
+        t = 0.0 if not beats else _said_at(b.get("on"), spoken, last)
+        if t is None:  # not a word of this scene: spread the beats out
+            t = length * i / len(raw)
+        if beats and (t < last + MIN_BEAT_S or t > length - MIN_BEAT_S):
+            continue
+        shot = b.get("shot") if b.get("shot") in SHOTS else f"ots_{face}"
+        if beats and shot == beats[-1]["shot"]:
+            shot = next(x for x in spare if x != shot)
+        beats.append({"t": round(t, 3), "shot": shot, "emotion": b.get("emotion") if b.get("emotion") in EMOTIONS else "explaining",
+                      "gesture": b.get("gesture") if b.get("gesture") in GESTURES else "talk",
+                      "reaction": b.get("reaction") if b.get("reaction") in GESTURES else "idle"})
+    return beats
+
+
+def _in_hologram(o):
+    """Keeps one object inside the picture's own space, so nothing grows through the Host, Agy or the walls."""
+    box = ((-3.6, 3.6), (-1.5, 5.5), (0.1, 7.4))
+    for key in ("at", "to", "pivot"):
+        o[key] = [min(max(v, lo), hi) for v, (lo, hi) in zip(o[key], box)]
+    o["size"] = [min(v, 7.0) for v in o["size"]]
+    return o
+
+
+def sanitize(reply, scenes, rng_seed=0, dialogue=None):
     """The reply as one flat, bounded object list per scene. Raises when a scene came back empty.
-    locked_speakers: optional {scene_num: 'A'|'B'} from a two-voice script so mouth animation always matches the voice."""
+    dialogue: for a two-voice script, one {"speaker": "A"|"B", "spoken": [(word, s)], "length": s} per scene."""
     import random
     rng = random.Random(rng_seed)
     by_number = {s.get("scene"): s for s in reply.get("scenes", []) if isinstance(s, dict)}
-    locked = locked_speakers or {}
-    default_shots = ("two_shot", "ots_b", "prop_focus", "ots_a", "closeup_b", "two_shot")
     out = []
     for idx, number in enumerate(scenes):
         design, objects = by_number.get(number) or {}, []
@@ -184,6 +269,11 @@ def sanitize(reply, scenes, rng_seed=0, dialogue=False, locked_speakers=None):
                     "color": color if color in ("accent", "secondary", "text") or re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "accent",
                     "motion": o.get("motion") if o.get("motion") in MOTIONS else "none", "axis": o.get("axis") if o.get("axis") in ("x", "y", "z") else "z",
                     "speed": _num(o.get("speed"), -6, 6, 1.0), "delay": _num(o.get("delay"), 0, 5)}
+            said = _said_at(o.get("on"), dialogue[idx]["spoken"]) if dialogue and o.get("on") else None
+            if said is not None:  # appears on its word
+                base["delay"] = round(min(said, max(dialogue[idx]["length"] - 1, 0)), 3)
+                if base["motion"] not in ("grow", "drop"):
+                    base["motion"] = "grow"
             step, scatter = _xyz(o.get("step"), -10, 10), _xyz(o.get("scatter"), 0, 20)
             for k in range(int(_num(o.get("copies"), 1, 80, 1))):
                 if len(objects) >= MAX_OBJECTS:
@@ -202,23 +292,18 @@ def sanitize(reply, scenes, rng_seed=0, dialogue=False, locked_speakers=None):
         entry = {"floor": design.get("floor") is not False, "shows": str(design.get("shows", ""))[:200], "objects": objects}
         if design.get("camera") in CAMERAS:
             entry["camera"] = design["camera"]
-        if dialogue or number in locked or design.get("speaker") in SPEAKERS or design.get("shot") in SHOTS:
-            spk = locked.get(number) or (design.get("speaker") if design.get("speaker") in SPEAKERS else ("A" if idx % 2 == 0 else "B"))
-            shot = design.get("shot") if design.get("shot") in SHOTS else None
-            if shot is None:
-                if idx == 0:
-                    shot = "two_shot"
-                elif spk == "A":
-                    shot = "ots_a" if idx % 2 else "closeup_a"
-                elif spk == "B":
-                    shot = "ots_b" if idx % 2 else "closeup_b"
-                else:
-                    shot = default_shots[idx % len(default_shots)]
-            entry["speaker"] = spk
-            entry["shot"] = shot
-            entry["emotion"] = design.get("emotion") if design.get("emotion") in EMOTIONS else "explaining"
+        if dialogue:
+            d = dialogue[idx]
+            entry["objects"] = [_in_hologram(o) for o in objects]
+            entry.update(speaker=d["speaker"], mood=design.get("mood") if design.get("mood") in MOODS else "warm",
+                         beats=make_beats(design.get("beats"), d["speaker"], d["spoken"], d["length"]))
         out.append(entry)
     return out
+
+
+def is_dialogue(plan):
+    """The Host and Agy play only in the dialogue look and only when every scene has a known voice."""
+    return plan.get("look") == "dialogue" and all(s.get("speaker") in ("A", "B") for s in plan["scenes"])
 
 
 def build_brief(inputs):
@@ -230,7 +315,9 @@ def build_brief(inputs):
     brief = [f"Video topic: {plan.get('topic', '')}",
              f"Background colour {plan['palette']['bg']}, accent {plan['palette']['accent']}, secondary {plan['palette']['secondary']}, "
              f"text {plan['palette']['text']}."]
-    if look in ("3d", "dialogue"):
+    if is_dialogue(plan):
+        brief.append(f"Style: the Host (speaker A) and {partner} (speaker B) in conversation. The speaker of each scene is fixed below.")
+    elif look in ("3d", "dialogue"):
         brief.append("Style: clean full-frame 3D educational topic props, mechanisms, and data visuals (no 3D talking-head characters). "
                      "Keep the main focal subject inside x -3.2..3.2, z 1.8..6.8, y -1..5 above the bottom captions.")
     elif look == "marker":
@@ -261,11 +348,8 @@ def fallback_design(inputs):
     Keeps Mac Blender 3D production running smoothly with varied shots, cameras, and topic-matched edu_graphics."""
     plan = inputs["motion_plan"]
     board = inputs["storyboard"]["scenes"]
-    dialogue = False  # 3D talking-head duo disabled for all next videos
+    dialogue = is_dialogue(plan)
     cameras = ("push-in", "orbit", "pan-right", "pull-out", "pan-left")
-    shots_a = ("ots_a", "closeup_a", "two_shot")
-    shots_b = ("ots_b", "closeup_b", "prop_focus")
-    emotions = ("curious", "explaining", "excited", "thinking", "surprised")
     scenes_out = []
     for idx, (b, s) in enumerate(zip(board, plan["scenes"])):
         text = (b.get("narration") or "").lower()
@@ -281,13 +365,14 @@ def fallback_design(inputs):
         else:
             edu = [{"kind": "scale_comparison", "values": [0.35, 1.0], "at": [0.0, 0.5, 2.3], "scale": 0.9}]
 
+        if dialogue:  # seen as a hologram at under half size, so it has to fill its space
+            edu[0].update(at=[0.0, 0.5, 2.6], scale=1.8)
+
         # Supporting pedestal + animated accent ring so every scene has clear depth and silhouette
         objs = [
             {"shape": "cylinder", "at": [0.0, 0.5, 1.65], "size": [1.8, 1.8, 0.16], "color": "secondary", "motion": "none"},
             {"shape": "ring", "at": [0.0, 0.5, 3.6], "size": [1.2, 1.2, 0.1], "turn": [90, 0, 0], "color": "accent", "glow": True, "motion": "spin", "speed": 0.8},
         ]
-        spk = s.get("speaker") if s.get("speaker") in ("A", "B") else ("A" if idx % 2 == 0 else "B")
-        shot = "two_shot" if idx == 0 else (shots_a[idx % len(shots_a)] if spk == "A" else shots_b[idx % len(shots_b)])
         entry = {
             "scene": b["scene"],
             "shows": f"Fallback 3D visual for scene {b['scene']}: {edu[0]['kind'].replace('_', ' ')}",
@@ -297,11 +382,14 @@ def fallback_design(inputs):
             "edu_graphics": edu,
         }
         if dialogue:
-            entry["speaker"] = spk
-            entry["shot"] = shot
-            entry["emotion"] = emotions[idx % len(emotions)]
+            face, other = ("a", "b") if s["speaker"] == "A" else ("b", "a")
+            entry["mood"] = MOODS[min(idx * 4 // max(len(board), 1), 2)] if idx < len(board) - 1 else "warm"  # darkens, then the lamp is back
+            entry["beats"] = [
+                {"shot": f"ots_{face}" if idx else "two_shot", "emotion": "curious", "gesture": "talk", "reaction": "nod"},
+                {"shot": ("prop_focus", "insert")[idx % 2], "emotion": "surprised", "gesture": "point_prop", "reaction": "look_prop"},
+                {"shot": f"closeup_{(face, other)[idx % 2]}", "emotion": ("thinking", "worried")[idx % 2], "gesture": "talk", "reaction": ("think", "recoil")[idx % 2]}]
         scenes_out.append(entry)
-    return {"setting": plan.get("setting") or "cozy_room", "scenes": scenes_out}
+    return {"scenes": scenes_out}
 
 
 def design(inputs):
@@ -309,11 +397,14 @@ def design(inputs):
     Falls back to deterministic 3D educational graphics if both Claude and AGY CLIs are exhausted."""
     plan = inputs["motion_plan"]
     board = inputs["storyboard"]["scenes"]
-    dialogue = False  # 3D talking-head duo disabled for all next videos
-    locked = {s["scene"]: s["speaker"] for s in plan["scenes"] if s.get("speaker") in ("A", "B")}
+    dialogue = None
+    if is_dialogue(plan):
+        dialogue = [{"speaker": s["speaker"], "spoken": spoken, "length": s["end"] - s["start"]}
+                    for s, spoken in zip(plan["scenes"], spoken_words(board, plan["scenes"], inputs.get("words") or []))]
     try:
-        reply_text, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": SYSTEM},
-                                                                 {"role": "user", "content": build_brief(inputs)}], schema=SCHEMA)
+        reply_text, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": DIALOGUE_SYSTEM if dialogue else SYSTEM},
+                                                                 {"role": "user", "content": build_brief(inputs)}],
+                                                schema=DIALOGUE_SCHEMA if dialogue else SCHEMA)
         reply = json.loads(reply_text)
     except Exception as e:
         import logging
@@ -324,8 +415,6 @@ def design(inputs):
         reply = fallback_design(inputs)
         usage = {"provider": "deterministic-fallback", "model": "edu-3d-fallback", "seconds": 0.0,
                  "cost_usd": 0, "input_tokens": 0, "output_tokens": 0}
-    if dialogue and not plan.get("setting"):
-        plan["setting"] = reply.get("setting") if reply.get("setting") in SETTINGS else "cozy_room"
-    for scene, made in zip(plan["scenes"], sanitize(reply, [b["scene"] for b in board], inputs["production_id"], dialogue=dialogue, locked_speakers=locked)):
+    for scene, made in zip(plan["scenes"], sanitize(reply, [b["scene"] for b in board], inputs["production_id"], dialogue=dialogue)):
         scene.update(made)
     return usage

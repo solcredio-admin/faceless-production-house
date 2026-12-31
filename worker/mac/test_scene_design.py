@@ -1,8 +1,12 @@
-import sys, unittest
+import json, sys, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "motion"))
+import poses
 import scene_design
+
+TALK = "Agy, why do people trust AI agents blindly? Automation bias tricks your brain into relaxing."
 
 
 class Sanitize(unittest.TestCase):
@@ -37,32 +41,11 @@ class Sanitize(unittest.TestCase):
         self.assertIn("no 3D talking-head characters", brief)
         self.assertNotIn("center table", scene_design.SYSTEM)  # the duo is off: its small props left the frame empty
 
-    def test_sanitize_clamps_dialogue_direction_fields(self):
-        reply = {"setting": "cozy_room", "scenes": [
-            {"scene": 1, "speaker": "A", "shot": "ots_a", "emotion": "curious",
-             "objects": [{"shape": "box", "at": [0, 0, 2], "size": [1, 1, 1], "color": "accent"}]},
-            {"scene": 2, "speaker": "bogus", "shot": "invalid", "emotion": "weird",
-             "objects": [{"shape": "sphere", "at": [0, 0, 2], "size": [1, 1, 1], "color": "secondary"}]},
-        ]}
-        got = scene_design.sanitize(reply, [1, 2], dialogue=True)
-        self.assertEqual((got[0]["speaker"], got[0]["shot"], got[0]["emotion"]), ("A", "ots_a", "curious"))
-        self.assertEqual((got[1]["speaker"], got[1]["shot"], got[1]["emotion"]), ("B", "ots_b", "explaining"))
-
-    def test_locked_speakers_and_agy_brief(self):
-        reply = {"setting": "clean_studio", "scenes": [
-            {"scene": 1, "speaker": "B", "shot": "ots_b", "emotion": "curious",
-             "objects": [{"shape": "box", "at": [0, 0, 2], "size": [1, 1, 1], "color": "accent"}]},
-            {"scene": 2, "speaker": "A", "shot": "ots_a", "emotion": "explaining",
-             "objects": [{"shape": "sphere", "at": [0, 0, 2], "size": [1, 1, 1], "color": "secondary"}]},
-        ]}
-        got = scene_design.sanitize(reply, [1, 2], dialogue=True, locked_speakers={1: "A", 2: "B"})
-        self.assertEqual([g["speaker"] for g in got], ["A", "B"])
-
-        inputs = {
+    def talk(self):
+        return {"production_id": "P-TALK", "words": [{"w": w, "s": i * 0.4, "e": i * 0.4 + 0.3} for i, w in enumerate(TALK.split())],
             "motion_plan": {
                 "topic": "AI Agents and Automation Bias",
                 "look": "dialogue",
-                "setting": "cozy_room",
                 "partner_name": "Agy",
                 "palette": {"bg": "#111427", "accent": "#3186ff", "secondary": "#00b95c", "text": "#f8fafc"},
                 "scenes": [
@@ -76,9 +59,64 @@ class Sanitize(unittest.TestCase):
                 {"scene": 2, "narration": "Automation bias tricks your brain into relaxing."},
             ]},
         }
-        brief = scene_design.build_brief(inputs)
-        self.assertIn("[Speaker A: Host]", brief)
-        self.assertIn("[Speaker B: Agy]", brief)
+
+    def test_beats_start_on_their_word_and_bad_ones_are_dropped(self):
+        spoken = [("agy", 0.0), ("why", 0.4), ("do", 0.8), ("people", 1.6), ("trust", 2.0), ("agents", 3.2)]
+        beats = scene_design.make_beats([
+            {"on": "Agy", "shot": "two_shot", "emotion": "curious", "gesture": "wave", "reaction": "nod"},
+            {"on": "do", "shot": "insert"},                                       # too soon after the first
+            {"on": "People,", "shot": "two_shot", "gesture": "dance"},            # same shot running, unknown gesture
+            {"on": "agents", "shot": "drone", "reaction": "recoil"}], "A", spoken, 5.0)
+        self.assertEqual([b["t"] for b in beats], [0.0, 1.6, 3.2])
+        self.assertEqual((beats[1]["shot"], beats[1]["gesture"]), ("ots_a", "talk"))
+        self.assertIn(beats[2]["shot"], scene_design.SHOTS)
+        self.assertNotEqual(beats[2]["shot"], beats[1]["shot"])
+        self.assertEqual(beats[2]["reaction"], "recoil")
+        for raw in (None, [], "x", [{"on": "nowhere"}] * 9):                      # still a cut in every scene long enough for one
+            self.assertGreaterEqual(len(scene_design.make_beats(raw, "B", spoken, 5.0)), 2)
+
+    def test_conversation_is_directed_from_the_cli_reply(self):
+        from unittest import mock
+        part = {"shape": "box", "at": [25, 0, 2], "size": [40, 1, 1], "color": "accent", "motion": "spin", "on": "bias"}
+        reply = {"scenes": [{"scene": n, "shows": "x", "floor": True, "mood": "dread", "speaker": "A", "objects": [part],
+                             "beats": [{"on": "first", "shot": "low_b", "emotion": "ominous", "gesture": "loom", "reaction": "recoil"}]} for n in (1, 2)]}
+        inputs = self.talk()
+        with mock.patch("scene_design.claude_cli.complete", return_value=(json.dumps(reply), {"provider": "test"})) as ask:
+            scene_design.design(inputs)
+        self.assertIs(ask.call_args.kwargs["schema"], scene_design.DIALOGUE_SCHEMA)
+        self.assertIn("[Speaker B: Agy]", ask.call_args.args[2][1]["content"])
+        one, two = inputs["motion_plan"]["scenes"]
+        self.assertEqual((one["speaker"], two["speaker"], two["mood"]), ("A", "B", "dread"))   # the voice decides who speaks, not the reply
+        made = two["objects"][0]
+        self.assertEqual((made["at"][0], made["size"][0], made["motion"]), (3.6, 7.0, "grow"))  # stays in the hologram, appears on its word
+        self.assertAlmostEqual(made["delay"], 0.6, places=2)
+
+    def test_conversation_without_the_clis_still_acts_and_one_voice_has_no_duo(self):
+        from unittest import mock
+        inputs = self.talk()
+        with mock.patch("scene_design.claude_cli.complete", side_effect=RuntimeError("limit")):
+            scene_design.design(inputs)
+            self.assertTrue(all(len(s["beats"]) >= 2 for s in inputs["motion_plan"]["scenes"]))
+            inputs = self.talk()
+            del inputs["motion_plan"]["scenes"][0]["speaker"]
+            scene_design.design(inputs)
+        self.assertNotIn("beats", inputs["motion_plan"]["scenes"][1])
+
+    def test_every_direction_the_cli_may_give_can_be_drawn(self):
+        for gesture in scene_design.GESTURES:
+            for pose, size in ((poses.host, 12), (poses.agy, 11)):
+                values = [pose(gesture, t / 7) for t in range(60)]
+                self.assertTrue(all(len(v) == size and max(map(abs, v)) < 3.2 for v in values), gesture)
+                if gesture != "idle":
+                    self.assertNotEqual(pose(gesture, 1.0), pose("idle", 1.0), gesture)
+        drawn = (Path(__file__).parent / "motion" / "characters.py").read_text()
+        for name in scene_design.SHOTS + scene_design.MOODS:
+            self.assertIn(f'"{name}": (', drawn)
+
+    def test_a_beat_eases_in_from_the_last_one(self):
+        beats = [{"t": 0.0, "gesture": "idle"}, {"t": 2.0, "gesture": "throw_hands"}]
+        steps = [poses.acting(poses.host, beats, "gesture", 1.9 + i / 30)[6] for i in range(20)]
+        self.assertLess(max(abs(a - b) for a, b in zip(steps, steps[1:])), 0.45)
 
     def test_deterministic_fallback_when_both_clis_exhausted(self):
         from unittest import mock
