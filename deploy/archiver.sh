@@ -81,12 +81,7 @@ while true; do
   rawdays=$(cfg storage published_raw_days); rawdays=${rawdays:-7}
   keep=$(cfg ops local_keep_days_after_archive); keep=${keep:-1}
   minfree=$(cfg ops local_min_free_gb); minfree=${minfree:-10}
-  [ "$(df -P $LOCAL | awk 'NR==2 {print int($4/1048576)}')" -lt "$minfree" ] && {
-    keep=0; fdays=0; echo "emeruth disk low: dropping verified, failed and stale render caches now"
-    for sub in drawn chapters; do
-      [ -d "$LOCAL/render/$sub" ] && find "$LOCAL/render/$sub" -mindepth 1 -maxdepth 1 -type d -mtime +0 -exec rm -rf {} +
-    done
-  }
+  [ "$(df -P $LOCAL | awk 'NR==2 {print int($4/1048576)}')" -lt "$minfree" ] && { keep=0; fdays=0; echo "emeruth disk low: dropping verified and failed projects now"; }
   hours=$(cfg ops local_fetch_hours); hours=${hours:-24}
   fetch_needed "$hours"  # first: an upload may be minutes away
   # 1) productions: copy finished ones into review/, move reviewed ones to their folder

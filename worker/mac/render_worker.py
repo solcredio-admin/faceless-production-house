@@ -185,9 +185,6 @@ def storyboard_job(api, job_id):
         return True
     except llm.BudgetWait as e:
         return hand_back(api, job_id, e)
-    except SystemExit:  # SIGTERM: a new version is being installed; hand the job back cleanly
-        hand_back(api, job_id)
-        raise
     except Exception as e:
         log.exception("storyboard job %s failed", job_id)
         report_failure(api, job_id, e)
@@ -215,21 +212,15 @@ def report_failure(api, job_id, e):
         log.warning("could not report the failure; the VM requeues the job when heartbeats stop")
 
 
-def prune_stale(root):
-    if root.is_dir():
-        cutoff = time.time() - KEEP_DRAWN_DAYS * 86400
-        for old in root.iterdir():
-            if old.stat().st_mtime < cutoff:
-                shutil.rmtree(old, ignore_errors=True)
-
-
 def drawn_folder(cfg, inputs):
     """Where the picture of exactly this video is kept. Sound is not part of it, so a new mix does not draw anything again."""
     seen = json.dumps([inputs[k] for k in ("storyboard", "words", "motion_plan")], sort_keys=True)
     folder = cfg["work"] / "drawn" / f"{Path(inputs['production_id']).name}-{hashlib.sha256(seen.encode()).hexdigest()[:12]}"
     folder.mkdir(parents=True, exist_ok=True)
     os.utime(folder)
-    prune_stale(folder.parent)
+    for old in folder.parent.iterdir():
+        if old.stat().st_mtime < time.time() - KEEP_DRAWN_DAYS * 86400:
+            shutil.rmtree(old, ignore_errors=True)
     return folder
 
 
@@ -262,7 +253,7 @@ def run_job(api, job):
     work = Path(tempfile.mkdtemp(prefix="job-", dir=cfg["work"]))
     beat = Heartbeat(api, job_id)
     beat.start()
-    folder, rendered = None, False
+    folder = None
     try:
         inputs, files = fetch(api, job_id, work)
         beat.check()
@@ -271,13 +262,12 @@ def run_job(api, job):
             render_motion(curated_stages.motion_plan(inputs), work / "motion")
             mp4 = curated_stages.compose(work, inputs, files, ENCODERS[cfg["encoder"]], FONTS, work / "motion" / "frames")
         elif inputs["storyboard"].get("chapters"):
-            prune_stale(cfg["work"] / "chapters")
+            # shortcut: chapters of an episode that never finishes stay here (about 100 MB), delete them by hand if they pile up
             keep = cfg["work"] / "chapters" / Path(inputs["production_id"]).name
             mp4 = chapters.render_episode(work, inputs, files, FONTS, cfg["encoder"], keep, lambda part, to: draw(part, to, call, beat.check), beat.check)
         else:
             folder = drawn_folder(cfg, inputs)
             overlay, backdrop = draw(inputs, folder, call, beat.check)
-            rendered = True
             mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"], backdrop)
         beat.check()
         result = report(api, job_id, mp4, beat)
@@ -291,8 +281,7 @@ def run_job(api, job):
             log.info("job %s was taken back by the server", job_id)
             return False
         log.exception("job %s failed", job_id)
-        if folder and job["attempts"] >= 2 and not rendered and not isinstance(e, subprocess.TimeoutExpired):
-            # what is kept may be what fails: the next try starts from a new design (but keep frames on timeout or upload errors)
+        if folder and job["attempts"] >= 2:  # what is kept may be what fails: the next try starts from a new design
             shutil.rmtree(folder, ignore_errors=True)
         report_failure(api, job_id, e)
         return False
@@ -337,7 +326,6 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     for left in cfg["work"].glob("job-*"):  # of a run that was killed
         shutil.rmtree(left, ignore_errors=True)
-    prune_stale(cfg["work"] / "chapters")
     api = Api(cfg)
     log.info("%s polling %s, encoder %s", cfg["name"], cfg["url"], cfg["encoder"])
     if a.once:

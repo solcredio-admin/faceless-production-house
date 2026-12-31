@@ -11,7 +11,7 @@ OLD = "old-token"
 def scenario(fail=None, jobs=(), now=False):
     """Returns (error or None, token in .env, token in n8n, token the worker accepts, output)."""
     with tempfile.TemporaryDirectory() as d:
-        d, w = Path(d), {"live": OLD, "n8n": OLD, "ups": 0, "bridge": OLD, "services": []}
+        d, w = Path(d), {"live": OLD, "n8n": OLD, "ups": 0, "bridge": OLD}
         (d / ".env").write_text(f"A=1\nWORKER_TOKEN={OLD}\nN8N_API_KEY=k\n")
         (d / ".n8n-state.json").write_text(json.dumps({"FPH worker token": "id"}))
         os.environ.update(FPH_DIR=str(d), FPH_LOCK=str(d / "lock"))
@@ -32,7 +32,6 @@ def scenario(fail=None, jobs=(), now=False):
                 w["bridge"] = token
                 return ""
             w["ups"] += 1
-            w["services"] = list(cmd[-3:])
             if token != OLD and fail == "interrupt": raise KeyboardInterrupt
             w["live"] = "nobody" if token != OLD and fail == "start" else token
             return ""
@@ -54,24 +53,22 @@ def scenario(fail=None, jobs=(), now=False):
         assert env not in out.getvalue() + str(err), "a token was printed"
         assert w["bridge"] == (OLD if fail == "bridge" else env), "the bridge holds another token"
         assert ("WARNING" in out.getvalue()) == (fail == "bridge")
-        return err, env, w["n8n"], w["live"], w["ups"], w["services"]
+        return err, env, w["n8n"], w["live"], w["ups"]
 
 
-err, env, n8n, live, _, services = scenario()
+err, env, n8n, live, _ = scenario()
 assert err is None and env == n8n == live != OLD and len(env) == 64
-assert services == ["worker", "dashboard", "renderer"], services
 for fail in ("start", "n8n", "old works", "interrupt"):
-    err, env, n8n, live, _, _ = scenario(fail)
+    err, env, n8n, live, _ = scenario(fail)
     assert err == "the old token is back and working" and env == n8n == live == OLD, (fail, err)
-err, env, n8n, live, _, _ = scenario("bridge")
+err, env, n8n, live, _ = scenario("bridge")
 assert err is None and env == n8n == live != OLD  # a bridge that will not restart does not undo the rest
-err, env, _, _, ups, _ = scenario(jobs=["script"])
-assert "still busy (script)" in err and env == OLD and ups == 0
-assert scenario(jobs=["script"], now=True)[0] is None
-assert scenario(jobs=["render"])[0] is None  # renderer hands its job back and resumes from kept frames
+err, env, _, _, ups = scenario(jobs=["render"])
+assert "still busy (render)" in err and env == OLD and ups == 0
+assert scenario(jobs=["render"], now=True)[0] is None
 assert "publish" in scenario(jobs=["publish"], now=True)[0]  # an upload is never cut
-err, env, _, _, ups, _ = scenario("gone")
-assert err is not None and env == OLD and ups == 0  # client went away while waiting: nothing changes
+err, env, _, _, ups = scenario("gone")
+assert err is not None and env == OLD and ups == 0  # the Mac went away while waiting: nothing changes
 
 # Invalid flag combinations are rejected before touching anything
 for bad in (["--check", "--mac"], ["--now", "--mac"], ["--check", "--now"], ["--server", "--mac"], ["--server", "--server"]):
