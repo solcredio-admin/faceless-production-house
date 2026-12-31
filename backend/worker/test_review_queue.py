@@ -19,8 +19,8 @@ class Queue(unittest.TestCase):
         """A video the bot judged an hour ago, then (actor, action) events in order."""
         with self.db() as c:
             tid = c.execute("INSERT INTO topics (channel_id, title, normalized, status, score) VALUES ('CH01',%s,%s,'used',90) RETURNING id", (pid, pid)).fetchone()[0]
-            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, updated_at) "
-                      "VALUES (%s,'CH01',%s,'short-9x16','explainer','/tmp/x','awaiting_review', now() - interval '30 minutes')", (pid, tid))
+            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, updated_at, visuals) "
+                      "VALUES (%s,'CH01',%s,'short-9x16','explainer','/tmp/x','awaiting_review', now() - interval '30 minutes', 'blender')", (pid, tid))
             for kind, age in (("render", "2 hours"), ("metadata", metadata_age)):
                 c.execute("INSERT INTO artifacts (production_id, kind, version, path, sha256, meta, created_at) VALUES (%s,%s,1,'/x',%s,'{}', now() - %s::interval)", (pid, kind, kind + pid, age))
             c.execute("INSERT INTO bot_reviews (production_id, render_sha256, decision, confidence, reasons, notes, model, created_at) "
