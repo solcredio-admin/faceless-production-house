@@ -20,8 +20,7 @@ def episode(chapter_of=(0, 0, 1, 1, 2, 2, 3)):
     board = {"scenes": scenes, "chapters": [{"title": f"Part {n}", "question": "Why?", "model": "A gate."} for n in range(4)]}
     audio_s = round(t, 3)
     return {"production_id": "P-1", "storyboard": board, "words": words, "audio_s": audio_s, "motion_plan": motion_plan.build_plan("flat-2d", board, words, audio_s),
-            "render": {"width": 1920, "height": 1080, "fps": 30, "subtitle_margin_v": 90}, "brand": {"accent": "#38BDF8"}, "sfx": [], "music": None,
-            "visuals": "stock", "footage": [{"scene": i, "id": i, "sha256": str(i)} for i in range(1, len(scenes) + 1)]}
+            "render": {"width": 1920, "height": 1080, "fps": 30, "subtitle_margin_v": 90}, "brand": {"accent": "#38BDF8"}, "sfx": [], "music": None}
 
 
 class Split(unittest.TestCase):
@@ -41,7 +40,7 @@ class Split(unittest.TestCase):
     def test_only_a_changed_chapter_is_drawn_again(self):
         ep = episode()
         before = [chapters.fingerprint(p, "libx264") for p in chapters.split(ep)]
-        ep["footage"][3]["sha256"] = "new"                # scene 4 is in the second chapter
+        ep["motion_plan"]["scenes"][3]["camera"] = "orbit"                # scene 4 is in the second chapter
         after = [chapters.fingerprint(p, "libx264") for p in chapters.split(ep)]
         self.assertEqual([a == b for a, b in zip(before, after)], [True, False, True, True])
 
@@ -53,16 +52,16 @@ class Resume(unittest.TestCase):
             d = Path(d)
             ep, files = episode(), {"narration": d / "n.wav"}
             subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", f"sine=f=220:d={ep['audio_s']}", str(files["narration"])], check=True)
-            for i in range(1, 8):
-                files[f"scene{i}"] = d / f"s{i}.mp4"
-                subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-pix_fmt", "yuv420p", str(files[f"scene{i}"])], check=True)
             drawn, broken = [], [True]
 
             def draw(part, folder):
                 drawn.append(part["storyboard"]["chapter"]["title"])
                 if drawn[-1] == "Part 2" and broken[0]:
                     raise RuntimeError("Blender crashed")
-                return None, None
+                frames = d / f"frames{len(list(d.glob('frames*')))}"
+                frames.mkdir()
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=s=640x360:r=30:d={part['motion_plan']['duration_s'] + 0.1}", str(frames / "%05d.jpg")], check=True)
+                return None, frames
 
             def attempt(name):
                 (d / name).mkdir()

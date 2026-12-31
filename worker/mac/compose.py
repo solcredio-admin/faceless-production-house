@@ -1,4 +1,4 @@
-"""ffmpeg composite: footage + Blender motion overlay + captions, narration + ducked music + SFX."""
+"""ffmpeg composite: Blender scenes + text layer + captions, narration + ducked music + SFX."""
 import json, re, shutil
 
 import render  # backend/worker: shot cutting, caption grouping and ASS styling stay identical to the VM renderer
@@ -32,9 +32,9 @@ def sound_inputs(inputs, files, first, total):
     return cmd, audio_graph(first, narration_filter(files["narration"]), files.get("music"), inputs["sfx"], total)
 
 
-def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264", backdrop=None, silent=False):
-    """work: job folder (cwd for ffmpeg). files: {"narration", "music", "scene<N>", "sfx<i>"} -> local path.
-    overlay: folder of transparent PNG frames, or None. backdrop: folder of full-frame JPEGs that replaces footage.
+def composite(work, inputs, files, overlay, fonts_dir, encoder, backdrop, silent=False):
+    """work: job folder (cwd for ffmpeg). files: {"narration", "music", "sfx<i>"} -> local path.
+    overlay: folder of transparent PNG frames, or None. backdrop: folder of full-frame JPEGs, the scenes.
     silent: picture only, for one chapter of an episode; join() adds the sound."""
     if encoder not in ENCODERS:
         raise ValueError(f"unknown encoder {encoder!r}; choose from {sorted(ENCODERS)}")
@@ -43,29 +43,16 @@ def composite(work, inputs, files, overlay, fonts_dir, encoder="libx264", backdr
     times = render.scene_times(inputs["storyboard"]["scenes"], words, inputs["audio_s"])
     total = times[-1][1]
 
-    segments = []
-    for scene, (start, end) in [] if backdrop else zip(inputs["storyboard"]["scenes"], times):
-        shots = render.encode_shots(files[f"scene{scene['scene']}"], scene["scene"], start, end, [w["s"] for w in words], cfg,
-                                    work / f"seg{int(scene['scene']):02d}",
-                                    ["-c:v", "libx264", "-preset", "veryfast", "-crf", "14"])  # near-lossless: it is encoded again
-        segments += [p.name for p in shots]
-    (work / "list.txt").write_text("".join(f"file '{n}'\n" for n in segments))
-
     timed = [(w["w"], w["s"], w["e"]) for w in words]
     (work / "subs.ass").write_text(render.ass_subtitles(render.caption_groups(timed, skip_hook=inputs.get("spoken_hook", not inputs["storyboard"].get("hook_card"))), inputs["brand"], cfg)
                                   + render.funnel(inputs["storyboard"], inputs["brand"], cfg, total))
     shutil.copytree(fonts_dir, work / "fonts", dirs_exist_ok=True)  # libass reads these, not the system's
 
-    if backdrop:
-        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(backdrop / "%05d.jpg")]
-        base = f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=1"
-    else:
-        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "list.txt"]
-        base = "[0:v]setsar=1" + (",tpad=stop_mode=clone:stop_duration=1" if silent else "")
-    video, first = base, 1
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(backdrop / "%05d.jpg")]
+    video, first = f"[0:v]scale={W}:{H}:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=1", 1
     if overlay:
         cmd += ["-framerate", str(fps), "-i", str(overlay / "%05d.png")]
-        video, first = f"{base}[bg];[bg][1:v]overlay=eof_action=pass:format=auto", 2
+        video, first = f"{video}[bg];[bg][1:v]overlay=eof_action=pass:format=auto", 2
     graph, out = f"{video},ass=subs.ass:fontsdir=fonts,format=yuv420p[v]", work / "final.mp4"
     if silent:
         run(cmd + ["-filter_complex", graph, "-map", "[v]", "-frames:v", str(round(total * fps)), "-r", str(fps), *ENCODERS[encoder],

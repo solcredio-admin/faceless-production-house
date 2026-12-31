@@ -34,7 +34,7 @@ function Draft({ d }) {
       {s.error && <p className="error" role="alert">{s.error}</p>}
       <button className="btn" type="button" disabled={s.busy || suits.trim().length < 10 || !tags.trim()} onClick={() => act("approve")}>Approve this style</button>{" "}
       <button className="chip" type="button" disabled={s.busy} onClick={() => act("discard")}>Discard</button>
-      <p className="note">Once approved it appears in the style list for each channel. If the Mac renderer is on, update the Mac worker (pull and restart it) before using a new style there.</p>
+      <p className="note">Once approved it appears in the style list for each channel.</p>
     </section>
   );
 }

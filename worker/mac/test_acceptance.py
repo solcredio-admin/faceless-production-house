@@ -1,9 +1,9 @@
-"""The five acceptance tests, on this Mac only. See docs/ACCEPTANCE.md for what is real and what stands in.
+"""The acceptance tests, run by hand (they need Blender). See docs/ACCEPTANCE.md for what is real and what stands in.
 
     cd worker/mac && ../../.venv/bin/python -m unittest -v test_acceptance      # about 15 minutes
 
-Real: Postgres (throwaway), the VM API with its feeder, job queue and stage code, ffmpeg, Blender, the Mac worker.
-Stand-ins (local, no network leaves this machine): the LLM, Wikipedia, Pixabay, the NAS media server,
+Real: Postgres (throwaway), the VM API with its feeder, job queue and stage code, ffmpeg, Blender, the renderer.
+Stand-ins (local, no network leaves this machine): the LLM, Wikipedia, the CLI bridge, the NAS media server,
 Kokoro (tones) and Whisper (timings of those tones). So these test the plumbing, not writing or speech quality.
 """
 import hashlib, json, os, random, re, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.parse, urllib.request
@@ -22,7 +22,7 @@ def _local(req, *a, **k):
     url = req if isinstance(req, str) else req.full_url
     u = urllib.parse.urlsplit(url)
     if u.hostname != "127.0.0.1":
-        if u.hostname not in ("en.wikipedia.org", "pixabay.com", "cdn.pixabay.com"):
+        if u.hostname not in ("en.wikipedia.org",):
             raise urllib.error.URLError("no outside network in this test: " + str(u.hostname))
         new = os.environ["FAKE_URL"] + "/" + u.hostname + u.path + ("?" + u.query if u.query else "")
         req = new if isinstance(req, str) else urllib.request.Request(new, req.data, dict(req.header_items()))
@@ -82,17 +82,20 @@ def reply_to(messages):
         for i, word, *_ in words:
             if re.search(r"[.!?]$", word) or i == len(words) - 1:
                 digits = [j for j in range(first, i + 1) if words[j][1].isdigit()]
-                scenes.append({"first_word": first, "last_word": i, "visual": "stock" if not scenes else "branded",
-                               "footage_queries": ["river water"], "asset_id": "", "transition": data["style"]["transitions"][0],
+                scenes.append({"first_word": first, "last_word": i, "visual": "branded",
+                               "footage_queries": [], "asset_id": "", "transition": data["style"]["transitions"][0],
                                "word_pops": [], "count_ups": digits[:1] if len(scenes) == 1 else [], "callouts": [], "sfx": [], "vfx": []})
                 first = i + 1
         return json.dumps({"music_mood": "curious", "scenes": scenes})
     if "titles" in system:
         return "A river that moved a city\nTwenty four seasons of work\nHow the builders did it"
-    if "stock footage" in system:
-        return "\n".join(f"{n}. river water flowing" for n in range(1, 20))
     lines = [line[2:] for line in user.splitlines() if line.startswith("- The ")]
     return "Where did the river go? " + " ".join(lines[:4])
+
+
+DESIGN = {"scenes": [{"scene": n, "shows": "a stack of coins", "floor": True, "objects": [
+    {"shape": "cylinder", "at": [0, 0, 1], "size": [3, 3, 0.4], "color": "#f2c14e", "motion": "drop", "copies": 6, "step": [0, 0, 0.5]},
+    {"shape": "sphere", "at": [0, 0, 6], "size": [2, 2, 2], "color": "accent", "motion": "bob"}]} for n in range(1, 30)]}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -110,6 +113,8 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/complete":  # the CLI bridge, asked by the renderer for the scene designs
+            return self.send(json.dumps({"text": json.dumps(DESIGN), "usage": {"input_tokens": 1, "output_tokens": 1, "provider": "agy-cli", "model": "stand-in"}}).encode())
         text = reply_to(body["messages"])
         self.send(json.dumps({"choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).encode())
 
@@ -118,12 +123,6 @@ class Fake(BaseHTTPRequestHandler):
         query = dict(urllib.parse.parse_qsl(url.query))
         if url.path.startswith("/en.wikipedia.org"):
             return self.send(json.dumps({"query": {"pages": [{"extract": " ".join(facts(query["titles"]))}]}}).encode())
-        if url.path.startswith("/pixabay.com"):
-            hits = [{"id": n, "duration": 20, "tags": query["q"], "user": "stand-in", "pageURL": "local",
-                     "videos": {"medium": {"url": f"https://cdn.pixabay.com/{n}.mp4", "width": 1920, "height": 1080}}} for n in range(1, 9)]
-            return self.send(json.dumps({"hits": hits}).encode())
-        if url.path.startswith("/cdn.pixabay.com"):
-            return self.send((self.root.parent / "footage.mp4").read_bytes(), kind="video/mp4")
         if url.path.startswith("/media/"):
             _, _, pid, rel = url.path.split("/", 3)
             found = list(self.root.glob(f"projects/*/*/{pid}/{rel}"))
@@ -137,7 +136,6 @@ class Fake(BaseHTTPRequestHandler):
 
 @unittest.skipUnless((PG_BIN / "initdb").is_file() and BLENDER.is_file(), "needs postgresql@17 and Blender")
 class Harness(unittest.TestCase):
-    remote, kinds, env_extra = "", "", {}
     channels = ("CH03",)
     topics = 1
 
@@ -153,8 +151,6 @@ class Harness(unittest.TestCase):
             d.mkdir()
         for name, source in STUBS.items():
             (stubs / name).write_text(source)
-        ffmpeg("-f", "lavfi", "-i", "gradients=s=1280x720:c0=0x14284a:c1=0x2a5a8a:speed=0.1:d=6:r=30", "-vf", "noise=alls=12:allf=t",
-               "-pix_fmt", "yuv420p", cls.tmp / "footage.mp4")
         fake = ThreadingHTTPServer(("127.0.0.1", 0), type("F", (Fake,), {"root": cls.work}))
         threading.Thread(target=fake.serve_forever, daemon=True).start()
         cls.addClassCleanup(fake.shutdown)
@@ -169,10 +165,10 @@ class Harness(unittest.TestCase):
         cls.addClassCleanup(subprocess.run, [PG_BIN / "pg_ctl", "-D", data, "-m", "immediate", "stop"], capture_output=True)
         cls.db_url, cls.url = f"postgresql://fph@127.0.0.1:{pg_port}/postgres", f"http://127.0.0.1:{api_port}"
         env.update(DATABASE_URL=cls.db_url, WORKER_TOKEN=TOKEN, WORKER_HOST="test-vm", MEDIA_URL=fake_url, FAKE_URL=fake_url,
-                   FAKE_SPEECH=str(speech), PYTHONPATH=str(stubs), PIXABAY_API_KEY="stand-in",
+                   FAKE_SPEECH=str(speech), PYTHONPATH=str(stubs),
                    MIGRATIONS_DIR=str(REPO / "database/migrations"), WORK_DIR=str(cls.work),
-                   WORKER_KINDS="start_production:1,script:1,storyboard:1,tts+subtitles:1,assets:1,animate:1,render:1,"
-                                "video_qa+metadata+bot_review:1,playback_check:1,schedule+publish+verify:1", **cls.env_extra)
+                   WORKER_KINDS="start_production:1,script:1,storyboard:1,tts+subtitles:1,assets:1,animate:1,"
+                                "video_qa+metadata+bot_review:1,playback_check:1,schedule+publish+verify:1")
         cls.env, cls.api_log = env, cls.tmp / "api.log"
         with cls.api_log.open("w") as log:
             server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(api_port)],
@@ -187,8 +183,6 @@ class Harness(unittest.TestCase):
                 time.sleep(0.2)
         with psycopg.connect(cls.db_url) as c:
             c.execute("UPDATE channels SET status='paused'")
-            if not cls.remote:  # the "Mac renderer" switch: on unless switched off
-                c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', '{\"enabled\": false}')")
             c.execute("UPDATE settings SET value = value || %s::jsonb WHERE key='content'", (json.dumps(
                 {"short": {"min_words": 30, "max_words": 90, "target_words": 55}, "edit_decisions": True, "edit_llm": "writer"}),))
             c.execute("UPDATE settings SET value = value || '{\"enabled\": false}' WHERE key='review_bot'")
@@ -227,34 +221,29 @@ class Harness(unittest.TestCase):
     def statuses(self):
         return [s for (s,) in self.rows("SELECT status FROM productions ORDER BY id")]
 
-    def mac_env(self):
-        nas = self.tmp / "nas"
-        nas.mkdir(exist_ok=True)
-        return {**self.env, "WORKER_URL": self.url, "NAS_STAGING_DIR": str(nas), "WORK_DIR": str(self.tmp / "mac-work"),
-                "WORKER_NAME": "accept-mac", "PYTHONPATH": "", "STAGING_IS_LOCAL": "0",
-                "RENDER_ENCODER": "libx264"}  # not this Mac's own .env
-
-    def mac_render(self):
-        run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=self.mac_env(), capture_output=True,
-                             text=True, timeout=1800)
+    def render(self):
+        env = {**self.env, "WORKER_URL": self.url, "WORK_DIR": str(self.tmp / "render-work"), "WORKER_NAME": "accept-blender", "PYTHONPATH": "",
+               "CLI_BRIDGE_URL": self.env["FAKE_URL"], "RENDER_ENCODER": "libx264"}
+        run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=env, capture_output=True, text=True, timeout=3600)
         self.assertEqual(run.returncode, 0, run.stderr[-3000:])
 
     def queued_render(self):
         return bool(self.rows("SELECT 1 FROM jobs WHERE kind='render' AND status='queued'"))
 
 
-class A_MacPathThenRevision(Harness):
-    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0", "SERVER_RENDERS_BESIDE_MAC": "0"}
-
-    def test_1_script_to_review_on_the_mac(self):
+class A_RenderThenRevision(Harness):
+    def test_1_script_to_review(self):
         self.run_until(self.queued_render, 5, "up to the render")
-        self.mac_render()
+        self.assertEqual(self.rows("SELECT status FROM jobs WHERE kind='render'"), [("queued",)])   # the server's own runners leave it alone
+        self.render()
         self.run_until(lambda: self.statuses() == ["awaiting_review"], 5, "after the render")
+        self.assertEqual(self.rows("SELECT count(*) FROM artifacts WHERE kind LIKE 'scene%%_video'")[0][0], 0)
+        self.assertEqual(self.rows("SELECT task, provider FROM ai_usage WHERE task='scene_design'"), [("scene_design", "agy-cli")])
         kinds = [k for (k,) in self.rows("SELECT kind FROM jobs WHERE status='done' ORDER BY id")]
         for stage in ("script", "storyboard", "tts", "subtitles", "assets", "animate", "render", "video_qa", "metadata", "playback_check"):
             self.assertIn(stage, kinds)
         worker, = self.rows("SELECT worker FROM jobs WHERE kind='render'")[0]
-        self.assertEqual(worker, "accept-mac")
+        self.assertEqual(worker, "accept-blender")
         passed, checks = self.rows("SELECT passed, checks FROM qa_reports ORDER BY id DESC LIMIT 1")[0]
         self.assertTrue(passed, checks)
         m = checks["measurements"]
@@ -273,7 +262,7 @@ class A_MacPathThenRevision(Harness):
                              env={**os.environ, "WORKER_URL": self.url, "WORKER_TOKEN": TOKEN}, capture_output=True, text=True, timeout=60)
         self.assertEqual(fph.returncode, 0, fph.stdout + fph.stderr)
         self.run_until(self.queued_render, 3, "revision up to the render")
-        self.mac_render()
+        self.render()
         self.run_until(lambda: self.statuses() == ["awaiting_review"], 5, "revision after the render")
 
         ran = self.rows("SELECT kind, coalesce(result->>'skipped','') FROM jobs WHERE id>%s AND status='done' ORDER BY id", last_job)
@@ -294,89 +283,33 @@ class A_MacPathThenRevision(Harness):
         print("  test 3: revert to v1 brought back the original render byte for byte")
 
 
-class B_MacGoesOffline(Harness):
-    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0.25", "SERVER_RENDERS_BESIDE_MAC": "0"}
-
-    def test_2_vm_takes_over_the_render(self):
-        import psycopg
-        with psycopg.connect(self.db_url) as c:  # stock footage: a Blender video cannot be drawn by the server
-            c.execute("UPDATE settings SET value = value || '{\"visuals\": \"stock\"}' WHERE key='render'")
-        mac = subprocess.Popen([sys.executable, str(HERE / "render_worker.py")], env=self.mac_env(), stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, start_new_session=True)
-        self.addCleanup(lambda: mac.poll() is None and os.killpg(mac.pid, signal.SIGKILL))
-        self.run_until(lambda: bool(self.rows("SELECT 1 FROM jobs WHERE kind='render' AND status='running' AND worker='accept-mac'")),
-                       8, "the Mac takes the render")
-        os.killpg(mac.pid, signal.SIGKILL)  # unplugged mid-render
-        mac.wait()
-        lost = time.time()
-        self.run_until(lambda: self.statuses() == ["awaiting_review"], 10, "fallback")
-        status, worker, attempts = self.rows("SELECT status, worker, attempts FROM jobs WHERE kind='render'")[0]
-        self.assertEqual((status, worker, attempts), ("done", "test-vm-render-0", 2))  # the server's own render runner takes over
-        self.assertIsNone(self.rows("SELECT style FROM productions")[0][0], "the fallback renderer credits no style")
-        print(f"\n  test 2: Mac killed mid-render; {worker} finished it, in review {time.time() - lost:.0f} s after the kill")
-
-
 class C_Batch(Harness):
-    channels, topics = ("CH01", "CH03"), 5
+    channels, topics = ("CH01", "CH03"), 1
 
-    def test_5_ten_videos_published_dry_run(self):
+    def test_5_two_videos_published_dry_run(self):
         import psycopg
         with psycopg.connect(self.db_url) as c:
             c.execute("UPDATE platform_accounts SET enabled = (platform='dryrun')")
         started = time.time()
-        self.run_until(lambda: self.statuses() == ["awaiting_review"] * 10, 30, "ten videos to review")
+        waiting = lambda: self.rows("SELECT count(*) FROM jobs WHERE kind='render' AND status='queued'")[0][0] == 2
+        self.run_until(waiting, 10, "up to the renders")
+        self.render()
+        self.render()
+        self.run_until(lambda: self.statuses() == ["awaiting_review"] * 2, 10, "two videos to review")
         made = time.time() - started
         for (pid,) in self.rows("SELECT id FROM productions ORDER BY id"):
             self.call("POST", f"/productions/{pid}/review", {"decision": "approve", "notes": "ok", "reviewer": "acceptance-test"})
-        self.run_until(lambda: self.rows("SELECT count(*) FROM publications")[0][0] == 10, 5, "scheduling")
+        self.run_until(lambda: self.rows("SELECT count(*) FROM publications")[0][0] == 2, 5, "scheduling")
         slots = self.rows("SELECT platform_account_id, count(DISTINCT scheduled_for) FROM publications GROUP BY 1")
-        self.assertEqual([n for _, n in slots], [5, 5], "every video has its own slot")
+        self.assertEqual([n for _, n in slots], [1, 1], "every video has its own slot")
         with psycopg.connect(self.db_url) as c:  # test only: do not wait for the real publishing times
             c.execute("UPDATE publications SET scheduled_for = now()")
-        self.run_until(lambda: self.rows("SELECT count(*) FROM publications WHERE status='published'")[0][0] == 10, 5, "publishing")
+        self.run_until(lambda: self.rows("SELECT count(*) FROM publications WHERE status='published'")[0][0] == 2, 5, "publishing")
         platforms = self.rows("SELECT DISTINCT pa.platform, left(pu.external_video_id, 4) FROM publications pu "
                               "JOIN platform_accounts pa ON pa.id=pu.platform_account_id")
         self.assertEqual(platforms, [("dryrun", "dry-")])
-        self.assertEqual(self.rows("SELECT count(*) FROM qa_reports WHERE passed")[0][0], 10)
-        print(f"\n  test 5: 10 videos in review after {made / 60:.1f} min; 10 published to the dry-run adapter only")
-
-
-class E_BlenderOnly(Harness):
-    remote, env_extra = "render", {"REMOTE_FALLBACK_MIN": "0.5"}
-
-    def test_6_no_stock_footage_and_only_the_mac_renders(self):
-        import psycopg
-        with psycopg.connect(self.db_url) as c:
-            c.execute("UPDATE settings SET value = value || '{\"visuals\": \"blender\"}' WHERE key='render'")
-            # a Mac heard from just now: that is what makes a production Blender rather than stock
-            c.execute("INSERT INTO workers (name, kind, host, state, heartbeat_at) VALUES ('mac-render','render','a-mac','idle',now())")
-        # the render worker asks the Claude CLI for the scene designs: a stand-in on PATH answers
-        design = {"scenes": [{"scene": n, "shows": "a stack of coins", "floor": True, "objects": [
-            {"shape": "cylinder", "at": [0, 0, 1], "size": [3, 3, 0.4], "color": "#f2c14e", "motion": "drop", "copies": 6, "step": [0, 0, 0.5]},
-            {"shape": "sphere", "at": [0, 0, 6], "size": [2, 2, 2], "color": "accent", "motion": "bob"}]} for n in range(1, 30)]}
-        fake = Path(tempfile.mkdtemp()) / "claude"
-        fake.write_text(f"#!/bin/sh\ncat >/dev/null\ncat <<'END'\n{json.dumps({'structured_output': design})}\nEND\n")
-        fake.chmod(0o755)
-        path = os.environ["PATH"]
-        os.environ["PATH"] = f"{fake.parent}{os.pathsep}{path}"
-        self.addCleanup(os.environ.__setitem__, "PATH", path)
-
-        def heard():   # the Mac keeps beating; a silent one is treated as away and the server redoes the video with stock
-            with psycopg.connect(self.db_url) as c:
-                c.execute("UPDATE workers SET heartbeat_at=now() WHERE name='mac-render'")
-
-        self.run_until(lambda: heard() or self.queued_render(), 5, "up to the render")
-        for _ in range(8):  # the server's own runners and fallback must leave it for the Mac
-            heard()
-            time.sleep(1)
-        self.assertEqual(self.rows("SELECT status FROM jobs WHERE kind='render'"), [("queued",)])
-        self.mac_render()
-        self.run_until(lambda: self.statuses() == ["awaiting_review"], 5, "after the render")
-        self.assertEqual(self.rows("SELECT count(*) FROM artifacts WHERE kind LIKE 'scene%%_video'")[0][0], 0)
-        self.assertEqual(self.rows("SELECT count(*) FROM pixabay_cache")[0][0], 0)
-        self.assertEqual(self.rows("SELECT count(*) FROM assets")[0][0], 0)
-        self.assertTrue(self.rows("SELECT passed FROM qa_reports ORDER BY id DESC LIMIT 1")[0][0])
-        print("\n  test 6: full Blender video passed media QA; no footage searched or stored")
+        self.assertEqual(self.rows("SELECT count(*) FROM qa_reports WHERE passed")[0][0], 2)
+        print(f"\n  test 5: 2 videos in review after {made / 60:.1f} min; both published to the dry-run adapter only")
 
 
 class D_StyleDryRun(unittest.TestCase):

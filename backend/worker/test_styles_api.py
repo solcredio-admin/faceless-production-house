@@ -1,11 +1,13 @@
 import json, shutil, sys, tempfile, unittest
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import numpy as np
 
+import llm
 import sandbox
 import style_from_reference as sfr
 import style_registry
@@ -83,7 +85,6 @@ except ImportError:
 @unittest.skipIf(httpx is None, "httpx not installed")
 class Upload(unittest.TestCase):
     def setUp(self):
-        from contextlib import nullcontext
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         self.tmp = Path(tempfile.mkdtemp(prefix="fph-styles-"))
@@ -112,6 +113,10 @@ class Upload(unittest.TestCase):
         self.assertEqual(self.api.post(f"/styles/reference-file/{sid}/finish").json(), {"style_id": sid})
         self.assertEqual(self.jobs[0]["payload"], {"style_id": sid, "file": True})
         with mock.patch.object(sandbox, "call", lambda folder, n, op: {"analysis": json.loads(json.dumps(ANALYSIS))}):
+            with mock.patch("production.db", lambda: nullcontext()), mock.patch("llm.complete", side_effect=llm.BudgetWait("used up")), \
+                 self.assertRaises(llm.BudgetWait):
+                styles_api.run_reference(self.jobs[0]["payload"])
+            self.assertTrue((self.tmp / "sandbox" / sid).exists())   # still needed when the job comes back
             styles_api.run_reference(self.jobs[0]["payload"])
         self.assertEqual([d["id"] for d in styles_api.drafts()], [sid])
         self.assertFalse((self.tmp / "sandbox" / sid).exists())   # the upload is gone, only numbers stay

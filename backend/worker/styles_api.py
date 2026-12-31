@@ -55,6 +55,7 @@ def run_reference(payload):
     and only the numbers come back. Rights were confirmed when it was requested. Raises RuntimeError with the reason."""
     import shutil, subprocess
     from collections import Counter
+    import llm
     import sandbox
     import style_from_reference as sfr
     style_id, url = payload["style_id"], payload.get("url", "an uploaded file")
@@ -66,6 +67,7 @@ def run_reference(payload):
         if length > sandbox.MAX_REFERENCE_S:
             raise RuntimeError(f"the video is {length:.0f} s long; the limit is {sandbox.MAX_REFERENCE_S} s")
         folder.mkdir(parents=True)
+    keep = False
     try:
         if not payload.get("file"):  # an uploaded file is already at folder/input
             try:
@@ -77,17 +79,20 @@ def run_reference(payload):
             a = sandbox.call(folder, 0, op="style_analysis")["analysis"]
         except sandbox.Rejected as e:
             raise RuntimeError(str(e))
+        a["transitions"], a["motion"] = Counter(a["transitions"]), Counter(a["motion"])
+        def _llm_style(system, prompt, schema):
+            from production import db
+            with db() as c:
+                text, _ = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                                       max_tokens=900, task="style_draft", schema=schema)
+                return text
+        sfr.write_draft(style_id, re.sub("[\u2014\u2013]", "-", url), a, llm_fn=_llm_style)
+    except llm.BudgetWait:
+        keep = bool(payload.get("file"))  # an upload cannot be fetched again when the job comes back
+        raise
     finally:
-        shutil.rmtree(folder, ignore_errors=True)  # the download dies here; only numbers go on
-    a["transitions"], a["motion"] = Counter(a["transitions"]), Counter(a["motion"])
-    def _llm_style(system, prompt, schema):
-        import llm
-        from production import db
-        with db() as c:
-            text, _ = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                                   max_tokens=900, task="style_draft", schema=schema, prefer_cli=True)
-            return text
-    sfr.write_draft(style_id, re.sub("[\u2014\u2013]", "-", url), a, llm_fn=_llm_style)
+        if not keep:
+            shutil.rmtree(folder, ignore_errors=True)  # the video dies here; only numbers go on
     return {"style_id": style_id}
 
 

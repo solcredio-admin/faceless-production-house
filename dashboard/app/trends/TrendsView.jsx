@@ -226,6 +226,7 @@ export default function TrendsView({ initial }) {
                     <option value="blender-3d">blender-3d</option>
                     <option value="flat-2d">flat-2d</option>
                     <option value="stick-figure">stick-figure</option>
+                    <option value="soft-clay">soft-clay</option>
                     <option value="dialogue-3d">dialogue-3d</option>
                   </select>
                 </label>

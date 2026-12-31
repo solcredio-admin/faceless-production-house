@@ -1,11 +1,11 @@
 """The curated pipeline.
 
-Talking-head video: ingest -> transcribe -> detect -> storyboard (Claude, on the Mac) -> assets -> rendering ->
+Talking-head video: ingest -> transcribe -> detect -> storyboard (Agy or Claude, asked by the renderer) -> assets -> rendering ->
 video_qa -> metadata -> staging -> awaiting_review. The speaker's words are the script: Claude only points at word
 indexes, so it can cut and emphasise but cannot rewrite or add anything.
 Script (.txt): the existing storyboard -> tts -> ... pipeline; only video_qa and metadata come from here.
 """
-import difflib, json, os, re, shutil, subprocess
+import difflib, json, re, shutil, subprocess
 
 import captions as captions_mod
 import sandbox
@@ -14,7 +14,7 @@ from animate import bgr, clean, number_value, wrap_lines
 from curated import config, event, root, sha256_file
 from edit_decisions import ROOT as REPO, api_schema, sentence_ends
 from production import WORK, db, latest, save_artifact, set_status, style_for
-from render import LONG, ass_subtitles, ass_time, caption_groups, footage_filter, frame, hook_time, no_dashes, parse_qa, run, stock_clip, thumbnail
+from render import LONG, ass_subtitles, ass_time, caption_groups, frame, hook_time, no_dashes, parse_qa, run, thumbnail
 
 MARKER = "<!-- talking-head -->"
 LOW_LOGPROB, LOW_WORD = -1.0, 0.4
@@ -32,7 +32,7 @@ def format_of(c, pid):
 
 
 def max_broll(fmt):
-    return 12 if fmt == LONG else 4
+    return 0   # stock footage is not used any more; old edits may still carry requests
 
 
 def info(c, pid):
@@ -247,33 +247,6 @@ def timeline(words, kept, silences):
     return segments, out, round(clock, 3)
 
 
-def rules_storyboard(words, false_starts):
-    """The edit when the Mac (and so Claude) is not available: everything except retakes, the first sentence as the
-    headline, figures as callouts. Pauses are cut by timeline() as usual. Pure."""
-    dropped = {i for a, b in false_starts for i in range(a, b + 1)}
-    keep = []
-    for i in range(len(words)):
-        if i not in dropped:
-            if keep and keep[-1]["last"] == i - 1:
-                keep[-1]["last"] = i
-            else:
-                keep.append({"first": i, "last": i})
-    hook = next((a, b) for a, b in sentence_spans(words) if not dropped & set(range(a, b + 1)))
-    callouts = [{"first": i, "last": i} for i, w in enumerate(words) if i not in dropped and re.search(r"\d", w["w"])]
-    return {"keep": keep, "hook": {"first": hook[0], "last": hook[1]}, "emphasis": [], "callouts": callouts[:8],
-            "caption_style": "karaoke", "broll": []}
-
-
-def server_storyboard(payload):
-    pid = payload["production_id"]
-    with db() as c:
-        if c.execute("SELECT status FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()[0] != "storyboard":
-            return {"production_id": pid, "skipped": "not waiting for a storyboard"}
-        words = json.loads(latest(c, pid, "transcript")[0].read_text())["words"]
-        found = json.loads(latest(c, pid, "detect")[0].read_text())
-        return apply_storyboard(c, pid, json.dumps(rules_storyboard(words, found["false_starts"])), by="rules")
-
-
 def apply_storyboard(c, pid, text, by="claude"):
     import speech  # numpy: only the VM needs it
     transcript = json.loads(latest(c, pid, "transcript")[0].read_text())
@@ -353,34 +326,18 @@ def edit_storyboard(c, pid, reply, actor, fixes=None):
     return result
 
 
-# ---------- assets: optional B-roll ----------
+# ---------- assets ----------
 
 def assets(payload):
+    """No stock footage: the speaker stays on screen, with the style's drawn layer on top."""
     pid = payload["production_id"]
     with db() as c:
-        board = json.loads(latest(c, pid, "storyboard")[0].read_text())
-        fmt = format_of(c, pid)
-        category = c.execute("SELECT ch.strategy->>'pixabay_category' FROM productions p JOIN channels ch ON ch.id=p.channel_id "
-                             "WHERE p.id=%s", (pid,)).fetchone()[0]
-        used, picked, busy = set(), [], 3.0  # the speaker owns the first seconds
-        for n, b in enumerate(board["broll"][:max_broll(fmt)], 1):
-            if b["at_s"] < busy or b["at_s"] > board["duration_s"] - 1.5:
-                continue
-            try:  # relevant_only: no matching footage means no B-roll, never a stand-in
-                clip = stock_clip(c, pid, {"scene": n, "asset_query": b["query"]}, used, 3.0, category, (), relevant_only=True, wide=fmt == LONG)
-            except Exception as e:  # optional: a missing key or an outage must not stop the video
-                event(c, "pipeline", "production", pid, "broll_skipped", {**info(c, pid), "error": str(e)[:200]})
-                break
-            if clip:
-                dur = round(min(3.0, board["duration_s"] - b["at_s"]), 3)
-                picked.append({"at_s": b["at_s"], "dur": dur, "kind": f"scene{n:02d}_video"})
-                busy = b["at_s"] + dur + 2.0
-        save_artifact(c, pid, "broll", "assets/broll-v{v}.json", picked)
-        advance(c, pid, "rendering", broll=len(picked))
-        return {"production_id": pid, "broll": len(picked)}
+        save_artifact(c, pid, "broll", "assets/broll-v{v}.json", [])
+        advance(c, pid, "rendering", broll=0)
+        return {"production_id": pid, "broll": 0}
 
 
-# ---------- render (emeruth and the Mac run the same code) ----------
+# ---------- render (done by the renderer service, worker/mac) ----------
 
 def render_inputs(c, pid):
     from remote import file_ref
@@ -388,17 +345,16 @@ def render_inputs(c, pid):
     cfg = frame(c.execute("SELECT value FROM settings WHERE key='render'").fetchone()[0], format_of(c, pid))
     brand = c.execute("SELECT ch.strategy->'brand' FROM productions p JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
     style = style_registry.load(style_for(c, pid))
-    broll = [{**b, "file": file_ref(c, pid, b["kind"])} for b in json.loads(latest(c, pid, "broll")[0].read_text())]
     return {"curated": True, "production_id": pid, "render": cfg, "brand": brand, "style_id": style["id"], "palette": style["palette"],
             "style_def": {k: v for k, v in style.items() if k != "dir"},
             "fonts": style["fonts"], "board": board, "words": json.loads(latest(c, pid, "words")[0].read_text()),
-            "source": file_ref(c, pid, "source"), "broll": broll}
+            "source": file_ref(c, pid, "source")}
 
 
 def motion_plan(inputs):
-    """The style's Blender layer for a talking head (the Mac renders it): hook headline above the face, count-ups and
+    """The style's Blender layer for a talking head (the renderer draws it): hook headline above the face, count-ups and
     callouts below it, the style's transitions on cuts. Captions stay in the ASS layer."""
-    style = inputs.get("style_def") or style_registry.load(inputs["style_id"])  # style_def: a style the Mac does not have in its own folder
+    style = inputs.get("style_def") or style_registry.load(inputs["style_id"])  # style_def: a style the renderer does not have in its own folder
     board, total = inputs["board"], inputs["board"]["duration_s"]
     starts, clock = [0.0], 0.0
     for a, b in board["segments"][:-1]:
@@ -490,7 +446,7 @@ def sfx_cues(inputs):
 
 
 def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
-    """Cut the clean source to the kept segments, lay B-roll over it, burn the text. files: {"source", "broll<i>"}.
+    """Cut the clean source to the kept segments, burn the text. files: {"source"}.
     overlay: folder of the Blender layer's transparent PNG frames, or None."""
     cfg, board = inputs["render"], inputs["board"]
     W, H, fps, total = cfg["width"], cfg["height"], cfg["fps"], board["duration_s"]
@@ -512,21 +468,16 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "pcm_s16le", str(work / names[-1])], timeout=600)
     (work / "cuts.txt").write_text("".join(f"file '{x}'\n" for x in names))
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "cuts.txt"]
-    graph, n, video = [], 1, "0:v"
-    for j, b in enumerate(inputs["broll"]):
-        cmd += ["-stream_loop", "-1", "-t", f"{b['dur']:.3f}", "-i", str(files[f"broll{j}"])]
-        graph.append(f"[{n + j}:v]{footage_filter(files[f'broll{j}'], 2, W, H, fps)},setpts=PTS-STARTPTS+{b['at_s']:.3f}/TB[b{j}]")
-        graph.append(f"[{video}][b{j}]overlay=eof_action=pass:enable='between(t,{b['at_s']:.3f},{b['at_s'] + b['dur']:.3f})'[o{j}]")
-        video = f"o{j}"
+    graph, video = [], "0:v"
     if overlay:
         cmd += ["-framerate", str(fps), "-i", str(overlay / "%05d.png")]
-        graph.append(f"[{video}][{n + len(inputs['broll'])}:v]overlay=eof_action=pass:format=auto[motion]")
+        graph.append(f"[{video}][1:v]overlay=eof_action=pass:format=auto[motion]")
         video = "motion"
     graph.append(f"[{video}]ass=subs.ass{fonts},format=yuv420p[vout]")
     cues = sfx_cues(inputs)
     if cues:  # the speaker as recorded, then licensed CC0 SFX from manifest (with synth fallback)
         import sound
-        base = 1 + len(inputs["broll"]) + (1 if overlay else 0)
+        base = 2 if overlay else 1
         sfx_files = {}
         for kind in dict.fromkeys(k for k, _ in cues):
             lib = sound.library_sfx(inputs.get("production_id", "curated"), kind)
@@ -550,24 +501,6 @@ def compose(work, inputs, files, encoder_args, fonts_dir=None, overlay=None):
     run(cmd + ["-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]", "-t", f"{total:.3f}", "-r", str(fps), *encoder_args,
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out.name], timeout=3600, cwd=work)
     return out
-
-
-def render(payload):
-    """The VM renderer (used when the Mac does not take render jobs)."""
-    pid = payload["production_id"]
-    with db() as c:
-        inputs = render_inputs(c, pid)
-        project = WORK / "curated" / pid / "render"
-        project.mkdir(parents=True, exist_ok=True)
-        path_of = lambda aid: c.execute("SELECT path FROM artifacts WHERE id=%s", (aid,)).fetchone()[0]
-        files = {"source": path_of(inputs["source"]["id"]), **{f"broll{i}": path_of(b["file"]["id"]) for i, b in enumerate(inputs["broll"])}}
-        cfg = inputs["render"]
-        out = compose(project, inputs, files, ["-c:v", "libx264", "-preset", cfg["preset"], "-crf", str(cfg["crf"]),
-                                               "-maxrate", "8M", "-bufsize", "16M", "-threads", "4"])
-        _, v = save_artifact(c, pid, "render", "renders/final-v{v}.mp4", out.read_bytes(), {"renderer": "vm", "style": inputs["style_id"]})
-        shutil.rmtree(project)
-        advance(c, pid, "video_qa", render_version=v)
-        return {"production_id": pid, "version": v}
 
 
 # ---------- media QA: only a broken file fails; everything else is a warning for the reviewer ----------
@@ -610,10 +543,6 @@ def video_qa(payload):
         transcript = c.execute("SELECT meta->'warnings' FROM artifacts WHERE production_id=%s AND kind='transcript' ORDER BY version DESC LIMIT 1",
                                (pid,)).fetchone()
         warnings = warnings_for(m, cfg, source and source[0]) + (transcript[0] if transcript else [])
-        if c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "video" \
-                and json.loads(latest(c, pid, "storyboard")[0].read_text()).get("edited_by") == "rules":
-            warnings.append("Edited by simple server rules because the Mac renderer was off or away. "
-                            "For Claude's edit, switch it on and choose Revise.")
         render_id = c.execute("SELECT id FROM artifacts WHERE production_id=%s AND kind='render' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]
         c.execute("INSERT INTO qa_reports (production_id, render_artifact, passed, score, checks) VALUES (%s,%s,true,%s,%s)",
                   (pid, render_id, 100 if not warnings else 80,

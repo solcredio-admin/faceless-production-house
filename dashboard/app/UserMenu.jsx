@@ -16,7 +16,7 @@ export default function UserMenu({ name, children, label, id = "user-menu", side
   return (
     <div className={`usermenu ${side}`} ref={box}>
       <button type="button" className="user-btn" aria-expanded={open} aria-controls={id} aria-label={label} onClick={() => setOpen(!open)}>{name}</button>
-      {/* stays mounted so the Mac toggle keeps its state instead of vanishing and refetching on every open */}
+      {/* stays mounted so what is inside keeps its state between opens */}
       <div className={`menu ${side}`} id={id} hidden={!open} onClick={(e) => { if (e.target.closest("a")) setOpen(false); }}>{children}</div>
     </div>
   );

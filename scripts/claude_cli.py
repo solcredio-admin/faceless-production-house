@@ -1,24 +1,37 @@
-"""Local subscription CLI runner for the Mac worker: Claude Pro (`claude -p`) with automatic failover to Antigravity (`agy -p`).
+"""Subscription CLI runner for the server bridge and the Mac worker: Antigravity (`agy -p`) first, then Claude (`claude -p`).
 
-Both CLIs run on the owner's installed local logins with zero API keys. When Claude hits a usage/rate limit
-(or fails/is unavailable), requests automatically fail over to `agy` and remember a cooldown window so
-subsequent jobs go straight to `agy` until Claude's window recovers.
+Both CLIs run on the owner's installed local logins with zero API keys. There are three lanes, tried in this order: agy's
+Gemini models, agy's Claude/GPT models (a separate quota), then Claude's own CLI. A lane is used only while its 5-hour
+window has room and its weekly use is within pace, so the week's quota lasts the week. When no lane is open,
+BudgetExhausted says when the next one opens; nothing of lower quality is used instead.
 
 Env controls (optional, set in worker/mac/.env or emeruth host env):
-  LLM_CLI_ORDER=roundrobin   # default: alternate claude <-> agy per call; also supports 'claude,agy' or 'agy,claude'
-  CLAUDE_MODEL=claude-opus-5-5
-  AGY_MODEL=gemini-4-neon-medium
-  CLAUDE_COOLDOWN_S=900      # seconds to route straight to backup after a limit hit (default 15 min)
+  LLM_CLI_ORDER=agy,claude   # default; also supports 'claude,agy', one name alone, or 'roundrobin'
+  AGY_MODEL, AGY_CLAUDE_MODEL, CLAUDE_MODEL                      # one per lane, see MODELS for the defaults
+  AGY_MODEL_LIGHT, AGY_CLAUDE_MODEL_LIGHT, CLAUDE_MODEL_LIGHT    # the same for menial tasks (tier="light")
+  CLAUDE_COOLDOWN_S=900      # seconds a lane stays closed after a limit error (default 15 min)
   CLI_FALLBACK=always        # 'always' (default), 'limit' (only on rate/quota limits), or 'off'
 """
-import itertools, json, logging, os, re, shutil, subprocess, tempfile, time
+import itertools, json, logging, os, re, shutil, subprocess, tempfile, threading, time
+from datetime import datetime, timezone
 from pathlib import Path
 
 log = logging.getLogger("llm-cli")
 
-DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
-DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
+LANES = {"agy-gemini": "Agy (Gemini)", "agy-claude": "Agy (Claude and GPT)", "claude": "Claude"}
+MODELS = {  # lane: (env name, full model, light model)
+    "agy-gemini": ("AGY_MODEL", "gemini-4-neon-medium", "gemini-4-neon-low"),
+    "agy-claude": ("AGY_CLAUDE_MODEL", "claude-opus-5-5-medium", "claude-opus-5-5-low"),
+    "claude": ("CLAUDE_MODEL", "claude-opus-5-5", "claude-haiku-5-5"),
+}
+DEFAULT_ORDER = "agy,claude"
 DEFAULT_COOLDOWN_S = 900
+WEEK_S = 7 * 86400
+FIVE_HOUR_MAX = 0.97      # 3 % is kept so a call that is already running can finish
+WEEKLY_HEADROOM, WEEKLY_MAX = 0.10, 0.98
+AGY_USAGE_TTL_S = 120
+# Claude has no usage command: its last reading is kept beside this file so a restart of the bridge keeps it.
+CLAUDE_USAGE_FILE = Path(__file__).resolve().parent / "claude_usage.json"
 
 LIMIT_RE = re.compile(
     r"rate.?limit|usage.?limit|weekly.?limit|daily.?limit|hit your .{0,20}limit|quota|overloaded|"
@@ -26,8 +39,17 @@ LIMIT_RE = re.compile(
     re.I,
 )
 
-_cooldown_until = {"claude": 0.0, "agy": 0.0}
-_rr = itertools.cycle(("claude", "agy"))
+_lock = threading.Lock()   # the bridge answers several requests at once
+_cooldown_until = {}       # lane: unix time
+_agy_usage = {"at": 0.0, "lanes": {}}
+_rr = itertools.cycle(("agy", "claude"))
+
+
+class BudgetExhausted(RuntimeError):
+    """No lane is open. retry_at: when the first one opens again."""
+    def __init__(self, retry_at):
+        self.retry_at = datetime.fromtimestamp(retry_at, timezone.utc)
+        super().__init__(f"subscription budget is used up until {self.retry_at.isoformat(timespec='seconds')}")
 
 
 def _find_bin(name, env_var):
@@ -48,14 +70,122 @@ def is_limit_error(text):
     return bool(LIMIT_RE.search(text or ""))
 
 
-def _provider_order():
-    raw = os.environ.get("LLM_CLI_ORDER", "roundrobin").strip().lower()
+def _lane_order():
+    raw = os.environ.get("LLM_CLI_ORDER", DEFAULT_ORDER).strip().lower()
     if raw == "roundrobin":
         first = next(_rr)
-        return [first, "agy" if first == "claude" else "claude"]
-    order = [p.strip() for p in raw.split(",") if p.strip() in ("claude", "agy")]
-    return order or ["claude", "agy"]
+        order = [first, "agy" if first == "claude" else "claude"]
+    else:
+        order = [p.strip() for p in raw.split(",") if p.strip() in ("claude", "agy")] or DEFAULT_ORDER.split(",")
+    return [lane for p in order for lane in (("agy-gemini", "agy-claude") if p == "agy" else ("claude",))]
 
+
+def _model(lane, tier):
+    env, full, light = MODELS[lane]
+    return (os.environ.get(f"{env}_LIGHT") or light) if tier == "light" else (os.environ.get(env) or full)
+
+
+# ---------- budget ----------
+
+def _read_agy_usage():
+    """{lane: {"5h"|"weekly": {"used", "resets_at"}}}. A failed reading keeps the last one: its windows still end at their reset."""
+    with _lock:
+        if time.time() - _agy_usage["at"] < AGY_USAGE_TTL_S:
+            return _agy_usage["lanes"]
+        try:
+            r = subprocess.run([_find_bin("agy", "AGY_BIN"), "usage", "--output-format", "json"], env=dict(os.environ),
+                               capture_output=True, text=True, timeout=30)
+            lanes = {}
+            for group in json.loads(r.stdout)["command"]["data"]["groups"]:
+                for b in group["buckets"]:
+                    lane = {"gemini": "agy-gemini", "3p": "agy-claude"}.get(b["id"].split("-")[0])
+                    reset = b.get("reset_time")
+                    left = b.get("remaining_fraction", 0 if reset else None)  # a zero may be left out of the reply
+                    if lane and left is not None:
+                        lanes.setdefault(lane, {})[b["window"]] = {
+                            "used": round(1 - left, 4), "resets_at": datetime.fromisoformat(reset).timestamp() if reset else None}
+            _agy_usage["lanes"] = lanes
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log.warning("agy usage could not be read: %s", str(e)[:200])
+        _agy_usage["at"] = time.time()
+        return _agy_usage["lanes"]
+
+
+def _read_claude_usage():
+    try:
+        return json.loads(CLAUDE_USAGE_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _keep_claude_usage(events):
+    """Remember the rate limit events of one `claude` run."""
+    names, seen = {"five_hour": "5h", "seven_day": "weekly"}, {}
+    for e in events:
+        info = e.get("rate_limit_info") or {}
+        for key, w in (info.get("unifiedWindows") or {}).items():
+            if key in names and w.get("utilization") is not None:
+                seen[names[key]] = {"used": w["utilization"], "resets_at": w.get("resetsAt")}
+        if info.get("status") == "rejected" and info.get("rateLimitType") in names:
+            seen[names[info["rateLimitType"]]] = {"used": 1.0, "resets_at": info.get("resetsAt")}
+    if not seen:
+        return
+    with _lock:
+        try:
+            tmp = CLAUDE_USAGE_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps({**_read_claude_usage(), **seen}))
+            tmp.replace(CLAUDE_USAGE_FILE)
+        except OSError as e:
+            log.warning("Claude's usage could not be saved: %s", e)
+
+
+def _lane_state(lane, windows, now):
+    """{"id", "name", "open", "why", "opens_at", "windows"}; times are unix times. A window without a reading counts as unused."""
+    shown, closed = {}, []   # closed: (opens again at, why)
+    later = now + DEFAULT_COOLDOWN_S   # for a full window that does not say when it resets
+    for key in ("5h", "weekly"):
+        w = windows.get(key) or {"used": 0.0, "resets_at": None}
+        if w["resets_at"] and w["resets_at"] <= now:
+            w = {"used": 0.0, "resets_at": None}
+        shown[key] = dict(w)
+    five, week = shown["5h"], shown["weekly"]
+    if five["used"] >= FIVE_HOUR_MAX:
+        closed.append((five["resets_at"] or later, "5h limit"))
+    start = week["resets_at"] - WEEK_S if week["resets_at"] else None
+    week["pace"] = round(min(max(now - start, 0) / WEEK_S + WEEKLY_HEADROOM, WEEKLY_MAX), 4) if start else None
+    if week["used"] > (WEEKLY_MAX if start is None else week["pace"]):
+        # the minute covers rounding, so the lane really is open at that time
+        catches_up = start + (week["used"] - WEEKLY_HEADROOM) * WEEK_S + 60 if start and week["used"] <= WEEKLY_MAX else None
+        closed.append((min(catches_up, week["resets_at"]) if catches_up else week["resets_at"] or later, "weekly pace"))
+    if _cooldown_until.get(lane, 0) > now:
+        closed.append((_cooldown_until[lane], "cooldown"))
+    opens_at, why = max(closed) if closed else (now, "ok")
+    return {"id": lane, "name": LANES[lane], "open": not closed, "why": why, "opens_at": opens_at, "windows": shown}
+
+
+def _lane_states(lanes):
+    agy = _read_agy_usage() if any(x != "claude" for x in lanes) else {}
+    claude, now = _read_claude_usage(), time.time()
+    return [_lane_state(x, claude if x == "claude" else agy.get(x, {}), now) for x in lanes]
+
+
+def _next_open(states):
+    return min((s["opens_at"] for s in states if not s["open"]), default=time.time() + DEFAULT_COOLDOWN_S)
+
+
+def usage():
+    """What the dashboard shows: every lane in use, its windows and when work can go on."""
+    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds") if t else None
+    wanted = os.environ.get("LLM_CLI_ORDER", DEFAULT_ORDER).lower()
+    states = _lane_states([x for x in LANES if wanted == "roundrobin" or x.split("-")[0] in wanted] or list(LANES))
+    is_open = any(s["open"] for s in states) and not is_killed()
+    return {"checked_at": iso(time.time()), "open": is_open,
+            "retry_at": None if is_open or is_killed() else iso(_next_open(states)),
+            "lanes": [{**{k: s[k] for k in ("id", "name", "open", "why")},
+                       "windows": {k: {**w, "resets_at": iso(w["resets_at"])} for k, w in s["windows"].items()}} for s in states]}
+
+
+# ---------- runners ----------
 
 def _parse_json_line(stdout):
     text = (stdout or "").strip()
@@ -75,19 +205,37 @@ def _parse_json_line(stdout):
         return {}
 
 
-def _run_claude(system, prompt, schema, timeout=600):
+def _json_lines(stdout):
+    """(JSON objects, the other lines) of a stream-json run."""
+    events, other = [], []
+    for line in (stdout or "").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            d = None
+        if isinstance(d, dict):
+            events.append(d)
+        elif line.strip():
+            other.append(line)
+    return events, "\n".join(other)
+
+
+def _run_claude(system, prompt, schema, model, timeout=600):
     exe = _find_bin("claude", "CLAUDE_BIN")
-    model = os.environ.get("CLAUDE_MODEL") or DEFAULT_CLAUDE_MODEL
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE"))}
     t0 = time.time()
     cmd = [exe, "-p", "--model", model, "--effort", "medium", "--safe-mode", "--tools", "",
-           "--strict-mcp-config", "--no-session-persistence", "--system-prompt", system, "--output-format", "json"]
+           "--strict-mcp-config", "--no-session-persistence", "--system-prompt", system,
+           "--output-format", "stream-json", "--verbose"]  # only the stream carries the rate limit events
     if schema is not None:
         cmd += ["--json-schema", json.dumps(schema)]
     with tempfile.TemporaryDirectory() as empty:  # away from this repo and its instructions
         r = subprocess.run(cmd, input=prompt, cwd=empty, env=env, capture_output=True, text=True, timeout=timeout)
-    d = _parse_json_line(r.stdout)
-    err_detail = str(d.get("result") or d.get("error") or r.stderr or r.stdout)[-500:]
+    events, plain = _json_lines(r.stdout)
+    _keep_claude_usage(events)
+    d = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    # never the raw stream: its "rate_limit_event" lines would read as a limit error
+    err_detail = str(d.get("result") or d.get("error") or r.stderr or plain or f"exit code {r.returncode} and no result")[-500:]
     if schema is not None:
         if r.returncode or d.get("is_error") or "structured_output" not in d:
             raise RuntimeError(f"claude -p failed: {err_detail}")
@@ -102,9 +250,8 @@ def _run_claude(system, prompt, schema, timeout=600):
                       "cost_usd": 0, "input_tokens": tokens_in, "output_tokens": u.get("output_tokens") or 0}
 
 
-def _run_agy(system, prompt, schema, timeout=600):
+def _run_agy(system, prompt, schema, model, timeout=600):
     exe = _find_bin("agy", "AGY_BIN")
-    model = os.environ.get("AGY_MODEL") or DEFAULT_AGY_MODEL
     t0 = time.time()
     full_prompt = f"{system}\n\n---\n\n{prompt}" if system else prompt
     with tempfile.TemporaryDirectory() as empty:  # away from this repo and its instructions
@@ -114,7 +261,7 @@ def _run_agy(system, prompt, schema, timeout=600):
             schema_file.write_text(json.dumps(schema))
             cmd += ["--json-schema", str(schema_file)]
         cmd += ["-p", full_prompt]
-        r = subprocess.run(cmd, cwd=empty, env=dict(os.environ), capture_output=True, text=True, timeout=timeout + 30)
+        r = subprocess.run(cmd, cwd=empty, env=dict(os.environ), capture_output=True, text=True, timeout=timeout + 5)
     d = _parse_json_line(r.stdout)
     err_detail = str(d.get("error") or d.get("response") or r.stderr or r.stdout)[-500:]
     if r.returncode or d.get("status") not in (None, "SUCCESS"):
@@ -139,9 +286,6 @@ def _run_agy(system, prompt, schema, timeout=600):
                       "output_tokens": int(u.get("output_tokens") or 0)}
 
 
-RUNNERS = {"claude": _run_claude, "agy": _run_agy}
-
-
 def is_killed():
     """Local hard kill switch via env (`CLI_KILL_SWITCH=1`) or marker file (`~/.fphouse-cli-off`)."""
     if os.environ.get("CLI_KILL_SWITCH", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -149,11 +293,11 @@ def is_killed():
     return (Path.home() / ".fphouse-cli-off").exists()
 
 
-def complete(conn, role, messages, schema=None, **kw):
+def complete(conn, role, messages, schema=None, tier="full", **kw):
     """Same signature shape as llm.complete: (conn, role, messages, schema=...) -> (json text, usage).
 
-    Tries providers in LLM_CLI_ORDER (default roundrobin). When one hits a subscription limit, it enters
-    a temporary cooldown and subsequent calls go straight to the healthy backup subscription.
+    Uses the first open lane; another failure than a limit goes on to the next open one. tier="light" picks the small models.
+    Raises BudgetExhausted when no lane is open.
     """
     if is_killed():
         raise RuntimeError("CLI subscription kill switch is active (Claude/Agy disabled)")
@@ -164,34 +308,39 @@ def complete(conn, role, messages, schema=None, **kw):
     fallback_mode = os.environ.get("CLI_FALLBACK", "always").strip().lower()
     cooldown_s = float(os.environ.get("CLAUDE_COOLDOWN_S", DEFAULT_COOLDOWN_S))
 
-    order = _provider_order()
-    now = time.monotonic()
-    # Move any provider currently in rate-limit cooldown to the back of the queue (still tried last if all else fails).
-    active = [p for p in order if _cooldown_until.get(p, 0.0) <= now]
-    cooling = [p for p in order if _cooldown_until.get(p, 0.0) > now]
-    plan = active + cooling
+    order = _lane_order()
+    plan = [s["id"] for s in _lane_states(order) if s["open"]]
     if fallback_mode == "off":
         plan = plan[:1]
 
-    errors = []
-    for i, name in enumerate(plan):
+    errors, all_limited, deadline = [], True, time.time() + timeout   # shared by all lanes: the caller stops listening then
+    for i, lane in enumerate(plan):
+        left = deadline - time.time()
+        if i and left < 30:
+            break
         try:
-            out, usage = RUNNERS[name](system, prompt, schema, timeout=timeout)
-            _cooldown_until[name] = 0.0  # healthy again
+            run = _run_claude if lane == "claude" else _run_agy
+            out, used = run(system, prompt, schema, _model(lane, tier), timeout=left)
+            _cooldown_until.pop(lane, None)  # healthy again
             if i > 0:
-                log.info("LLM CLI succeeded via failover provider %s (%s)", name, usage["model"])
-            return out, usage
+                log.info("LLM CLI succeeded via failover lane %s (%s)", lane, used["model"])
+            return out, used
         except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as e:
             msg = str(e)
-            errors.append(f"{name}: {msg}")
-            limited = is_limit_error(msg)
+            errors.append(f"{lane}: {msg}")
+            hung = isinstance(e, subprocess.TimeoutExpired)
+            limited = not hung and is_limit_error(msg)  # a timeout quotes the whole prompt
+            all_limited = all_limited and limited
             if limited:
-                _cooldown_until[name] = time.monotonic() + cooldown_s
-                log.warning("%s hit usage/rate limit (cooling down %.0fs); failing over if backup exists: %s", name, cooldown_s, msg[:200])
+                _cooldown_until[lane] = time.time() + cooldown_s
+                _agy_usage["at"] = 0.0  # read again: the last reading missed this
+                log.warning("%s hit usage/rate limit (cooling down %.0fs); failing over if another lane is open: %s", lane, cooldown_s, msg[:200])
             else:
-                log.warning("%s failed: %s", name, msg[:200])
+                if hung:   # the next request starts with another lane
+                    _cooldown_until[lane] = time.time() + cooldown_s
+                log.warning("%s failed: %s", lane, msg[:200])
             if fallback_mode == "limit" and not limited:
                 raise
-            if i + 1 < len(plan):
-                continue
+    if all_limited:  # also when nothing was open to begin with
+        raise BudgetExhausted(_next_open(_lane_states(order)))
     raise RuntimeError(" ; ".join(errors))

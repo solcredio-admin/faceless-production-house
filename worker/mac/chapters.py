@@ -37,10 +37,8 @@ def split(inputs):
 
 
 def fingerprint(part, encoder):
-    """Changes whenever anything this chapter shows changes: its words, scenes, plan, footage, size or colours."""
-    own = {sc["scene"] for sc in part["storyboard"]["scenes"]}
+    """Changes whenever anything this chapter shows changes: its words, scenes, plan, size or colours."""
     seen = {k: part[k] for k in ("storyboard", "words", "audio_s", "motion_plan", "render", "brand")}
-    seen["footage"] = [f for f in part["footage"] if f["scene"] in own]
     return hashlib.sha256(json.dumps([seen, encoder], sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -54,15 +52,17 @@ def render_episode(work, inputs, files, fonts_dir, encoder, keep, draw, check):
         if kept.is_file():
             log.info("%s chapter %s/%s: kept from an earlier attempt", inputs["production_id"], n, len(parts))
         else:
-            folder = work / f"chapter{n}"
+            drawn, folder = keep / f"{kept.stem}-frames", work / f"chapter{n}"   # frames outlive this attempt
+            drawn.mkdir(exist_ok=True)
             folder.mkdir()
-            overlay, backdrop = draw(part, folder)
+            overlay, backdrop = draw(part, drawn)
             check()
             made = composite(folder, part, files, overlay, fonts_dir, encoder, backdrop, silent=True)
             half = kept.with_suffix(".part")
             shutil.copyfile(made, half)
             os.replace(half, kept)          # a half-written chapter is never mistaken for a finished one
-            shutil.rmtree(folder)           # thousands of frames
+            shutil.rmtree(folder)
+            shutil.rmtree(drawn)            # thousands of frames
             log.info("%s chapter %s/%s drawn", inputs["production_id"], n, len(parts))
         done.append(kept)
     return join(work, inputs, files, done, sum(p["motion_plan"]["duration_s"] for p in parts))

@@ -9,13 +9,13 @@ Two stylized low-poly 3D characters converse in a lamp-lit night room: the Host 
 
 ## How to apply
 
-- The Mac renderer uses `worker/mac/scene_design.py` (Claude Pro primary, `agy` CLI automatic failover) to write a beat storyboard: per scene a `mood` (`warm`, `tense`, `dread`) and 2 to 4 `beats`. Each beat starts on a spoken word and names the `shot`, the Host's `emotion`, the speaker's `gesture` and the listener's `reaction`. Topic objects can also appear on a spoken word.
-- The characters need a two-voice script. A one-voice video in this style shows the topic picture full frame, without characters.
+- The renderer uses `worker/mac/scene_design.py` (Agy, then Claude) to write a beat storyboard: per scene a `mood` (`warm`, `tense`, `dread`) and 2 to 4 `beats`. Each beat starts on a spoken word and names the `shot`, the Host's `emotion`, the speaker's `gesture` and the listener's `reaction`. Topic objects can also appear on a spoken word.
+- The characters need a two-voice script. A one-voice video in this style gets the workshop robot of `blender-3d` instead.
 - Topic props are designed inside `x -3.2..3.2, y -1..5, z 0.5..6.8` and shown at 42% as the hologram; anything outside is pulled in.
 - Alternate speakers and camera angles across consecutive scenes rather than holding one wide shot.
 
 ## Reviewer checklist
 
 - Opening scene establishes the two characters and a clear hook prop cleanly above the bottom captions.
-- Camera alternates cleanly between wide two-shots, over-the-shoulder close-ups with shallow depth of field, and focused prop beats.
+- Camera alternates cleanly between wide two-shots, over-the-shoulder close-ups, and focused prop beats.
 - Active speaker mouth and arm gestures match the spoken rhythm and settle cleanly during pauses.

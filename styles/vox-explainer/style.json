@@ -1,6 +1,6 @@
 {
   "id": "vox-explainer",
-  "name": "Bold kinetic explainer",
+  "name": "Archivist in a candlelit map room",
   "pacing": {
     "tempo": "fast",
     "words_per_minute": 175
@@ -10,10 +10,10 @@
     "max": 4
   },
   "palette": {
-    "bg": "#14171f",
-    "text": "#f8f7f2",
-    "accent": "#ffd23f",
-    "secondary": "#3f88c5"
+    "bg": "#1c1917",
+    "text": "#fdf3d8",
+    "accent": "#fbbf24",
+    "secondary": "#c2553a"
   },
   "fonts": {
     "display": "Anton",

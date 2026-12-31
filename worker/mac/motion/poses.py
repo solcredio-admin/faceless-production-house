@@ -30,6 +30,9 @@ def host(gesture, t):
         right, head = [-2.45, 0.12, -0.35 + 0.12 * s(t * 7)], [-0.08, 0.08, 0.0]
     elif gesture == "point_prop":
         right, head = [-2.15 + 0.08 * s(t * 5), 0.30, -0.15], [-0.32, 0.0, 0.25]
+    elif gesture == "present":  # an open arm toward the picture
+        right, head = [-1.15 + 0.06 * s(t * 3), 1.05, -0.35], [-0.10, 0.06, 0.22]
+        left = [-0.55, 0.15, -1.1]
     elif gesture == "look_prop":
         head = [-0.38 + 0.03 * s(t * 1.7), 0.05, 0.28]
     elif gesture == "shrug":
@@ -114,3 +117,34 @@ def spin_turn(beats, key, t):
     """Agy's full turn when a beat says spin: 0 to one turn in 0.9 s."""
     k, into = beat_at(beats, t)
     return math.tau * ease(into / 0.9) if beats[k][key] == "spin" else 0.0
+
+
+def mirrored(pose):
+    """The same gestures for a presenter who stands on the other side of the picture."""
+    def flipped(gesture, t):
+        lean, sway, rise, nod, tilt, turn, *arms = pose(gesture, t)
+        return (lean, -sway, rise, nod, -tilt, -turn, *arms[3:], *arms[:3])
+    return flipped
+
+
+def fit(objects, room):
+    """Makes the designed picture fill its place, however small the design came back: (scale, [x, y, bottom], [width, depth, height] drawn)."""
+    lo, hi = [math.inf] * 3, [-math.inf] * 3
+    big = [o for o in objects if max(o["size"]) >= 0.35]  # sparks and specks around the model must not shrink it
+    objects = big if len(big) > 2 else objects
+    for o in objects:
+        (a, b, c), half = (math.radians(v) for v in o["turn"]), [v / 2 for v in o["size"]]
+        ca, sa, cb, sb, cc, sc = math.cos(a), math.sin(a), math.cos(b), math.sin(b), math.cos(c), math.sin(c)
+        turned = ((cb * cc, sa * sb * cc - ca * sc, ca * sb * cc + sa * sc), (cb * sc, sa * sb * sc + ca * cc, ca * sb * sc - sa * cc), (-sb, sa * cb, ca * cb))
+        reach = [sum(abs(m) * h for m, h in zip(row, half)) for row in turned]
+        places = [o["at"], o["to"]] if o["motion"] == "move" else [o["at"]]
+        if o["motion"] == "spin":  # a circle around its pivot
+            arm = [abs(p - q) for p, q in zip(o["at"], o["pivot"])]
+            r, k = math.hypot(*(v for i, v in enumerate(arm) if i != "xyz".index(o["axis"]))), "xyz".index(o["axis"])
+            places = [[p if i == k else p + side * r for i, p in enumerate(o["pivot"])] for side in (-1, 1)]
+        for at in places:
+            lo = [min(v, p - r) for v, p, r in zip(lo, at, reach)]
+            hi = [max(v, p + r) for v, p, r in zip(hi, at, reach)]
+    size = [max(h - l, 0.1) for l, h in zip(lo, hi)]
+    scale = min(min(r / v for r, v in zip(room, size)), 1.6)
+    return scale, [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]], [v * scale for v in size]

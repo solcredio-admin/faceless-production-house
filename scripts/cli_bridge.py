@@ -1,4 +1,4 @@
-"""Host-side HTTP bridge for local Claude Pro (`claude -p`) and Antigravity (`agy -p`) CLIs.
+"""Host-side HTTP bridge for the local Antigravity (`agy -p`) and Claude (`claude -p`) CLIs.
 
 Runs on the emeruth host (where `claude` and `agy` are installed and logged in) so the
 Dockerized `fphouse-worker` can call them via `CLI_BRIDGE_URL` without baking CLI binaries
@@ -42,7 +42,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self._send(200, {"ok": True, "order": os.environ.get("LLM_CLI_ORDER", "roundrobin")})
+            self._send(200, {"ok": True, "order": os.environ.get("LLM_CLI_ORDER", claude_cli.DEFAULT_ORDER)})
+            return
+        if self.path == "/usage":
+            if not self._authorized():
+                self._send(401, {"error": "unauthorized"})
+                return
+            self._send(200, claude_cli.usage())
             return
         self._send(404, {"error": "not found"})
 
@@ -59,12 +65,16 @@ class Handler(BaseHTTPRequestHandler):
             messages = req.get("messages") or []
             schema = req.get("schema")
             timeout = int(req.get("timeout") or 600)
+            tier = "light" if req.get("tier") == "light" else "full"
         except Exception as e:
             self._send(400, {"error": f"bad request: {e}"})
             return
         try:
-            text, usage = claude_cli.complete(None, "cli", messages, schema=schema, timeout=timeout)
+            text, usage = claude_cli.complete(None, "cli", messages, schema=schema, tier=tier, timeout=timeout)
             self._send(200, {"text": text, "usage": usage})
+        except claude_cli.BudgetExhausted as e:
+            log.info("%s", e)
+            self._send(429, {"error": "budget", "retry_at": e.retry_at.isoformat()})
         except Exception as e:
             log.warning("cli_bridge complete failed: %s", str(e)[:300])
             self._send(503, {"error": str(e)[:500]})
@@ -73,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     host = os.environ.get("CLI_BRIDGE_HOST", "10.251.30.1")
     port = int(os.environ.get("CLI_BRIDGE_PORT", "8765"))
-    log.info("Starting cli_bridge on %s:%d (LLM_CLI_ORDER=%s)", host, port, os.environ.get("LLM_CLI_ORDER", "roundrobin"))
+    log.info("Starting cli_bridge on %s:%d (LLM_CLI_ORDER=%s)", host, port, os.environ.get("LLM_CLI_ORDER", claude_cli.DEFAULT_ORDER))
     ThreadingHTTPServer((host, port), Handler).serve_forever()
 
 

@@ -61,12 +61,6 @@ class Chapters(unittest.TestCase):
         plan = motion_plan.build_plan("flat-2d", b, words, audio)
         self.assertEqual((plan["width"], plan["height"], len(plan["text"])), (1920, 1080, 4))
 
-    def test_many_scenes_do_not_drift(self):
-        b, words, audio = board([7] * 80)
-        times = render.scene_times(b["scenes"], words, audio)
-        frames = sum(sum(render.shot_frames(s, e, [], 30)) for s, e in times)
-        self.assertEqual(frames, round(times[-1][1] * 30))
-
 
 class PickClips(unittest.TestCase):
     def scenes(self, n=24, per_chapter=6, seconds=10):
@@ -164,8 +158,8 @@ class FakeWriter:
     def __call__(self, c, role, messages, max_tokens=0, production_id=None, task=None, **k):
         ask = messages[-1]["content"]
         self.calls.append(task)
-        if task == "visual_queries":
-            return "\n".join(f"{i}. old harbour" for i in range(1, 90)), {}
+        if task == "quality_review":
+            return json.dumps({"decision": "approve", "confidence": 0.9, "reasons": ["great_hook"], "notes": "Clear and supported by the facts."}), {}
         if task == "packaging":
             wanted = [a for a in packaging.ARCHETYPES if f"- {a}:" in ask]
             return json.dumps({"packages": [{"archetype": a, "title": f"The harbour that kept its ships: {a[:8]}", "thumb_text": t} for a, t in zip(wanted, ("Who paid?", "The lost fleet", "Nobody looked"))]}), {}
@@ -187,7 +181,7 @@ class FakeWriter:
 @unittest.skipUnless((base.PG_BIN / "initdb").is_file() and shutil.which("ffmpeg"), "needs postgresql@17 and ffmpeg")
 class Chain(unittest.TestCase):
     """Proven Short -> episode -> published -> Shorts -> thumbnail test, with the real feeder, database and ffmpeg.
-    Stand-ins: the language model, the voice and Whisper (a tone with even word times), Pixabay (none) and YouTube."""
+    Stand-ins: the language model, the voice and Whisper (a tone with even word times), the renderer and YouTube."""
     media, one, db_setup = base.EndToEnd.media, base.EndToEnd.one, base.EndToEnd.setUp
 
     def speak(self, payload):
@@ -204,9 +198,20 @@ class Chain(unittest.TestCase):
             production.save_artifact(c, pid, "srt", "subtitles/captions-v{v}.srt", "1", {})
             production.set_status(c, pid, "assets", {})
 
-    def stock(self, c, pid, sc, used, seconds, *a, relevant_only=False, wide=False):
-        self.assertEqual(relevant_only, wide)          # only an episode falls back to a branded card
-        return None if wide else render.branded_clip(c, pid, sc, {"bg1": "#204060", "bg2": "#a06020"}, seconds)
+    def draw(self, payload):
+        """Stands in for the renderer service: a test picture of the right size and length under the real narration."""
+        pid = payload["production_id"]
+        with production.db() as c:
+            words = json.loads(production.latest(c, pid, "words")[0].read_text())
+            wav, meta = production.latest(c, pid, "narration")
+            board = json.loads(production.latest(c, pid, "storyboard")[0].read_text())
+            fmt = c.execute("SELECT format FROM productions WHERE id=%s", (pid,)).fetchone()[0]
+            total = render.scene_times(board["scenes"], words, meta["duration_s"])[-1][1]
+            size, out = "1920x1080" if fmt == "long-16x9" else "1080x1920", self.tmp / f"{pid}.mp4"
+            render.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30", "-i", str(wav), "-af", render.narration_filter(wav, -14) + ",apad",
+                        "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "40", "-pix_fmt", "yuv420p", "-c:a", "aac", str(out)])
+            production.save_artifact(c, pid, "render", "renders/final-v{v}.mp4", out.read_bytes())
+            production.set_status(c, pid, "video_qa", {})
 
     def drain(self):
         kinds = "start_production+script+storyboard+tts+assets+animate+render+video_qa+metadata+playback_check+clips+package_test+schedule"
@@ -236,9 +241,8 @@ class Chain(unittest.TestCase):
         self.db_setup()
         sheet = mock.Mock(return_value=SHEET)
         for p in (mock.patch.object(llm, "complete", FakeWriter()), mock.patch.object(production, "fact_sheet", sheet),
-                  mock.patch.object(render, "stock_clip", self.stock), mock.patch.object(render, "draws_with_blender", lambda c, pid: False),
                   mock.patch.object(render, "notify_review"), mock.patch.object(clips, "WORK", self.tmp / "work"),
-                  mock.patch.dict(handlers.REGISTRY, {"tts": self.speak})):
+                  mock.patch.dict(handlers.REGISTRY, {"tts": self.speak, "render": self.draw})):
             p.start()
             self.addCleanup(p.stop)
         with self.db() as c:

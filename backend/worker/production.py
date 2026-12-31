@@ -54,40 +54,6 @@ def style_for(c, pid):
                      "JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
 
 
-# Blender videos allowed in flight at once while Mac is online (higher throughput when Mac connector is on).
-MAC_BLENDER_BACKLOG = int(os.environ.get("MAC_BLENDER_BACKLOG", "6"))
-
-
-# SQL on productions p: a Short of a two-voice channel (Ask Agy) while videos are drawn in Blender.
-TALK = ("(p.source='auto' AND p.format<>'long-16x9' AND EXISTS (SELECT 1 FROM channels tc, settings ts WHERE tc.id=p.channel_id "
-        "AND (tc.strategy->>'dialogue')::boolean AND ts.key='render' AND ts.value->>'visuals'='blender'))")
-
-
-def draws_with_blender(c, pid):
-    """Blender or stock for this production. Decided once, when first asked (the assets stage), then kept.
-    Blender while render.visuals is 'blender', the production has a style, the Mac renderer is on and was heard
-    from in the last 5 minutes, and fewer than MAC_BLENDER_BACKLOG Blender videos are waiting for it
-    (channels with lock_style=true like CH06 Ask Agy get extra priority headroom).
-    A two-voice conversation is always Blender: its characters only exist there, so it waits for the Mac instead."""
-    kept, talk = c.execute("SELECT p.visuals, " + TALK + " FROM productions p WHERE p.id=%s", (pid,)).fetchone()
-    if kept:
-        return kept == "blender"
-    if talk:
-        c.execute("UPDATE productions SET visuals='blender' WHERE id=%s", (pid,))
-        return True
-    host = os.environ.get("WORKER_HOST", socket.gethostname())
-    blender = c.execute(
-        "SELECT s.value->>'visuals' = 'blender' AND coalesce(p.style, ch.strategy->>'style') IS NOT NULL "
-        "AND coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_render'), 'true') = 'true' "
-        "AND EXISTS (SELECT 1 FROM workers w WHERE w.host<>%s AND 'render' = ANY(string_to_array(w.kind, '+')) AND w.heartbeat_at > now() - interval '5 minutes') "
-        "AND (SELECT count(*) FROM productions q WHERE q.visuals='blender' AND q.status IN ('assets','animating','rendering')) < "
-        "    (%s + CASE WHEN coalesce((ch.strategy->>'lock_style')::boolean, false) THEN 3 ELSE 0 END) "
-        "FROM settings s, productions p JOIN channels ch ON ch.id=p.channel_id WHERE s.key='render' AND p.id=%s",
-        (host, MAC_BLENDER_BACKLOG, pid)).fetchone()[0] is True
-    c.execute("UPDATE productions SET visuals=%s WHERE id=%s", ("blender" if blender else "stock", pid))
-    return blender
-
-
 def set_status(c, pid, status, detail=None):
     c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (status, pid))
     c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('pipeline','production',%s,%s,%s)",
@@ -566,7 +532,6 @@ def script(payload):
                 last = attempts[-1]
                 return accept(last["script"], last["checks"], attempts, parts=last["parts"], claims=last["claims"])
             c.commit()
-            revising = attempts[-1]["model"] != local_model(c)  # subscriptions ran out: the local model gets the plain format
         used_angles = {r[0] for r in c.execute("SELECT a.meta->>'angle' FROM artifacts a JOIN productions p ON p.id=a.production_id "
                                               "WHERE a.kind='script' AND p.channel_id=%s ORDER BY a.created_at DESC LIMIT 2", (ch,))}
         angle = random.choice([a for a in ANGLES if a not in used_angles])
@@ -617,7 +582,6 @@ def script(payload):
                 system += f" Your voice: {persona['style']}."
             raw_text, usage = llm.complete(c, "writer", [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                                            max_tokens=550 if dialogue_mode else 450, production_id=pid, task="script",
-                                           prefer_cli=dialogue_mode or None,  # two-voice scripts have no structured format, so this is their only writer
                                            temperature=persona.get("temperature") if persona else None)
             turns = []
             if dialogue_mode:
@@ -718,9 +682,7 @@ def storyboard(payload):
             entry = {
                 "scene": i, "narration": text,
                 "est_duration_s": round(len(text.split()) / 2.6, 1),          # replaced by real TTS timing at render
-                "visual": f"Stock footage of: {', '.join(keywords)}",
                 "asset_query": " ".join(keywords[:2]),
-                "asset_type": "stock_footage",
                 "animation": "slow push-in" if i % 2 else "slow pan",
                 "on_screen_text": " ".join(text.split()[:6]).rstrip(",.;:") if i == 1 else None,
                 "highlight_words": keywords[:2],
@@ -733,24 +695,6 @@ def storyboard(payload):
                 entry["speaker"] = spk
                 entry["speaker_name"] = spk_name or ("Host" if spk == "A" else "Agy")
             board.append(entry)
-        # Owner feedback: visuals must match each scene's context. Ask the local LLM for a concrete, filmable
-        # stock-footage search per scene; keep the keyword query as a fallback.
-        try:
-            found = {}
-            for at in range(0, len(board), 30):  # an episode has too many scenes for one reply
-                listing = "\n".join(f"{b['scene']}. {b['narration']}" for b in board[at:at + 30])
-                text, _ = llm.complete(c, "writer", [
-                    {"role": "system", "content": "You pick stock footage for educational videos."},
-                    {"role": "user", "content": f"Topic: {meta.get('text', '')[:80]}\n\nScenes:\n{listing}\n\nFor each scene, give a 2 to 4 word stock-video "
-                     "search phrase for something concrete and visible that matches what is being said (objects, places, actions; no names of people, "
-                     "no abstract ideas). One line per scene, same order, format: <number>. <phrase>"}],
-                    max_tokens=400, production_id=pid, task="visual_queries", temperature=0.3)
-                found.update((int(m.group(1)), m.group(2).strip().strip('"')) for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", text, re.M))
-            for b in board:
-                if found.get(b["scene"]):
-                    b["asset_query"], b["keyword_query"] = found[b["scene"]][:60], b["asset_query"]
-        except Exception as e:
-            board[0]["visual_query_error"] = str(e)[:200]
         save_artifact(c, pid, "storyboard", "storyboard/storyboard-v{v}.json", {
             "production_id": pid, "scenes": board, **({"chapters": [{k: ch.get(k) for k in ("title", "question", "model")} for ch in chapters]} if chapters else {})})
         set_status(c, pid, "tts", {"scenes": len(board)})

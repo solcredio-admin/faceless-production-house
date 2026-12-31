@@ -356,7 +356,7 @@ LLM_STYLE_SCHEMA = {
         "name": {"type": "string"},
         "tempo": {"enum": ["slow", "medium", "fast"]},
         "words_per_minute": {"type": "integer", "minimum": 110, "maximum": 210},
-        "look": {"enum": ["3d", "dialogue", "flat", "blocks", "marker"]},
+        "look": {"enum": ["3d", "dialogue", "flat", "blocks", "marker", "clay"]},
         "transitions": {"type": "array", "minItems": 1, "items": {"enum": ["cut", "crossfade", "wipe", "slide", "zoom", "draw-on"]}},
         "camera_moves": {"type": "array", "minItems": 1, "items": {"enum": ["static", "push-in", "pull-out", "pan-left", "pan-right", "orbit"]}},
         "text_animations": {"type": "array", "minItems": 1, "items": {"type": "string"}},
@@ -393,7 +393,9 @@ def draft_style(style_id, a, video_md_text, llm_fn=None):
         }
         style_registry.validate(candidate, json.loads((style_registry.STYLES / "schema.json").read_text()))
         return candidate, clean(d.get("skill_summary") or "")[:200]
-    except Exception:
+    except Exception as e:
+        if hasattr(e, "retry_at"):  # llm.BudgetWait: the job waits for the subscriptions
+            raise
         return base, None
 
 

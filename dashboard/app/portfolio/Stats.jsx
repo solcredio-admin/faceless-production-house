@@ -78,7 +78,7 @@ export default async function Stats({ range }) {
         <div>
           <dt>Visuals mix ({range})</dt>
           <dd>{visTotal > 0 ? `${Math.round((100 * blenderCount) / visTotal)}% 3D` : "–"}</dd>
-          <span className="kpi-sub">{blenderCount} Blender (Mac) · {stockCount} Stock (VM)</span>
+          <span className="kpi-sub">{blenderCount} Blender · {stockCount} Stock</span>
         </div>
       </dl>
 

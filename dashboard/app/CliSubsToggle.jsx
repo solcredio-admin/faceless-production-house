@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 
-// Global kill switch: when off, neither emeruth nor Mac invokes Claude or Agy CLI subscriptions.
+// Global kill switch: production runs on the Agy subscription first, then Claude. Off pauses it; no local model takes over.
 export default function CliSubsToggle() {
   const [state, setState] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -10,7 +10,9 @@ export default function CliSubsToggle() {
     try {
       const res = await fetch("/api/cli-subs", { cache: "no-store", ...options });
       if (!res.ok) throw new Error();
-      setState(await res.json());
+      const next = await res.json();
+      setState(next);
+      window.dispatchEvent(new CustomEvent("cli-subs", { detail: !!next.enabled }));   // the usage panel shows the pause at once
       setFailed(false);
     } catch {
       setFailed(true);
@@ -30,12 +32,12 @@ export default function CliSubsToggle() {
       role="switch"
       aria-checked={!!state?.enabled}
       disabled={!state}
-      aria-label={`Claude and Agy CLI subscriptions: ${note}`}
-      className="mac-toggle"
+      aria-label={`Agy and Claude subscriptions: ${note}`}
+      className="subs-toggle"
       title={
         state?.enabled
-          ? "Claude & Agy CLI subscriptions are ON (round-robin). Click to kill all subscription usage."
-          : "Kill switch ACTIVE: Claude & Agy CLI usage is stopped on emeruth and Mac. Videos continue using local LLM."
+          ? "Subscriptions are on: Agy first, then Claude. Turn off to pause production."
+          : "Subscriptions are off, so production is paused. Turn on to continue."
       }
       onClick={() =>
         state &&
@@ -47,7 +49,7 @@ export default function CliSubsToggle() {
       }
     >
       <span className="dot" aria-hidden="true" />
-      CLI Subs: {note}
+      Subs: {note}
     </button>
   );
 }

@@ -13,7 +13,9 @@ WIDTH, HEIGHT, FPS = 1080, 1920, 30
 # An episode is 16:9: text sits in the upper third, so the picture and the captions stay clear.
 WIDE_LAYOUT = {"hook_y": 300, "hook_px": 150, "hook_max_px": 420, "counter_y": 330, "counter_px": 260, "callout_y": 250, "max_line_px": 1500}
 # The Host and Agy: titles and numbers stay above the hologram and off their faces.
-TALK_LAYOUT = {"hook_y": 420, "counter_y": 400, "callout_y": 340}
+TALK_LAYOUT = {"hook_y": 420, "hook_max_px": 520, "counter_y": 400, "callout_y": 340}
+# One presenter (every other look): words stay in the top band, above the face in each shot of worker/mac/motion/casts.py.
+CAST_LAYOUT = {"hook_y": 380, "hook_px": 170, "hook_max_px": 480, "counter_y": 370, "counter_px": 300, "callout_y": 330}
 DASHES = re.compile("[—–]")
 
 
@@ -72,7 +74,7 @@ def build_plan(style_id, board, words, audio_s):
             speech_spans.append([s, e])
     wide = bool(board.get("chapters"))
     plan = {"version": 1, "style": style_id, "look": style.get("look", "3d"), "width": HEIGHT if wide else WIDTH, "height": WIDTH if wide else HEIGHT, "fps": FPS,
-            **({"layout": WIDE_LAYOUT} if wide else {"layout": TALK_LAYOUT} if style.get("look") == "dialogue" else {}),
+            "layout": WIDE_LAYOUT if wide else TALK_LAYOUT if style.get("look") == "dialogue" else CAST_LAYOUT,
             "duration_s": round(audio_s, 3), "engine": style["render_engine"], "palette": style["palette"],
             "fonts": style["fonts"], "block_highlight": "block-highlight" in style["text_animations"],
             "speech_spans": speech_spans,

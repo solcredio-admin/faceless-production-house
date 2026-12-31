@@ -1,0 +1,165 @@
+"""The subscriptions are the only writers: what llm.py does when they are used up, and the numbers behind /usage.
+The bridge is the real one (scripts/cli_bridge.py) on a local port with a stand-in for the CLIs. The database part needs postgresql@17."""
+import http.server, os, shutil, socket, subprocess, sys, tempfile, threading, unittest, urllib.error
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("DATABASE_URL", "postgresql://localhost/fphouse")
+os.environ.setdefault("WORKER_TOKEN", "test-token")
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "scripts")]
+
+import app, budget, cli_bridge, llm, packaging, style_from_reference
+
+PG_BIN = Path(os.environ.get("PG_BIN", "/opt/homebrew/opt/postgresql@17/bin"))
+REPO = Path(__file__).resolve().parents[2]
+ASK = [{"role": "user", "content": "hi"}]
+LANES = {"checked_at": "2026-12-31T00:00:00+00:00", "open": True, "retry_at": None, "lanes": []}
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Settings:
+    """Stands in for the database; the local model is still in settings.llm, to prove that nobody calls it."""
+    def __init__(self, subs="true"):
+        self.subs, self.logged = subs, []
+
+    def execute(self, sql, params=()):
+        if "INSERT INTO ai_usage" in sql:
+            self.logged.append(params)
+        row = (self.subs,) if "cli_subs" in sql else ({"base_url": "http://llm:8080/v1", "model": "qwen3-4b"},)
+        return mock.Mock(fetchone=lambda: row)
+
+    def commit(self):
+        pass
+
+
+class Bridge(unittest.TestCase):
+    def setUp(self):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cli_bridge.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.cli = mock.Mock(return_value=("ok", {"provider": "agy-cli", "model": "gemini", "input_tokens": 7, "output_tokens": 3}))
+        for p in (mock.patch.dict(os.environ, {"CLI_BRIDGE_URL": f"http://127.0.0.1:{server.server_port}", "CLI_BRIDGE_TOKEN": "t"}),
+                  mock.patch.object(cli_bridge.claude_cli, "complete", self.cli), mock.patch.object(cli_bridge.claude_cli, "usage", lambda: LANES),
+                  mock.patch.object(llm, "_openai", side_effect=AssertionError("the local model was asked"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def assert_waits(self, minutes, conn=None):
+        with self.assertRaises(llm.BudgetWait) as e:
+            llm.complete(conn or Settings(), "writer", ASK, task="script")
+        self.assertAlmostEqual((e.exception.retry_at - datetime.now(timezone.utc)).total_seconds(), minutes * 60, delta=5)
+
+    def test_every_task_goes_through_the_bridge_and_is_logged(self):
+        c = Settings()
+        for task, tier in (("titles", "light"), ("hooks", "light"), ("visual_queries", "light"), ("style_draft", "light"), ("script", "full"),
+                           ("quality_review", "full"), ("packaging", "full"), ("scene_design", "full"), (None, "full")):
+            text, used = llm.complete(c, "writer", ASK, task=task)
+            self.assertEqual((text, used["provider"], self.cli.call_args.kwargs["tier"]), ("ok", "agy-cli", tier), task)
+        self.assertEqual(len(c.logged), 9)
+        self.assertEqual(c.logged[0][1:6], ("agy-cli", "gemini", "titles", 7, 3))
+
+    def test_used_up_waits_until_the_bridge_says(self):
+        self.cli.side_effect = cli_bridge.claude_cli.BudgetExhausted((datetime.now() + timedelta(hours=3)).timestamp())
+        self.assert_waits(180)
+
+    def test_a_broken_missing_or_switched_off_bridge_waits_ten_minutes(self):
+        self.cli.side_effect = RuntimeError("both CLIs crashed")
+        self.assert_waits(10)
+        self.cli.reset_mock()
+        self.assert_waits(10, Settings(subs="false"))
+        self.cli.assert_not_called()
+        with mock.patch.dict(os.environ, {"CLI_BRIDGE_URL": f"http://127.0.0.1:{free_port()}"}):
+            self.assert_waits(10)
+
+    def test_callers_let_it_through(self):
+        self.cli.side_effect = cli_bridge.claude_cli.BudgetExhausted(2e9)
+        with mock.patch.object(packaging, "pick_three", return_value=list(packaging.ARCHETYPES)[:3]), \
+             mock.patch.object(packaging, "archetype_stats"), self.assertRaises(llm.BudgetWait):
+            packaging.packages(Settings(), "P-1", "CH01", "A script.")
+        with mock.patch.object(style_from_reference, "style_json", return_value={}), self.assertRaises(llm.BudgetWait):
+            style_from_reference.draft_style("ref", {}, "", llm_fn=lambda *_: llm.complete(Settings(), "writer", ASK, task="style_draft"))
+
+    def test_usage_needs_the_token(self):
+        self.assertEqual(budget.bridge(), {"bridge": LANES})
+        with mock.patch.object(cli_bridge, "_token", lambda: "other"), self.assertRaises(urllib.error.HTTPError):
+            llm.bridge_call("/usage")
+        with mock.patch.dict(os.environ, {"CLI_BRIDGE_URL": f"http://127.0.0.1:{free_port()}"}):
+            self.assertIsNone(budget.bridge()["bridge"])
+            self.assertTrue(budget.bridge()["error"])
+
+
+class WithoutBridge(unittest.TestCase):
+    def test_a_direct_provider_still_works(self):
+        with mock.patch.dict(os.environ, {"CLI_BRIDGE_URL": ""}), mock.patch.object(llm, "_openai", return_value=("ok", 1, 1, "http://x/v1")):
+            self.assertEqual(llm.complete(Settings(), "writer", ASK)[0], "ok")
+
+
+@unittest.skipUnless((PG_BIN / "initdb").is_file(), "needs postgresql@17")
+class Numbers(unittest.TestCase):
+    def setUp(self):
+        tmp = Path(tempfile.mkdtemp(prefix="fph-budget-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        port, env = free_port(), {**os.environ, "LC_ALL": "en_US.UTF-8"}
+        subprocess.run([PG_BIN / "initdb", "-D", tmp / "pg", "-U", "fph", "--auth=trust", "-E", "UTF8"], env=env, check=True, capture_output=True)
+        subprocess.run([PG_BIN / "pg_ctl", "-D", tmp / "pg", "-l", tmp / "pg.log", "-w", "-o", f"-p {port} -h 127.0.0.1 -k ''", "start"],
+                       env=env, check=True, capture_output=True)
+        self.addCleanup(subprocess.run, [PG_BIN / "pg_ctl", "-D", tmp / "pg", "-m", "immediate", "stop"], capture_output=True)
+        self.pool = app.ConnectionPool(f"postgresql://fph@127.0.0.1:{port}/postgres", min_size=1, max_size=2, open=True)
+        self.addCleanup(self.pool.close)
+        with mock.patch.object(app, "pool", self.pool), mock.patch.object(app, "MIGRATIONS", REPO / "database/migrations"):
+            app.migrate()
+
+    def test_sums_pause_and_migration(self):
+        with self.pool.connection() as c:
+            read = lambda: c.execute("SELECT value FROM settings WHERE key='llm'").fetchone()[0]
+            roles = read()
+            self.assertEqual((roles["writer"]["provider"], roles["writer"]["timeout_s"], roles["claude"]["provider"]), ("cli_bridge", 600, "anthropic"))
+            self.assertNotIn("http://llm", str(roles))
+            c.execute((REPO / "database/migrations/0042_cli_only.sql").read_text())   # again: nothing changes
+            self.assertEqual(read(), roles)
+
+            self.assertEqual(budget.tokens(c), {"tokens": {"last_5h": [], "today": [], "last_7d": []}, "daily": [], "by_task": [], "per_video": None})
+            for i, status in enumerate(("published", "scheduled", "scripting")):
+                tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH01', %s, %s) RETURNING id", (status, status)).fetchone()[0]
+                c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status) "
+                          "VALUES (%s, 'CH01', %s, 'short', 'explainer', '/tmp/p', %s)", (f"P-{i}", tid, status))
+            add = lambda pid, provider, task, tokens, ago: c.execute(
+                "INSERT INTO ai_usage (production_id, provider, model, task, input_tokens, output_tokens, at) VALUES (%s,%s,'m',%s,%s,10,now() - %s::interval)",
+                (pid, provider, task, tokens, ago))
+            add("P-0", "agy-cli", "script", 90, "1 minute")
+            add("P-0", "agy-cli", "titles", 190, "2 days")
+            add("P-1", "http://llm:8080/v1", "script", 90, "2 days")
+            add("P-2", "agy-cli", "script", 9990, "8 days")
+            got = budget.tokens(c)
+            self.assertEqual(got["tokens"]["last_5h"], [{"provider": "agy-cli", "calls": 1, "input_tokens": 90, "output_tokens": 10}])
+            self.assertEqual([(r["provider"], r["calls"]) for r in got["tokens"]["last_7d"]], [("agy-cli", 2), ("local", 1)])
+            self.assertEqual([(r["provider"], r["tokens"]) for r in got["daily"]], [("agy-cli", 200), ("local", 100), ("agy-cli", 100)])
+            self.assertEqual(got["by_task"], [{"task": "script", "tokens": 200, "calls": 2}, {"task": "titles", "tokens": 200, "calls": 1}])
+            self.assertEqual(got["per_video"], 200)
+
+            self.assertIsNone(budget.paused_until(c))
+            later = datetime.now(timezone.utc) + timedelta(hours=1)
+            budget.pause(c, later, "5h limit")
+            self.assertEqual(budget.paused_until(c), later)
+            budget.pause(c, later - timedelta(hours=2), "5h limit")
+            self.assertIsNone(budget.paused_until(c))
+
+        api = app.FastAPI()
+        api.include_router(budget.router(self.pool, app.auth))
+        from fastapi.testclient import TestClient
+        client = TestClient(api)
+        self.assertIn(client.get("/usage").status_code, (401, 403))
+        with mock.patch.object(budget, "bridge", lambda: {"bridge": LANES}):
+            body = client.get("/usage", headers={"Authorization": f"Bearer {app.TOKEN}"}).json()
+        self.assertEqual(sorted(body), ["bridge", "by_task", "daily", "per_video", "render", "tokens"])
+
+
+if __name__ == "__main__":
+    unittest.main()

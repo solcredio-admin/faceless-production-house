@@ -6,7 +6,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from PIL import Image
+
 import render_motion
+import text_layer
 from benchmark import sample_plan
 from motion_plan import validate
 from timeline import state
@@ -57,6 +60,47 @@ class Guards(unittest.TestCase):
             (Path(tmp) / "Anton-Regular.ttf").write_bytes(b"swapped")
             with mock.patch.dict(os.environ, {"FPHOUSE_FONTS_DIR": tmp}), self.assertRaisesRegex(RuntimeError, "checksum"):
                 render_motion.font_files(["Anton"])
+
+
+class Backdrop(unittest.TestCase):
+    def test_drawn_on_twos_and_an_interrupted_render_continues(self):
+        plan, asked = {**sample_plan(), "duration_s": 0.3}, []
+
+        def blender(stop_after=99):
+            def run(cmd, **_):
+                job = json.loads(Path(cmd[-1]).read_text())
+                asked.append(job["frames"])
+                for n in job["frames"][:stop_after]:
+                    (Path(job["frames_dir"]) / f"{n:05d}.jpg").write_text(str(n))
+                return mock.Mock(returncode=0 if stop_after == 99 else 1)
+            return mock.patch.object(render_motion.subprocess, "run", run)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(render_motion, "blender_path", return_value="blender"):
+            out = Path(tmp) / "backdrop"
+            with blender(stop_after=2), self.assertRaisesRegex(RuntimeError, "2/5 frames"):
+                render_motion.render_backdrop(plan, out)
+            with blender():
+                render_motion.render_backdrop(plan, out)
+                self.assertEqual([p.read_text() for p in sorted(out.glob("*.jpg"))], list("113355779"))
+                render_motion.render_backdrop(plan, out)                               # nothing left to draw
+                self.assertEqual(asked, [[1, 3, 5, 7, 9], [5, 7, 9]])
+                render_motion.render_backdrop({**plan, "look": "clay"}, out)           # another design starts again
+                self.assertEqual(asked[-1], [1, 3, 5, 7, 9])
+                render_motion.render_backdrop(plan, Path(tmp) / "stills", only=[4, 2])
+                self.assertEqual(asked[-1], [2, 4])
+
+
+class TextLayer(unittest.TestCase):
+    def test_text_stays_inside_the_frame_and_repeats_are_not_drawn_again(self):
+        plan = sample_plan()
+        with tempfile.TemporaryDirectory() as tmp:
+            done = text_layer.render_frames(plan, render_motion.font_files(plan["fonts"].values()), Path(tmp))
+            self.assertEqual(done["rendered"] + done["reused"], round(plan["duration_s"] * plan["fps"]))
+            self.assertGreater(done["reused"], 0)
+            for t in (plan["text"][0]["end"] - 0.1, plan["counters"][0]["start"] + 1):
+                frame = Image.open(Path(tmp) / f"{round(t * plan['fps']) + 1:05d}.png")
+                x0, y0, x1, y1 = frame.getchannel("A").getbbox()
+                self.assertTrue(0 < x0 < x1 < plan["width"] and 0 < y0 < y1 < plan["height"], (t, x0, y0, x1, y1))
 
 
 if __name__ == "__main__":

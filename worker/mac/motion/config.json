@@ -1,6 +1,5 @@
 {
   "blender_version": "5.3.1",
   "blender": "/Applications/Blender.app/Contents/MacOS/Blender",
-  "samples": {"eevee": 16, "cycles": 32},
-  "backdrop": {"samples": 4, "scale": 67}
+  "backdrop": {"samples": 6, "scale": 67, "timeout_s": 14400}
 }

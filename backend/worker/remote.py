@@ -1,19 +1,19 @@
-"""Render jobs executed by a remote worker (the Mac, worker/mac). The VM stays the only database client:
-claim -> inputs + files -> heartbeat -> upload the MP4 (or fail). Same jobs table, reaper and self-heal as local runners.
+"""Render jobs executed by the renderer service (worker/mac, on emeruth). This API stays the only database client:
+claim -> inputs + files -> heartbeat -> upload the MP4 (or fail, or hand the job back unharmed). Same jobs table, reaper and self-heal as local runners.
 """
 import hashlib, json
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 import curated_stages
 import render
 import sound
 import style_registry
 from motion_plan import build_plan
-from production import draws_with_blender, latest, save_artifact, set_status, style_for
+from production import latest, save_artifact, set_status, style_for
 
 MAX_UPLOAD = 800 * 1024 * 1024   # 10 min of 1080p at the 8 Mbit/s cap
 
@@ -28,10 +28,23 @@ class Worker(BaseModel):
 class Storyboard(BaseModel):
     worker: str = Field(min_length=1, max_length=100)
     reply: str = Field(max_length=200_000)
-    model: str = Field("claude-code-cli", max_length=100)
+
+
+class Usage(BaseModel):
+    worker: str = Field(min_length=1, max_length=100)
+    task: str = Field(max_length=50)
+    provider: str = Field(max_length=100)
+    model: str = Field(max_length=100)
     input_tokens: int = Field(0, ge=0)
     output_tokens: int = Field(0, ge=0)
     seconds: float = Field(0, ge=0)
+
+
+class Release(BaseModel):
+    worker: str = Field(min_length=1, max_length=100)
+    retry_at: AwareDatetime | None = None
+    why: str = Field("", max_length=1000)
+    broken: bool = False
 
 
 def file_ref(c, pid, kind):
@@ -46,13 +59,6 @@ def render_inputs(c, pid):
     board = json.loads(latest(c, pid, "storyboard")[0].read_text())
     words = json.loads(latest(c, pid, "words")[0].read_text())
     audio_s = float(latest(c, pid, "narration")[1]["duration_s"])
-    blender = draws_with_blender(c, pid)
-    footage = []
-    for scene in [] if blender else board["scenes"]:
-        ref = file_ref(c, pid, f"scene{scene['scene']:02d}_video")
-        if not ref:
-            raise RuntimeError(f"scene {scene['scene']} has no selected stock footage")
-        footage.append({"scene": scene["scene"], **ref})
     style_id = style_for(c, pid)
     plan = build_plan(style_id, board, words, audio_s)
     accents = [x["start"] for x in plan["counters"]] + [x["start"] for x in plan["callouts"]]
@@ -69,16 +75,15 @@ def render_inputs(c, pid):
             if not ref:
                 raise RuntimeError(f"SFX cue names {cue['kind']!r}, which has no file")
             cues.append({"at_s": cue["at_s"], "gain_db": cue.get("gain_db", 0), "file": ref})
-    if blender:
-        plan["topic"] = c.execute("SELECT t.title FROM productions p JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()[0]
-        if strategy.get("partner_name"):
-            plan["partner_name"] = strategy["partner_name"]
-    return {"production_id": pid, "style_id": style_id, "visuals": "blender" if blender else "stock", "render": cfg, "brand": strategy["brand"], "storyboard": board,
-            "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"), "footage": footage,
+    plan["topic"] = c.execute("SELECT t.title FROM productions p JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()[0]
+    if strategy.get("partner_name"):
+        plan["partner_name"] = strategy["partner_name"]
+    return {"production_id": pid, "style_id": style_id, "render": cfg, "brand": strategy["brand"], "storyboard": board,
+            "words": words, "audio_s": audio_s, "narration": file_ref(c, pid, "narration"),
             "music": file_ref(c, pid, "music") if cfg.get("music", True) else None, "sfx": cues, "motion_plan": plan}
 
 
-def router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on=lambda c: True):
+def router(pool, auth, claim, finish, set_worker, postpone, cli_subs_on=lambda c: True):
     api = APIRouter(prefix="/remote", dependencies=[Depends(auth)])
 
     def owned(c, job_id, worker):
@@ -91,30 +96,27 @@ def router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on=lambd
 
     @api.post("/claim")
     def claim_job(w: Worker):
-        with pool.connection() as c:
-            on = mac_renders(c)
-            subs = cli_subs_on(c)
-        if not on or not subs:
-            return {"job": None, "off": True, "cli_subs": subs}  # switched off in the dashboard: nothing, and not listed as a worker
         kinds = [k for k in w.kinds if k in ("render", "curated_storyboard")]
         if not kinds:
             raise HTTPException(422, "no kind this API hands out")
-        job = claim(w.worker, "+".join(kinds), w.host)
-        return {"job": job, "cli_subs": subs}
+        with pool.connection() as c:
+            if not cli_subs_on(c):  # switched off in the dashboard: production is paused
+                set_worker(c, w.worker, "+".join(kinds), "idle", host=w.host)
+                return {"job": None}
+        return {"job": claim(w.worker, "+".join(kinds), w.host)}
 
     @api.get("/jobs/{job_id}/inputs")
     def inputs(job_id: int, worker: str):
         with pool.connection() as c:
             job = owned(c, job_id, worker)
             pid = job["payload"]["production_id"]
-            subs = cli_subs_on(c)
             try:
                 if job["kind"] == "curated_storyboard":
                     previous = c.execute("SELECT error FROM jobs WHERE id=%s", (job_id,)).fetchone()[0]
-                    return {**curated_stages.storyboard_request(c, pid, previous), "cli_subs": subs}
+                    return curated_stages.storyboard_request(c, pid, previous)
                 if c.execute("SELECT source FROM productions WHERE id=%s", (pid,)).fetchone()[0] == "video":
-                    return {**curated_stages.render_inputs(c, pid), "cli_subs": subs}
-                return {**render_inputs(c, pid), "cli_subs": subs}
+                    return curated_stages.render_inputs(c, pid)
+                return render_inputs(c, pid)
             except (RuntimeError, ValueError, KeyError) as e:
                 raise HTTPException(422, f"{type(e).__name__}: {e}")
 
@@ -142,6 +144,26 @@ def router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on=lambd
         finish(job, False, error=w.error or "remote render failed", worker=w.worker)
         return {"ok": True}
 
+    @api.post("/jobs/{job_id}/release")
+    def release(job_id: int, r: Release):
+        """The renderer hands a job back unharmed: it is being restarted, or the subscriptions are used up until retry_at."""
+        with pool.connection() as c:
+            job = owned(c, job_id, r.worker)
+        if r.retry_at:
+            postpone(job, r.retry_at, r.why, r.broken, worker=r.worker)
+        else:
+            with pool.connection() as c:
+                c.execute("UPDATE jobs SET status='queued', worker=NULL, attempts=greatest(attempts-1, 0), run_after=now() WHERE id=%s", (job_id,))
+        return {"ok": True}
+
+    @api.post("/jobs/{job_id}/usage")
+    def usage(job_id: int, u: Usage):
+        with pool.connection() as c:
+            pid = owned(c, job_id, u.worker)["payload"]["production_id"]
+            c.execute("INSERT INTO ai_usage (production_id, provider, model, task, input_tokens, output_tokens, seconds, cost_usd) "
+                      "VALUES (%s,%s,%s,%s,%s,%s,%s,0)", (pid, u.provider, u.model, u.task, u.input_tokens, u.output_tokens, round(u.seconds, 2)))
+        return {"ok": True}
+
     @api.post("/jobs/{job_id}/storyboard")
     def storyboard(job_id: int, b: Storyboard):
         with pool.connection() as c:
@@ -150,10 +172,6 @@ def router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on=lambd
             status = c.execute("SELECT status FROM productions WHERE id=%s FOR UPDATE", (pid,)).fetchone()[0]
             if job["kind"] != "curated_storyboard" or status != "storyboard":
                 raise HTTPException(409, f"production is {status}, not waiting for a storyboard")
-            c.execute("INSERT INTO ai_usage (production_id, provider, model, task, input_tokens, output_tokens, seconds, cost_usd) "
-                      "VALUES (%s,'claude-code-cli',%s,'curated_storyboard',%s,%s,%s,0)",
-                      (pid, b.model, b.input_tokens, b.output_tokens, round(b.seconds, 2)))
-            c.commit()  # the tokens are spent even if this reply is rejected
             try:
                 result = curated_stages.apply_storyboard(c, pid, b.reply)
             except (ValueError, KeyError, TypeError) as e:
@@ -176,6 +194,7 @@ def router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on=lambd
                 raise HTTPException(409, f"production is {status}, not rendering")
             _, version = save_artifact(c, pid, "render", "renders/final-v{v}.mp4", data,
                                        {"renderer": worker, "encoder": encoder, "nas_path": nas_path})
+            c.execute("UPDATE productions SET visuals='blender' WHERE id=%s", (pid,))   # also when it passed the assets stage before stock footage ended
             set_status(c, pid, "video_qa", {"render_version": version})
         result = {"production_id": pid, "version": version, "sha256": sha256, "mb": round(len(data) / 1e6, 1)}
         finish(job, True, result=result, worker=worker)

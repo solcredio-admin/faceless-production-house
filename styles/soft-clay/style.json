@@ -1,0 +1,47 @@
+{
+  "id": "soft-clay",
+  "name": "Soft clay thinker with a thought cloud",
+  "pacing": {
+    "tempo": "medium",
+    "words_per_minute": 155
+  },
+  "shot_length_s": {
+    "min": 3,
+    "max": 8
+  },
+  "palette": {
+    "bg": "#2f6ea5",
+    "text": "#ffffff",
+    "accent": "#ffd23f",
+    "secondary": "#ff8a7a"
+  },
+  "fonts": {
+    "display": "Anton",
+    "body": "DejaVu Sans"
+  },
+  "transitions": [
+    "cut",
+    "crossfade"
+  ],
+  "camera_moves": [
+    "orbit",
+    "push-in"
+  ],
+  "text_animations": [
+    "pop-in",
+    "tracked-label"
+  ],
+  "vfx": [
+    "soft-glow"
+  ],
+  "look": "clay",
+  "sfx_pack": "deep-whooshes",
+  "voiceover": {
+    "engine": "kokoro",
+    "voice": "af_heart",
+    "speed": 0.98
+  },
+  "aspect_ratio": "9:16",
+  "render_engine": "eevee",
+  "motion": "motion/scene.py"
+}

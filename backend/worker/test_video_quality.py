@@ -6,7 +6,7 @@ from unittest import mock
 from analytics import hook_retention
 from learning import audience_lines
 from production import TrustedRedirects, about, generation_targets, pick_hook, trusted, with_hook
-from render import encode_shots, run, shot_frames
+from render import run
 from sound import SFX, audio_graph, cue_times, library_sfx, library_track, prepare, synth, synth_bed
 
 CFG = {"banned_phrases": ["did you know"], "short": {"min_words": 110, "max_words": 190, "target_words": 150}}
@@ -37,16 +37,6 @@ class Hook(unittest.TestCase):
     def test_second_source_must_be_about_the_same_subject(self):
         self.assertTrue(about("Apollo 13 | NASA", "Apollo 13"))
         self.assertFalse(about("Apollo 11 Mission Overview", "Apollo 13"))
-
-
-class Shots(unittest.TestCase):
-    def test_long_scene_is_cut_on_words_and_frames_add_up(self):
-        shots = shot_frames(0.0, 7.0, [0.0, 2.2, 4.8, 6.9], 30)
-        self.assertEqual(shots, [66, 78, 66])
-        self.assertEqual(sum(shots), 210)
-
-    def test_short_scene_stays_whole(self):
-        self.assertEqual(shot_frames(1.0, 3.4, [], 30), [72])
 
 
 class Audience(unittest.TestCase):
@@ -98,15 +88,9 @@ class Reuse(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class Ffmpeg(unittest.TestCase):
-    def test_shots_and_sound_render(self):
-        cfg = {"width": 270, "height": 480, "fps": 30}
+    def test_sound_renders(self):
         with TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=2", str(tmp / "clip.mp4")])
-            shots = encode_shots(tmp / "clip.mp4", 2, 0.0, 6.0, [], cfg, tmp / "seg", ["-c:v", "libx264", "-preset", "ultrafast"])
-            frames = [int(run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
-                               "stream=nb_read_frames", "-of", "csv=p=0", str(p)]).stdout.strip()) for p in shots]
-            self.assertEqual(frames, [60, 60, 60])
             voice = synth("sine=f=300:d=3", "volume=0.5", tmp / "voice.wav")
             files = [voice, synth_bed("P-1", 3.0, tmp / "bed.m4a"), synth(*SFX["sfx_hit"][:2], tmp / "hit.wav"),
                      synth(*SFX["sfx_whoosh"][:2], tmp / "whoosh.wav")]

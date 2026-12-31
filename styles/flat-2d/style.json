@@ -1,6 +1,6 @@
 {
   "id": "flat-2d",
-  "name": "Flat 2D cutouts",
+  "name": "Papercraft analyst in a paper city",
   "pacing": {
     "tempo": "medium",
     "words_per_minute": 155
@@ -10,10 +10,10 @@
     "max": 6
   },
   "palette": {
-    "bg": "#9fd3e0",
-    "text": "#17324d",
-    "accent": "#f4a259",
-    "secondary": "#4f7c59"
+    "bg": "#052e16",
+    "text": "#fffaf0",
+    "accent": "#facc15",
+    "secondary": "#ef6f4c"
   },
   "fonts": {
     "display": "Anton",

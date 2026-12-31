@@ -5,7 +5,7 @@ Self-hosted, multi-channel automated edutainment video production studio.
 - **Vision:** Produce quality videos with the right trending formula, fully automated.
 - **Mission:** Create quality content that is not just entertaining, but genuinely educational.
 
-V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Mac Blender + Claude scene design, curated upload studio & cut editor, video-quality overhaul, YouTube/TikTok/Instagram adapters, 3D Worker Town) are built and running on emeruth + Mac. Next: [docs/ROADMAP.md](docs/ROADMAP.md) (V2 Phases 0 and 9–14: Trending Formula Engine, Edutainment Craft, Multimodal Autonomous QA, Automated Long-Form + Shorts Funnel, Multi-Platform Learning, Growth Loops).
+V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Blender + Agy/Claude scene design, curated upload studio & cut editor, video-quality overhaul, YouTube/TikTok/Instagram adapters, 3D Worker Town) are built and running on emeruth + Mac. Next: [docs/ROADMAP.md](docs/ROADMAP.md) (V2 Phases 0 and 9–14: Trending Formula Engine, Edutainment Craft, Multimodal Autonomous QA, Automated Long-Form + Shorts Funnel, Multi-Platform Learning, Growth Loops).
 
 ## Docs
 
@@ -13,7 +13,7 @@ V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Mac Blende
 |---|---|
 | [docs/SYSTEM_ASSESSMENT.md](docs/SYSTEM_ASSESSMENT.md) | 2026-12-17 audit of the built system vs. Vision & Mission (strengths, gaps, immediate wins) |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | V2 roadmap aligned to automated edutainment & trending formulas (Phases 0, 9–14) |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The system as built, hybrid Mac+emeruth pipeline, recovery, retention, capacity |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The system as built, pipeline on emeruth, recovery, retention, capacity |
 | [docs/NICHE_RESEARCH.md](docs/NICHE_RESEARCH.md) | Channel lineup (CH01–CH05), niche scoring, V2 edutainment positioning |
 | [docs/API_INTEGRATIONS.md](docs/API_INTEGRATIONS.md) | YouTube, TikTok, Instagram, Facebook, trend and analytics data sources |
 | [docs/ACCOUNTS.md](docs/ACCOUNTS.md) | Channel handles, `/accounts` OAuth setup, platform audit requirements |
@@ -28,7 +28,7 @@ V1 foundation (Phases 1 to 8) plus the December 2026 studio upgrades (Mac Blende
 | `dashboard/` | Studio web app (Next.js): 3D Worker Town (`/`), Review & Cut Editor (`/review`), Overview & Stats (`/portfolio`), Topics (`/topics`), Styles (`/styles`), Accounts (`/accounts`), Build Progress (`/build`). |
 | `dashboard/data/progress.json` | Source of build progress shown on `/build`. |
 | `backend/worker/` | FastAPI worker API, Postgres job queue, feeder, research, script/QA, long-form episodes (`longform.py`, `clips.py`, `packaging.py`), TTS/subtitles, sound, FFmpeg render, curated stages, review bot, publishing adapters, analytics & bandit. |
-| `worker/mac/` | Mac render worker: Claude-designed Blender 3D scenes (`scene_design.py`), chunked 16:9 chapter rendering (`chapters.py`), 4 visual looks, motion overlays, curated storyboards. |
+| `worker/mac/` | The renderer: Agy- or Claude-designed Blender 3D scenes (`scene_design.py`), chunked 16:9 chapter rendering (`chapters.py`), 4 visual looks, motion overlays, curated storyboards. |
 | `styles/` | Registered visual styles (`blender-3d`, `flat-2d`, `vox-explainer`, `stick-figure`) and schema. |
 | `deploy/compose.yaml` | The compose file used on emeruth (`~/compose/fphouse/`). |
 | `.github/workflows/dashboard-image.yml` | Builds `ghcr.io/solcredio-admin/fphouse-dashboard` on every push to `main` that touches `dashboard/`. |
@@ -63,9 +63,9 @@ cd backend/worker && ../../.venv/bin/python -m unittest test_style_registry
 
 No em or en dashes in any file under `styles/`; the checks enforce it. `render_engine` only affects Blender motion. `sfx_pack` is a name for now: no sound packs exist yet.
 
-## Mac motion & scene renderer
+## Motion and scene renderer
 
-[worker/mac/motion/](worker/mac/motion/) renders both full Blender 3D scenes (designed per scene from the script via `worker/mac/scene_design.py`) and the motion overlay layer (hook words, count-ups, callouts, transitions, camera moves) with headless Blender at 1080x1920 (Shorts) or 1920x1080 (episodes), 30 fps. The Mac render worker (`worker/mac/render_worker.py`) runs this automatically for Blender-assigned productions.
+[worker/mac/motion/](worker/mac/motion/) draws every video (the folder keeps its old name; it runs on emeruth): the 3D scenes with headless Blender (Cycles on the CPU, designed per scene by `worker/mac/scene_design.py`) and the text layer (hook words, count-ups, callouts, transitions) with Pillow (`text_layer.py`), at 1080x1920 (Shorts) or 1920x1080 (episodes), 30 fps. Scenes are drawn "on twos": every second frame is rendered and shown twice.
 
 ```bash
 .venv/bin/python backend/worker/motion_plan.py vox-explainer storyboard.json words.json 58.9 plan.json
@@ -79,32 +79,19 @@ No em or en dashes in any file under `styles/`; the checks enforce it. `render_e
 .venv/bin/python worker/mac/motion/benchmark.py
 ```
 
-- Blender is pinned in `worker/mac/motion/config.json`; any other version is refused. After upgrading Blender, rerun the benchmark and change the pin.
+- Blender is pinned in `worker/mac/motion/config.json` and `worker/mac/Dockerfile`; any other version is refused. `backdrop` in config.json sets samples and size: 6 samples at 67% with the fast denoiser looks the same as full quality and takes 3 to 9 seconds a frame on emeruth.
 - Fonts come only from `fonts/` (or `FPHOUSE_FONTS_DIR`, a folder with the same `fonts.json`). Each entry needs a license file and a checksum.
 - Output: `frames/00001.png` onward, or `motion.mov` (ProRes 4444) with `--mov`, plus `manifest.json` listing every frame.
 
-## Mac render worker
+## Renderer service
 
-[worker/mac/](worker/mac/) renders `render` jobs on the Mac: it claims them from the VM worker API over the tailnet, draws the Blender motion layer, composites with ffmpeg, copies the MP4 to a NAS staging folder, verifies it, and uploads it to the VM, where media QA and the rest of the pipeline continue unchanged.
+The compose service `renderer` runs [worker/mac/render_worker.py](worker/mac/render_worker.py) on emeruth (image `fphouse-renderer`: the worker image plus Blender). It claims `render` and `curated_storyboard` jobs from the worker's `/remote` API, asks Agy or Claude for the scene designs through the CLI bridge, draws, mixes the sound with ffmpeg and uploads the MP4, where media QA and the rest of the pipeline continue. No other machine takes part.
 
-Set up, in this order:
-
-1. Deploy a worker image that has the `/remote` endpoints.
-2. Mount a NAS staging folder on the Mac. Nothing cleans it up yet.
-3. Copy `worker/mac/.env.example` to `worker/mac/.env`, fill it in and `chmod 600` it. The Mac needs ffmpeg, the pinned Blender and `.venv` with the worker's `psycopg`.
-4. Try one poll by hand, then install the launchd agent (it runs under `caffeinate`; log in `~/Library/Logs/fphouse-render.log`):
-
-```bash
-.venv/bin/python worker/mac/render_worker.py --once
-```
-
-```bash
-.venv/bin/python worker/mac/install_agent.py install
-```
-
-5. Use the "Mac" switch in the site header (on by default). Off disconnects the Mac and emeruth does everything itself.
-
-Behaviour: heartbeat every 20 s; no claiming after 2 minutes without an answer from the VM, or while the staging folder is not mounted; a failed job keeps its local folder in `WORK_DIR`. Encoder: `libx264 -crf 18 -preset slow`, or `RENDER_ENCODER=videotoolbox`, both capped at 8 Mbit/s. A channel picks its look with `strategy.style` (default `vox-explainer`). Music and sound effects are prepared by `backend/worker/sound.py` (licensed tracks from `/work/library/music` or a synthesized chord bed fallback, plus synthesized SFX cues) and mixed by both the Mac and VM renderers.
+- A Short takes one to three hours. Its design and finished frames are kept in `/home/don/fphouse-data/render/drawn` for 3 days, so a restart, an update or a new sound mix goes on from there.
+- When the subscriptions are used up, or the "Subs" switch in the site header is off, jobs wait without losing an attempt and go on by themselves.
+- The script is reviewed before drawing (`review_bot.before_drawing`), so weak scripts are rewritten before they cost hours.
+- Encoder: `libx264 -crf 18 -preset slow`, capped at 8 Mbit/s. Music and sound effects are prepared by `backend/worker/sound.py`.
+- The local LLM (`llm`) is not started: `docker compose --profile local-llm up -d llm` brings it back.
 
 The end-to-end test runs a 20 second sample through a throwaway Postgres, the real API, the worker and the VM's media QA (needs `postgresql@17`, uvicorn and Blender; a few minutes):
 
@@ -137,11 +124,10 @@ fact-sheet line behind each claim (stored on the script artifact). It is off by 
 
 ```sql
 UPDATE settings SET value = value || '{"script_revision": true}' WHERE key='content';  -- use the structure
-UPDATE settings SET value = value || '{"script_llm": "claude"}'  WHERE key='content';  -- Claude instead of local
 ```
 
-Claude is paid and needs `ANTHROPIC_API_KEY` in the deploy `.env`; `"script_llm": "writer"` goes back to the local
-model. Compare the two on three test topics with `scripts/compare_scripts.py`; results are in
+Every text comes from the Agy and Claude subscriptions through the bridge (`CLI_BRIDGE_URL`); when they are used up, work
+waits (`llm.BudgetWait`). `"script_llm": "claude"` (paid, `ANTHROPIC_API_KEY`) only counts without a bridge. Compare the two on three test topics with `scripts/compare_scripts.py`; results are in
 `docs/SCRIPT_REVISION_TEST.md`.
 
 ## Edit decisions
@@ -155,7 +141,7 @@ background in the channel's colours. Off by default; needs `ANTHROPIC_API_KEY`:
 UPDATE settings SET value = value || '{"edit_decisions": true}' WHERE key='content';
 ```
 
-Rendered today: scene cuts, footage/Blender scenes, word pops, callouts, count-ups, transitions (Mac renderer), ducked mood-matched or smooth synthesized music beds, and licensed (`sfx/manifest.json` / `SFX_LIBRARY_DIR`) or synthesized SFX (`sfx_hit`, `sfx_whoosh`, `sfx_pop` synced to reveals).
+Rendered today: Blender scenes, word pops, callouts, count-ups, transitions, ducked mood-matched or smooth synthesized music beds, and licensed (`sfx/manifest.json` / `SFX_LIBRARY_DIR`) or synthesized SFX (`sfx_hit`, `sfx_whoosh`, `sfx_pop` synced to reveals).
 
 ## Commands (bin/fph)
 
@@ -171,37 +157,22 @@ Rendered today: scene cuts, footage/Blender scenes, word pops, callouts, count-u
 
 Style trends: `styles/<id>/trends.md`. A monthly Claude scheduled task writes proposals to `docs/trend-proposals/`.
 
-## Styles as bandit arms, and the render fallback
-
-`settings.content.style_arms` (off) lets every registered style compete per channel; Portfolio shows a score per style.
-Only turn it on with the Mac renderer: the VM renderer draws no styles and credits none.
-With the "Mac" switch on, a render waiting `REMOTE_FALLBACK_MIN` (15) minutes with no Mac heard from is rendered
-on the VM. Scheduling, the queue, publishing, analytics, watchdog, backups, NAS housekeeping and the bandit stay on
-the VM and use no Claude. Acceptance tests: `docs/ACCEPTANCE.md`.
-
 ## Blender-only visuals
 
-Ask Agy (CH06) Shorts are always Blender: they wait for the Mac and never fall back to stock. While the Mac is off the channel stops at its
-in-flight limit, so old AI news does not pile up. The CLI writes a beat storyboard for them (`DIALOGUE_SYSTEM` in `worker/mac/scene_design.py`).
-
-`settings.render.visuals` is `"blender"` by default (migration 0031); set it to `"stock"` to go back to Pixabay footage.
-Blender and stock run side by side: the choice is made once per production at the assets stage (`productions.visuals`,
-migration 0032). It is Blender if the Mac switch is on, a Mac renderer was heard from in the last 5 minutes and fewer than
-2 Blender videos are waiting for it; otherwise stock. The server renders the stock ones itself, beside the Mac (curated
-uploads still wait for the Mac); Blender ones stay queued for the Mac, which never renders on emeruth (no Blender there).
-A Blender video replaces stock footage with scenes the Mac draws for every production that has a style. Each style's `look` (style.json) decides how:
+There is no stock footage: Blender draws every video. Each channel has its own presenter, world and style (`worker/mac/motion/casts.py`, `strategy.style`):
 
 | style | look |
 |---|---|
-| blender-3d | lit 3D scenes built from the topic, no characters |
-| dialogue-3d | the Host and Agy talking in an animated night room, the topic as a hologram between them (CH06) |
-| flat-2d | flat cut-outs with outlines |
-| vox-explainer | flat colour with bold bars and a dot grid |
-| stick-figure | marker drawings that draw themselves, with a stick presenter |
+| blender-3d | CH01: a workshop robot in a neon-blue maker lab, the topic on a projector pad |
+| flat-2d | CH02: a papercraft analyst in a green and gold card city, the topic on giant coins |
+| stick-figure | CH03: a glowing stick-figure astronaut on an observatory deck, the topic floating in gyroscope rings |
+| vox-explainer | CH04: an archivist in a candlelit map room, the topic as a model on the table |
+| soft-clay | CH05: a clay thinker with a visible brain, the topic in a thought cloud |
+| dialogue-3d | CH06: the Host and Agy talking in an animated night room, the topic as a hologram between them |
 
-Every picture is designed from the script: before rendering, the Mac worker asks Claude Pro (`claude -p`, automatically failing over to Antigravity `agy -p` with a cooldown window when Claude hits a usage/rate limit, or balancing both via `LLM_CLI_ORDER=roundrobin`) to direct each scene's talking-head speaker/shot/emotion and custom primitive topic props (`worker/mac/scene_design.py`). The reply is clamped data, never code. Character mouths and gestures sync to real spoken word timings (`speech_spans`). A revised Blender video never falls back to stock footage: with the Mac off it stays queued until the Mac is back.
+The presenters and worlds are in `worker/mac/motion/casts.py`. All looks are drawn with Cycles on the CPU, every second frame (15 drawn frames per second); an interrupted render continues with the frames it already has.
 
-    UPDATE settings SET value = value || '{"visuals": "blender"}' WHERE key='render';
+Every picture is designed from the script: before rendering, the renderer asks Antigravity (`agy -p`, first the Gemini quota, then its Claude quota) and then Claude (`claude -p`) when agy's 5-hour limit or this week's share is used up (`LLM_CLI_ORDER`, see `scripts/claude_cli.py`). The reply is clamped data, never code. Mouths and gestures follow the real spoken word timings (`speech_spans`).
 
 ## Overview and V2 roadmap
 

@@ -1,28 +1,59 @@
-"""AI provider abstraction. One function: any OpenAI-compatible endpoint (llama.cpp locally), Claude through
-the Anthropic SDK, or the host-side `claude`/`agy` CLI bridge (`CLI_BRIDGE_URL`) with automatic failover
-to local `llama.cpp` when subscription limits are reached so video production never stalls.
+"""AI provider abstraction. One function: the host-side `agy`/`claude` CLI bridge (`CLI_BRIDGE_URL`) whenever it is
+configured. When the subscriptions are used up or the bridge is away it raises BudgetWait and production waits: nothing of
+lower quality takes over. Without a bridge (tests, development) settings.llm names the provider of a role: any
+OpenAI-compatible endpoint, or Claude through the Anthropic SDK.
 
-The provider for a role ("writer", later "classifier") comes from settings.llm, so swapping models or
-providers is a settings change. Every call is logged to ai_usage with tokens, seconds and cost.
+Every call is logged to ai_usage with tokens, seconds and cost.
 """
-import json, logging, os, time, urllib.error, urllib.request
+import http.client, json, logging, os, time, urllib.error, urllib.request
+from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger("llm")
 
+RETRY_MIN = 10   # minutes to wait when nobody can say when the subscriptions are back
+LIGHT_TASKS = {"titles", "hooks", "visual_queries", "style_draft"}   # menial: the small models do them
 
-def _cli_bridge(messages, schema, timeout_s=600):
-    """Call host-side `scripts/cli_bridge.py` (round-robin claude <-> agy). Raises on limit/error."""
-    url = (os.environ.get("CLI_BRIDGE_URL") or "").strip().rstrip("/")
-    if not url:
-        raise RuntimeError("CLI_BRIDGE_URL is not configured")
+
+class BudgetWait(RuntimeError):
+    """No subscription can answer now. Try the job again at retry_at (aware datetime); it is not a failed attempt.
+    broken: the CLIs were asked and failed, which may be this very prompt's fault, so such waits are counted (app.postpone)."""
+    def __init__(self, why, retry_at=None, broken=False):
+        self.broken = broken
+        self.retry_at = retry_at or datetime.now(timezone.utc) + timedelta(minutes=RETRY_MIN)
+        super().__init__(f"{why}; waiting until {self.retry_at.isoformat(timespec='seconds')}")
+
+
+def bridge_url():
+    return (os.environ.get("CLI_BRIDGE_URL") or "").strip().rstrip("/")
+
+
+def bridge_call(path, body=None, timeout_s=30):
+    """JSON reply of `scripts/cli_bridge.py`; a body makes it a POST."""
     headers = {"Content-Type": "application/json"}
     token = os.environ.get("CLI_BRIDGE_TOKEN") or os.environ.get("WORKER_TOKEN") or ""
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    body = {"messages": messages, "schema": schema, "timeout": int(timeout_s)}
-    req = urllib.request.Request(f"{url}/complete", json.dumps(body).encode(), headers)
-    with urllib.request.urlopen(req, timeout=int(timeout_s) + 15) as r:
-        d = json.loads(r.read())
+    req = urllib.request.Request(bridge_url() + path, json.dumps(body).encode() if body is not None else None, headers)
+    with urllib.request.urlopen(req, timeout=timeout_s) as r:
+        return json.loads(r.read())
+
+
+def ask(messages, schema=None, tier="full", timeout_s=600):
+    """The bridge itself, for callers without a database (the renderer). -> (text, tokens in, tokens out, provider, model)"""
+    try:
+        d = bridge_call("/complete", {"messages": messages, "schema": schema, "tier": tier, "timeout": int(timeout_s)}, int(timeout_s) + 15)
+    except urllib.error.HTTPError as e:
+        if e.code == 400:
+            raise   # our request is wrong: waiting does not help
+        if e.code == 429:
+            try:
+                retry_at = datetime.fromisoformat(json.loads(e.read())["retry_at"])
+            except (OSError, ValueError, KeyError, TypeError):
+                retry_at = None
+            raise BudgetWait("subscription limits are used up", retry_at) from e
+        raise BudgetWait(f"the CLI bridge answered {e.code}: {e.read()[:300].decode(errors='replace')}", broken=e.code == 503) from e
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise BudgetWait(f"the CLI bridge is not reachable ({str(e)[:150]})") from e
     u = d.get("usage") or {}
     return (
         d["text"],
@@ -31,7 +62,6 @@ def _cli_bridge(messages, schema, timeout_s=600):
         str(u.get("provider") or "cli-bridge"),
         str(u.get("model") or "cli-bridge"),
     )
-
 
 
 def _openai(cfg, messages, max_tokens, temperature, schema):
@@ -78,9 +108,6 @@ def _anthropic(cfg, messages, schema):
     return text, r.usage.input_tokens, r.usage.output_tokens, "anthropic"
 
 
-CLI_TASKS = {"script_revision", "storyboard_edit", "style_draft", "motion_2d", "long_script", "packaging", "visual_queries"}
-
-
 def cli_subs_enabled(conn):
     """Global kill switch in settings.cli_subs (default True). False stops all Claude/Agy CLI usage."""
     if os.environ.get("CLI_KILL_SWITCH", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -92,42 +119,24 @@ def cli_subs_enabled(conn):
         return True
 
 
-def complete(conn, role, messages, max_tokens=600, production_id=None, task=None, temperature=None, schema=None, prefer_cli=None):
+def complete(conn, role, messages, max_tokens=600, production_id=None, task=None, temperature=None, schema=None):
     cfg = conn.execute("SELECT value->%s FROM settings WHERE key='llm'", (role,)).fetchone()[0]
     if not cfg:
         raise RuntimeError(f"no LLM configured for role {role!r} in settings.llm")
     t0 = time.time()
-    model_used = cfg["model"]
-    want_cli = (prefer_cli if prefer_cli is not None else (task in CLI_TASKS or cfg.get("provider") == "cli_bridge"))
-    use_cli = bool(want_cli and (os.environ.get("CLI_BRIDGE_URL") or "").strip() and cli_subs_enabled(conn))
-    if use_cli:
-        try:
-            text, tin, tout, provider, model_used = _cli_bridge(messages, schema, timeout_s=cfg.get("timeout_s", 600))
-        except Exception as e:
-            log.warning("CLI bridge failed/limited (%s); falling back to %s", str(e)[:180], cfg.get("provider", "openai"))
-            use_cli = False
-    if not use_cli:
+    if bridge_url():
+        if not cli_subs_enabled(conn):
+            raise BudgetWait("Agy and Claude are switched off in the dashboard")
+        text, tin, tout, provider, model_used = ask(
+            messages, schema, "light" if task in LIGHT_TASKS else "full", timeout_s=cfg.get("timeout_s", 600))
+    else:
+        model_used = cfg["model"]
         if cfg.get("provider") == "anthropic":
-            if os.environ.get(cfg.get("api_key_env", "")):
-                text, tin, tout, provider = _anthropic(cfg, messages, schema)
-            else:
-                # No paid API key configured: fall back to local writer (llama.cpp) so production never stalls
-                fallback_row = conn.execute("SELECT value->'writer' FROM settings WHERE key='llm'").fetchone()
-                fb = fallback_row[0] if fallback_row and fallback_row[0] else None
-                if not fb or not fb.get("base_url"):
-                    raise RuntimeError(f"{cfg.get('api_key_env', 'ANTHROPIC_API_KEY')} is not set and no local writer fallback is configured")
-                log.warning("Role %s has no API key; falling back to local writer (%s)", role, fb.get("model"))
-                model_used = fb["model"]
-                text, tin, tout, provider = _openai(fb, messages, max_tokens, temperature, schema)
-        elif cfg.get("provider") == "cli_bridge" and not cfg.get("base_url"):
-            fallback_row = conn.execute("SELECT value->'writer' FROM settings WHERE key='llm'").fetchone()
-            fb = fallback_row[0] if fallback_row and fallback_row[0] else None
-            if not fb or not fb.get("base_url"):
-                raise RuntimeError("CLI bridge unavailable and no local writer fallback is configured")
-            model_used = fb["model"]
-            text, tin, tout, provider = _openai(fb, messages, max_tokens, temperature, schema)
-        else:
+            text, tin, tout, provider = _anthropic(cfg, messages, schema)
+        elif cfg.get("base_url"):
             text, tin, tout, provider = _openai(cfg, messages, max_tokens, temperature, schema)
+        else:
+            raise RuntimeError(f"set CLI_BRIDGE_URL, or give role {role!r} a base_url in settings.llm")
     secs = time.time() - t0
     cost = 0.0 if provider in ("claude-code-cli", "agy-cli", "cli-bridge") else (
         tin / 1000 * cfg.get("usd_per_1k_input", 0) + tout / 1000 * cfg.get("usd_per_1k_output", 0)

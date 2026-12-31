@@ -58,10 +58,9 @@ services:
     environment:
       DATABASE_URL: postgresql://fphouse:${POSTGRES_PASSWORD}@db:5432/fphouse
       WORKER_TOKEN: ${WORKER_TOKEN:?set in .env}
-      WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1,research:1,topic_qa:1,start_production:1,assets:1,animate:1,playback_check:1,schedule+publish+verify:1,script:1,storyboard:1,tts+subtitles:1,render:1,video_qa+metadata+bot_review:1,analytics+portfolio:1,watchdog+report:1}
+      WORKER_KINDS: ${WORKER_KINDS:-noop:1,sleep:1,fail:1,research:1,topic_qa:1,start_production:1,assets:1,animate:1,playback_check:1,schedule+publish+verify:1,script:1,storyboard:1,tts+subtitles:1,video_qa+metadata+bot_review:1,analytics+portfolio:1,watchdog+report:1}
       WORKER_HOST: emeruth
       CURATED_DIR: /nas-curated/curated
-      REMOTE_FALLBACK_MIN: ${REMOTE_FALLBACK_MIN:-15}   # Mac away this long: render here instead (0 = never)
       DASHBOARD_URL: https://review.solcredio.net   # review links (Telegram)
       ADMIN_URL: https://fphouse.solcredio.net      # watchdog/report links and the platform sign-in redirect URI
       HF_HOME: /models/hf                         # model cache must be writable; the rest of the FS is read-only
@@ -70,10 +69,9 @@ services:
       NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
-      PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}
       YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}       # optional: measures topic competition
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # only used when settings.content.script_llm is 'claude'
-      CLI_BRIDGE_URL: ${CLI_BRIDGE_URL:-http://10.251.30.1:8765}   # host-side claude <-> agy round-robin bridge on emeruth
+      CLI_BRIDGE_URL: ${CLI_BRIDGE_URL:-http://10.251.30.1:8765}   # agy and claude logins of the host (scripts/cli_bridge.py)
       CLI_BRIDGE_TOKEN: ${CLI_BRIDGE_TOKEN:-}   # defaults to WORKER_TOKEN when unset
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
       YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
@@ -103,6 +101,39 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+
+  renderer:
+    # Draws every video with Blender on the CPU (worker/mac). It talks to the worker API only; finished frames survive a restart.
+    image: ghcr.io/solcredio-admin/fphouse-renderer:latest
+    pull_policy: always
+    restart: unless-stopped
+    logging: *log
+    hostname: emeruth-blender
+    depends_on:
+      worker:
+        condition: service_healthy
+    environment:
+      WORKER_URL: http://worker:8000
+      WORKER_TOKEN: ${WORKER_TOKEN}
+      WORKER_NAME: emeruth-blender
+      WORK_DIR: /render
+      HOME: /tmp                                  # Blender and fontconfig write caches
+      XDG_CACHE_HOME: /tmp
+      CLI_BRIDGE_URL: ${CLI_BRIDGE_URL:-http://10.251.30.1:8765}
+      CLI_BRIDGE_TOKEN: ${CLI_BRIDGE_TOKEN:-}     # defaults to WORKER_TOKEN when unset
+    volumes:
+      - /home/don/fphouse-data/render:/render     # mkdir it as don first (uid 1000), or Docker creates it as root
+    networks: [fphouse]
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpu_shares: 512                               # uses every idle core, and gives way to the worker, the database and other stacks
+    mem_limit: 6g
+    stop_grace_period: 30s
 
   sandbox:
     # ffprobe/ffmpeg on uploaded files only: no network, no database, sees one scratch folder.
@@ -150,7 +181,9 @@ services:
     mem_limit: 64m
 
   llm:
-    # Local LLM (llama.cpp, OpenAI-compatible). Private network only; the worker calls http://llm:8080/v1.
+    # Local LLM, not started: Agy and Claude do all writing and the CPU belongs to the renderer.
+    # To bring it back: docker compose --profile local-llm up -d llm
+    profiles: [local-llm]
     image: ghcr.io/ggml-org/llama.cpp:server
     restart: unless-stopped
     logging: *log

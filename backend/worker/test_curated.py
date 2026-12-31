@@ -3,7 +3,7 @@
 Stand-ins: Whisper, Claude (the Mac worker itself is real), Telegram, the NAS (a folder) and the media server (a local HTTP server).
 The end-to-end part needs postgresql@17 (PG_BIN) and ffmpeg, otherwise it is skipped. Set E2E_KEEP=<dir> to keep the MP4.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error
 from pathlib import Path
 from unittest import mock
@@ -143,7 +143,7 @@ class EndToEnd(unittest.TestCase):
         pool = app.ConnectionPool(url, min_size=1, max_size=4, open=True)
         self.addCleanup(pool.close)
         media = self.media()
-        patches = [mock.patch.dict(os.environ, {"DATABASE_URL": url, "SANDBOX_INLINE": "1", "PIXABAY_API_KEY": ""}),
+        patches = [mock.patch.dict(os.environ, {"DATABASE_URL": url, "SANDBOX_INLINE": "1", "CLI_BRIDGE_URL": ""}),
                    mock.patch.object(app, "pool", pool), mock.patch.object(app, "MIGRATIONS", REPO / "database/migrations"),
                    mock.patch.object(app, "telegram", self.alerts.append), mock.patch.object(render, "telegram", self.alerts.append),
                    mock.patch.object(render, "MEDIA", media),
@@ -205,15 +205,13 @@ class EndToEnd(unittest.TestCase):
                         self.call(curated.add_chunk, start["id"], 0, data[:10])
                     self.assertEqual(wrong.exception.extra["offset"], offset)
 
-    def drain(self, skip=None, runner=None):
-        """Feed and run local jobs until nothing moves (the Mac's jobs are left queued)."""
-        local = "ingest+transcribe+detect+curated_storyboard+assets+render+video_qa+metadata+playback_check+bot_review+schedule+publish+verify"
-        skipped = {skip} if runner or skip == "curated_storyboard" else {skip, "curated_storyboard"}  # the Mac's by default
-        local = "+".join(k for k in local.split("+") if k not in skipped)
+    def drain(self):
+        """Feed and run the server's own jobs until nothing moves (the renderer's are left queued)."""
+        local = "ingest+transcribe+detect+assets+video_qa+metadata+playback_check+bot_review+schedule+publish+verify"
         with mock.patch.object(app, "ENABLED", set(local.split("+"))):
             for _ in range(60):
                 app.feed_once()
-                job = (runner or app.claim)("test", local)
+                job = app.claim("test", local)
                 if not job:
                     return
                 try:
@@ -228,37 +226,36 @@ class EndToEnd(unittest.TestCase):
                         "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
         return path.read_bytes()
 
-    def mac(self):
-        """The real Mac worker against the real /remote API; only Claude is a stand-in."""
+    def renderer(self):
+        """The real renderer against the real /remote API; only the CLI bridge is a stand-in."""
         import uvicorn
         from fastapi import FastAPI
         sys.path.insert(0, str(REPO / "worker/mac"))
         import render_worker
         api = FastAPI()
-        api.include_router(remote.router(app.pool, app.auth, app.claim, app.finish, app.set_worker, app.mac_renders))
+        api.include_router(remote.router(app.pool, app.auth, app.claim, app.finish, app.set_worker, app.postpone, app.cli_subs_on))
         port = free_port()
         server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="error"))
         threading.Thread(target=server.run, daemon=True).start()
         self.addCleanup(setattr, server, "should_exit", True)
         while not server.started:
             time.sleep(0.05)
-        (self.tmp / "staging").mkdir()  # the render below uses the real Blender
-        return render_worker, render_worker.Api({"url": f"http://127.0.0.1:{port}", "token": os.environ["WORKER_TOKEN"], "name": "mac",
-                                                 "host": "mac", "nas": self.tmp / "staging", "work": self.tmp / "mac", "encoder": "videotoolbox"})
+        return render_worker, render_worker.Api({"url": f"http://127.0.0.1:{port}", "token": os.environ["WORKER_TOKEN"], "name": "blender",
+                                                 "host": "blender", "work": self.tmp / "render", "encoder": "videotoolbox"})
 
     def storyboard(self, worker, api):
         """A rejected reply is retried with the reason; the second one is accepted."""
         said = words(self.SAID)
         good = {"keep": [{"first": 3, "last": len(said) - 1}], "hook": {"first": 3, "last": 12}, "emphasis": [7],
-                "callouts": [{"first": 6, "last": 6}], "caption_style": "karaoke", "broll": [{"word": 15, "query": "busy phone screen"}]}
+                "callouts": [{"first": 6, "last": 6}], "caption_style": "karaoke", "broll": []}
         asked = []
 
-        def claude(client, model, messages, schema):
+        def bridge(messages, schema=None, tier="full", timeout_s=600):
             asked.append(json.loads(messages[1]["content"]))
             reply = good if len(asked) > 1 else {**good, "emphasis": [0]}
-            return json.dumps(reply), {"input_tokens": 10, "output_tokens": 5, "seconds": 1}
+            return json.dumps(reply), 10, 5, "agy-cli", "stand-in"
 
-        with mock.patch.object(worker.claude_cli, "complete", claude):
+        with mock.patch.object(worker.llm, "ask", bridge):
             self.assertFalse(worker.step(api))
             self.assertTrue(worker.step(api))
         self.assertEqual(asked[0]["false_starts"], [[0, 2]])
@@ -287,64 +284,69 @@ class EndToEnd(unittest.TestCase):
         m = render.parse_qa({"streams": [], "format": {"duration": 8, "size": 1}}, measured, "", "")
         self.assertAlmostEqual(m["lufs"], -14, delta=1)
         self.assertLessEqual(m["true_peak_db"], -1.0)
-        for colour, black in (("black", True), ("0x203060", False)):
-            clip = self.tmp / f"{black}.mp4"
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c={colour}:s=320x240:d=1", "-pix_fmt", "yuv420p", str(clip)], check=True)
-            self.assertEqual(render.has_black(clip, 0.5), black)
 
-    def test_server_takes_over_blender_work_when_the_mac_is_away(self):
-        with self.db() as c:
-            tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH01', 'mac fallback', 'mac fallback') RETURNING id").fetchone()[0]
-            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source, visuals) VALUES ('P-MAC', 'CH01', %s, 'short', 'explainer', '/tmp/p-mac', 'rendering', 'auto', 'blender')", (tid,))
-            c.execute("INSERT INTO jobs (kind, payload, status) VALUES ('render', '{\"production_id\": \"P-MAC\"}', 'running')")
-            app.set_worker(c, "mac", "render", "idle", host="mac")
-            self.assertEqual(app.release_from_mac(c), [])                  # Mac on and here: its video
-            c.execute("UPDATE workers SET heartbeat_at='epoch' WHERE host='mac'")
-            self.assertEqual(app.release_from_mac(c), [])                  # still running there: wait for the reaper
-            c.execute("UPDATE jobs SET status='queued'")
-            self.assertEqual(app.release_from_mac(c), ["P-MAC"])
-        self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id='P-MAC'"), "assets stock")
-        self.assertEqual(self.one("SELECT status FROM jobs WHERE kind='render'"), "failed")
-
-    def test_a_conversation_waits_for_the_mac_and_never_becomes_stock(self):
-        import production
+    def test_used_up_limits_pause_new_videos_and_cost_no_attempt(self):
+        import budget
         start = next(sql for kind, sql in app.STAGES if kind == "start_production")
+        until = datetime.now(timezone.utc) + timedelta(hours=2)
         with self.db() as c:
-            c.execute("UPDATE settings SET value = value || '{\"max_in_flight_per_channel\": 1}' WHERE key='content'")
-            c.execute("UPDATE channels SET status='active' WHERE id='CH06'")
-            c.execute("INSERT INTO topics (channel_id, title, normalized, status, score, qa) VALUES ('CH06', 'next', 'next', 'candidate', 99, '{\"passed\": true}')")
-            queued = lambda: {"channel_id": "CH06"} in [r[0] for r in c.execute(start).fetchall()]
-            self.assertTrue(queued())
-            tid = c.execute("INSERT INTO topics (channel_id, title, normalized, status) VALUES ('CH06', 'talk', 'talk', 'used') RETURNING id").fetchone()[0]
-            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source) "
-                      "VALUES ('P-TALK', 'CH06', %s, 'short-9x16', 'explainer', '/tmp/p-talk', 'rendering', 'auto')", (tid,))
-            c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', '{\"enabled\": false}') ON CONFLICT (key) DO UPDATE SET value=excluded.value")
-            self.assertTrue(production.draws_with_blender(c, "P-TALK"))
-            self.assertEqual(app.release_from_mac(c), [])
-            self.assertFalse(queued())                                          # it holds its slot, so AI news does not pile up
-
-    def test_only_a_persons_revision_waits_for_the_mac_and_it_holds_no_slot(self):
-        start = next(sql for kind, sql in app.STAGES if kind == "start_production")
-        with self.db() as c:
-            c.execute("UPDATE settings SET value = value || '{\"max_in_flight_per_channel\": 1}' WHERE key='content'")
             c.execute("UPDATE channels SET status='active' WHERE id='CH02'")
             c.execute("INSERT INTO topics (channel_id, title, normalized, status, score, qa) VALUES ('CH02', 'next', 'next', 'candidate', 99, '{\"passed\": true}')")
-            for pid, actor in (("P-BOT", "quality-bot"), ("P-OWNER", "owner")):
-                tid = c.execute("INSERT INTO topics (channel_id, title, normalized, status) VALUES ('CH02', %s, %s, 'used') RETURNING id", (pid, pid)).fetchone()[0]
-                c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source, visuals) "
-                          "VALUES (%s, 'CH02', %s, 'short-9x16', 'explainer', %s, 'rendering', 'auto', 'blender')", (pid, tid, str(self.tmp / pid)))
-                baseline = {stage: revise.input_hash(c, pid, stage) for stage in revise.INPUTS}
-                c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s, 'production', %s, 'revision', %s)",
-                          (actor, pid, json.dumps({"baseline": baseline, "forced": []})))
-                c.execute("INSERT INTO feedback (production_id, channel_id, decision, reviewer) VALUES (%s, 'CH02', 'revise', %s)", (pid, actor))
-            self.assertEqual(app.release_from_mac(c), ["P-BOT"])
-        self.assertIsNone(revise.skip("assets", {"production_id": "P-BOT"}))   # inputs are unchanged, but it has no footage yet
+            c.execute("INSERT INTO jobs (kind, payload) VALUES ('noop', '{}')")
+            self.assertTrue(c.execute(start).fetchall())
+        job = app.claim("w", "noop")
+        app.postpone(job, until, "used up", worker="w")
+        self.assertIsNone(app.claim("w", "noop"))
+        self.assertEqual(self.one("SELECT status || attempts FROM jobs WHERE id=%s", job["id"]), "queued0")
         with self.db() as c:
-            c.execute("UPDATE productions SET status='failed' WHERE id='P-BOT'")
-            waiting = [p["channel_id"] for (p,) in c.execute(start).fetchall()]
-            self.assertIn("CH02", waiting)                                      # P-OWNER still waits, without blocking the channel
-            c.execute("UPDATE productions SET status='tts' WHERE id='P-OWNER'")
-            self.assertNotIn("CH02", [p["channel_id"] for (p,) in c.execute(start).fetchall()])   # real work still counts
+            self.assertEqual(c.execute(start).fetchall(), [])
+            budget.pause(c, datetime.now(timezone.utc) - timedelta(seconds=1), "over")
+            self.assertTrue(c.execute(start).fetchall())                        # goes on by itself
+            c.execute("UPDATE jobs SET run_after=now()")
+        for _ in range(app.MAX_BROKEN_WAITS):                                   # a prompt the CLIs always fail on ends as a failure
+            app.postpone(app.claim("w", "noop"), datetime.now(timezone.utc), "refused", True, worker="w")
+        self.assertEqual(self.one("SELECT attempts FROM jobs WHERE id=%s", job["id"]), 0)
+        app.postpone(app.claim("w", "noop"), datetime.now(timezone.utc), "refused", True, worker="w")
+        self.assertEqual(self.one("SELECT attempts FROM jobs WHERE id=%s", job["id"]), 1)
+        with self.db() as c:
+            self.assertTrue(c.execute(start).fetchall())                        # and never pauses the other channels
+
+    def test_only_blender_videos_and_a_persons_own_are_released(self):
+        due = next(sql for kind, sql in app.STAGES if kind == "publish")
+        with self.db() as c:
+            acc = app.acc.add(c, "CH01", "dryrun", "x")
+            for pid, source, visuals in (("P-OLD", "auto", "stock"), ("P-DRAWN", "auto", "blender"), ("P-MINE", "video", None)):
+                tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH01', %s, %s) RETURNING id", (pid, pid)).fetchone()[0]
+                c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source, visuals) "
+                          "VALUES (%s, 'CH01', %s, 'short-9x16', 'explainer', '/tmp', 'scheduled', %s, %s)", (pid, tid, source, visuals))
+                c.execute("INSERT INTO approvals (production_id, reviewer, decision, render_sha256, metadata_sha256) VALUES (%s, 'owner', 'approve', 'a', 'b')", (pid,))
+                c.execute("INSERT INTO publications (production_id, platform_account_id, approval_id, status, scheduled_for) "
+                          "SELECT %s, %s, max(id), 'scheduled', now() - interval '1 minute' FROM approvals", (pid, acc))
+            ids = [r[0]["publication_id"] for r in c.execute(due).fetchall()]
+            self.assertEqual([r[0] for r in c.execute("SELECT production_id FROM publications WHERE id=ANY(%s) ORDER BY 1", (ids,))], ["P-DRAWN", "P-MINE"])
+
+    def test_a_weak_script_is_rewritten_before_anything_is_drawn(self):
+        import llm, review_bot
+        verdicts = [{"decision": "reject", "confidence": 0.9, "reasons": ["weak_hook"], "notes": "The opening names nothing specific; lead with the 40 ships."},
+                    {"decision": "approve", "confidence": 0.8, "reasons": ["great_hook"], "notes": "Specific opening, supported by the facts."}]
+        with self.db() as c:
+            c.execute("UPDATE settings SET value = value || '{\"enabled\": true}' WHERE key='review_bot'")
+            tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
+            for v, good in zip(verdicts, (False, True)):
+                v["reasons"] = [next(t for t in tags if bool(tags[t].get("positive")) == good and t not in review_bot.UNVERIFIABLE_APPROVAL_TAGS)]
+            tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES ('CH01', 'ships', 'ships') RETURNING id").fetchone()[0]
+            c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status, source) "
+                      "VALUES ('P-WEAK', 'CH01', %s, 'short-9x16', 'explainer', %s, 'assets', 'auto')", (tid, str(self.tmp / "P-WEAK")))
+            production.save_artifact(c, "P-WEAK", "script", "script-v{v}.txt", "Ships are interesting.")
+            production.save_artifact(c, "P-WEAK", "factsheet", "facts-v{v}.json", {"facts": ["40 ships sank in 1912."]})
+        with mock.patch.object(llm, "complete", side_effect=[(json.dumps(v), {}) for v in verdicts]) as asked:
+            self.assertEqual(review_bot.before_drawing("P-WEAK")["sent_to"], "script")
+            self.assertEqual(self.one("SELECT status FROM productions WHERE id='P-WEAK'"), "scripting")
+            with self.db() as c:
+                production.save_artifact(c, "P-WEAK", "script", "script-v{v}.txt", "In 1912, 40 ships sank.")
+            self.assertIsNone(review_bot.before_drawing("P-WEAK"))
+            self.assertIsNone(review_bot.before_drawing("P-WEAK"))              # the same script is not paid for twice
+            self.assertEqual(asked.call_count, 2)
 
     def test_captions_too_fast_slow_the_voice_before_rendering(self):
         import numpy as np, soundfile, io
@@ -373,21 +375,6 @@ class EndToEnd(unittest.TestCase):
                 c.execute("UPDATE productions SET source='script' WHERE id='P-FAST'")
             self.assertFalse(speech.subtitles({"production_id": "P-FAST"})["reading_speed_ok"])
         self.assertEqual(self.one("SELECT status FROM productions WHERE id='P-FAST'"), "assets")
-
-    def test_a_revised_script_video_goes_back_to_blender(self):
-        script = ("Most shops answer too slowly. " + "We reply to every customer message within five minutes, and sales follow. " * 10).encode()
-        niche = self.call(curated.create_niche, "Shop Talk", "", "flat-2d", "en", "owner")["id"]
-        pid = self.call(curated.assign, self.upload("redo.txt", script), niche, "owner")["production_id"]
-        with self.db() as c:  # drawn with stock footage the first time, then reviewed
-            c.execute("UPDATE productions SET status='awaiting_review', visuals='stock', style='blender-3d' WHERE id=%s", (pid,))
-        app.review(pid, app.ReviewIn(decision="revise", notes="again", reviewer="owner"))
-        self.assertEqual(self.one("SELECT status || ' ' || visuals FROM productions WHERE id=%s", pid), "storyboard blender")
-        with self.db() as c:  # no Mac in sight, or its switch off: the revision waits for it
-            c.execute("UPDATE productions SET status='rendering' WHERE id=%s", (pid,))
-            self.assertEqual(app.release_from_mac(c), [])
-            c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', '{\"enabled\": false}') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value")
-            self.assertEqual(app.release_from_mac(c), [])
-        self.assertEqual(self.one("SELECT visuals FROM productions WHERE id=%s", pid), "blender")
 
     def test_curated_flow(self):
         # a new niche with a dry-run account; seeded channels keep their settings
@@ -444,21 +431,15 @@ class EndToEnd(unittest.TestCase):
         self.drain()
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "storyboard")
         self.assertEqual(self.one("SELECT string_agg(kind, ',') FROM jobs WHERE status='queued' AND kind LIKE '%%storyboard'"), "curated_storyboard")
-        worker, api = self.mac()
+        worker, api = self.renderer()
         self.storyboard(worker, api)
-        self.drain(skip="render")
-        # switched off in the dashboard: the Mac gets nothing and the server would take the render
-        self.assertFalse(app.set_mac_render(app.MacRender(enabled=False, actor="owner"))["enabled"])
+        self.drain()
+        # switched off in the dashboard: production is paused and the renderer gets nothing
+        app.set_cli_subs(app.Switch(enabled=False, actor="owner"))
         self.assertIsNone(worker.step(api))
-        job = app.claim_local("server-render-0", "render")
-        self.assertEqual(job["kind"], "render")
-        with self.db() as c:
-            c.execute("UPDATE jobs SET status='queued', attempts=0, worker=NULL WHERE id=%s", (job["id"],))
-        state = app.set_mac_render(app.MacRender(enabled=True, actor="owner"))
-        self.assertEqual((state["enabled"], state["online"]), (True, False))  # listed again at its next poll
-        self.assertIsNone(app.claim_local("server-render-0", "render"))  # back on: the server leaves it to the Mac
-        self.assertTrue(worker.step(api))                              # the Mac renders it
-        self.drain(skip="render")
+        app.set_cli_subs(app.Switch(enabled=True, actor="owner"))
+        self.assertTrue(worker.step(api))
+        self.drain()
         errors = self.one("SELECT string_agg(error, '; ') FROM jobs WHERE status='dead'")
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review", errors)
 
@@ -483,8 +464,9 @@ class EndToEnd(unittest.TestCase):
         with self.assertRaises(ValueError):  # a range outside the transcript is refused and changes nothing
             self.call(stages.edit_storyboard, pid, {**reply, "keep": [{"first": 0, "last": 9999}]}, "owner")
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review")
-        app.set_mac_render(app.MacRender(enabled=False, actor="owner"))
         self.call(stages.edit_storyboard, pid, reply, "owner", {"0": "Todays"})
+        self.drain()
+        self.assertTrue(worker.step(api))
         self.drain()
         self.assertEqual(self.call(stages.editor_state, pid)["words"][0][1], "Todays")
         self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", pid), "awaiting_review",
@@ -555,26 +537,6 @@ class EndToEnd(unittest.TestCase):
         self.call(curated.update_niche, cid, "owner", None, None, None, None, "paused")
         with self.assertRaisesRegex(curated.Refused, "paused"):
             self.call(curated.assign, bad, cid, "owner")
-
-        # with the Mac switched off the server does everything itself, including taking back a job the Mac was running
-        self.call(curated.update_niche, cid, "owner", None, None, None, None, "active")
-        mid = self.upload("solo.mp4", self.video(20))
-        solo = self.call(curated.assign, mid, cid, "owner")["production_id"]
-        self.drain(skip="curated_storyboard")
-        held = app.claim("mac", "curated_storyboard", "mac")
-        self.assertEqual(held["payload"]["production_id"], solo)
-        self.assertEqual(app.set_mac_render(app.MacRender(enabled=False, actor="owner")), {"enabled": False, "online": False, "busy": False})
-        self.assertEqual(self.one("SELECT status FROM jobs WHERE id=%s", held["id"]), "queued")
-        self.assertIsNone(worker.step(api))
-        # kept, so the office keeps its room, but shown as switched off
-        self.assertEqual({w["state"] for w in app.workers()["workers"] if w["host"] == "mac"}, {"off"})
-        with self.assertRaises(urllib.error.HTTPError) as refused:
-            api.json("POST", f"/remote/jobs/{held['id']}/heartbeat", {"worker": "mac"})
-        self.assertEqual(refused.exception.code, 409)
-        self.drain(runner=app.claim_local)                              # the server's runners only
-        self.assertEqual(self.one("SELECT status FROM productions WHERE id=%s", solo), "awaiting_review",
-                         self.one("SELECT string_agg(error, '; ') FROM jobs WHERE production_id=%s OR payload->>'production_id'=%s", solo, solo))
-        self.assertTrue(any("simple server rules" in w for w in app.production_detail(solo)["qa"]["checks"]["warnings"]))
 
         # 5: a corrupt file dead-letters with an alert, and is not reworked
         cid = self.upload("broken.mp4", b"not a video at all" * 100)

@@ -17,3 +17,4 @@ logs/
 sfx/**
 !sfx/manifest.json
 samples-new/
+scripts/claude_usage.*

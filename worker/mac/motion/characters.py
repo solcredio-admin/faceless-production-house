@@ -18,6 +18,11 @@ HOLO_SCALE, HOLO_AT = 0.42, Vector((0.0, 1.0, 4.05))
 MOODS = {"warm": (1.0, 1.0), "tense": (0.55, 1.5), "dread": (0.16, 2.3)}  # lamp, Agy's own light
 
 
+BROWS = {"curious": (0.05, 0.20, 0.05), "skeptical": (-0.02, 0.05, -0.30), "excited": (0.07, -0.12, 0.12), "surprised": (0.11, -0.20, 0.20),
+         "thinking": (0.02, 0.22, 0.0), "worried": (0.05, -0.35, 0.35), "ominous": (-0.04, 0.28, -0.28)}  # rise, left, right
+SQUASH = {"surprised": 1.3, "excited": 1.12, "skeptical": 0.62, "thinking": 0.8, "ominous": 0.7}
+
+
 def is_talking(time_s, spans):
     """True if global video time_s falls inside any spoken word span [[s, e], ...]."""
     if not spans:
@@ -324,10 +329,6 @@ def build_duo(group, mesh_for, material):
         return hinge
     fin_l, fin_r = fin(-1.02, "#3186FF"), fin(1.02, "#00B95C")
 
-    brow_tilt = {"curious": (0.05, 0.20, 0.05), "skeptical": (-0.02, 0.05, -0.30), "excited": (0.07, -0.12, 0.12), "surprised": (0.11, -0.20, 0.20),
-                 "thinking": (0.02, 0.22, 0.0), "worried": (0.05, -0.35, 0.35), "ominous": (-0.04, 0.28, -0.28)}  # rise, left, right
-    squash = {"surprised": 1.3, "excited": 1.12, "skeptical": 0.62, "thinking": 0.8, "ominous": 0.7}
-
     def act(t, time_s, scene, glow, spans):
         beats = scene["beats"]
         now = beats[poses.beat_at(beats, t)[0]]
@@ -345,10 +346,10 @@ def build_duo(group, mesh_for, material):
         wave = abs(math.sin(time_s * 13.0) * 0.7 + math.sin(time_s * 7.3) * 0.3) if a_talks else 0.0
         smile = 0.24 if now["emotion"] in ("excited", "curious", "explaining") else 0.17
         mouth_a.scale = (smile - 0.04 * wave, 0.08, 0.045 + 0.19 * wave)
-        lid = _blink_scale(time_s) * squash.get(now["emotion"], 1.0)
+        lid = _blink_scale(time_s) * SQUASH.get(now["emotion"], 1.0)
         for eye, glint in zip(eyes, glints):
             eye.scale, glint.scale = (0.13, 0.08, 0.17 * lid), (0.04, 0.03, 0.04 * min(lid, 1))
-        up, left, right = brow_tilt.get(now["emotion"], (0.0, 0.0, 0.0))
+        up, left, right = BROWS.get(now["emotion"], (0.0, 0.0, 0.0))
         for brow, x, r in zip(brows, (-0.21, 0.21), (left, right)):
             brow.location, brow.rotation_euler = (x, -0.51, 0.23 + up), (0, r, 0)
 
@@ -369,16 +370,16 @@ def build_duo(group, mesh_for, material):
     return act
 
 
-# shot: camera place, target, how it moves over the shot, lens (36 mm tall sensor), f-stop or None for everything sharp
+# shot: camera place, target, how it moves over the shot, lens (36 mm tall sensor)
 SHOTS = {
-    "two_shot": ((-0.5, -11.0, 4.6), (0.0, 0.7, 3.55), (0.9, 0.9, -0.1), 38, None),
-    "ots_a": ((3.15, -2.9, 4.1), FACE_A + Vector((0.35, 0, -0.10)), (-0.25, 0.35, 0.0), 40, 2.8),
-    "ots_b": ((-3.15, -2.9, 4.25), FACE_B + Vector((-0.35, 0, 0.0)), (0.25, 0.35, 0.0), 40, 2.8),
-    "closeup_a": ((-0.55, -3.7, 3.70), FACE_A + Vector((0.0, 0, -0.25)), (-0.15, 0.6, 0.0), 40, 2.4),
-    "closeup_b": ((0.55, -4.1, 3.35), FACE_B + Vector((0.0, 0, 0.0)), (0.15, 0.6, 0.0), 38, 2.4),
-    "low_b": ((-0.2, -4.0, 2.15), FACE_B + Vector((0.0, 0, 0.05)), (0.25, 0.5, -0.1), 34, 3.2),
-    "insert": ((0.0, -4.5, 5.0), (0.0, 1.8, 5.35), None, 40, 2.0),
-    "prop_focus": ((0.5, -8.2, 3.7), (0.0, 0.9, 4.45), (-0.9, 0.8, 0.2), 42, 4.0),
+    "two_shot": ((-0.5, -11.0, 4.6), (0.0, 0.7, 3.55), (0.9, 0.9, -0.1), 38),
+    "ots_a": ((3.15, -2.9, 4.1), FACE_A + Vector((0.35, 0, -0.10)), (-0.25, 0.35, 0.0), 40),
+    "ots_b": ((-3.15, -2.9, 4.25), FACE_B + Vector((-0.35, 0, 0.0)), (0.25, 0.35, 0.0), 40),
+    "closeup_a": ((-0.55, -3.7, 3.70), FACE_A + Vector((0.0, 0, -0.25)), (-0.15, 0.6, 0.0), 40),
+    "closeup_b": ((0.55, -4.1, 3.35), FACE_B + Vector((0.0, 0, 0.0)), (0.15, 0.6, 0.0), 38),
+    "low_b": ((-0.2, -4.0, 2.15), FACE_B + Vector((0.0, 0, 0.05)), (0.25, 0.5, -0.1), 34),
+    "insert": ((0.0, -4.5, 5.0), (0.0, 1.8, 5.35), None, 40),
+    "prop_focus": ((0.5, -8.2, 3.7), (0.0, 0.9, 4.45), (-0.9, 0.8, 0.2), 42),
 }
 
 
@@ -386,14 +387,11 @@ INSERT_DRIFT = {"push-in": (0.2, 1.1, 0), "pull-out": (-0.2, -1.1, 0), "pan-left
 
 
 def aim_dialogue(cam, shot, u, move):
-    """One directed shot, always drifting. The lens focuses on whoever the shot is about."""
-    at, target, drift, lens, fstop = SHOTS[shot]
+    """One directed shot, always drifting. Everything is sharp: a soft lens is noise at so few samples."""
+    at, target, drift, lens = SHOTS[shot]
     drift = drift or INSERT_DRIFT.get(move, (0.5, 0.5, 0))
     loc, target = Vector(at) + Vector(drift) * (u - 0.5), Vector(target)
     cam.data.lens = lens
-    cam.data.dof.use_dof = fstop is not None
-    if fstop:
-        cam.data.dof.focus_distance = (target - loc).length - (0 if shot in ("insert", "prop_focus") else 0.5)  # the face, not the middle of the head
-        cam.data.dof.aperture_fstop = fstop
+    cam.data.dof.use_dof = False
     cam.location = loc
     cam.rotation_euler = (target - loc).to_track_quat("-Z", "Y").to_euler()

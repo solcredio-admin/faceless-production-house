@@ -1,6 +1,6 @@
 {
   "id": "stick-figure",
-  "name": "Whiteboard stick figure",
+  "name": "Glowing stick-figure astronaut",
   "pacing": {
     "tempo": "medium",
     "words_per_minute": 160
@@ -10,10 +10,10 @@
     "max": 6
   },
   "palette": {
-    "bg": "#fbfbf7",
-    "text": "#1f2329",
-    "accent": "#d1495b",
-    "secondary": "#30638e"
+    "bg": "#020617",
+    "text": "#f5f3ff",
+    "accent": "#f472b6",
+    "secondary": "#67e8f9"
   },
   "fonts": {
     "display": "DejaVu Sans",

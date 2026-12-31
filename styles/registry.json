@@ -4,6 +4,7 @@
     {"id": "blender-3d", "tags": ["science", "engineering", "objects", "scale"]},
     {"id": "flat-2d", "tags": ["history", "story", "places", "process"]},
     {"id": "stick-figure", "tags": ["concept", "how-it-works", "people", "education"]},
-    {"id": "dialogue-3d", "tags": ["dialogue", "explainer", "ai", "technology", "psychology", "education"]}
+    {"id": "dialogue-3d", "tags": ["dialogue", "explainer", "ai", "technology", "psychology", "education"]},
+    {"id": "soft-clay", "tags": ["psychology", "mind", "habits", "emotion", "people"]}
   ]
 }

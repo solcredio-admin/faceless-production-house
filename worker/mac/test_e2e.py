@@ -1,11 +1,11 @@
 """One 20 second sample project through the whole flow, on this Mac only:
-real Postgres (throwaway) + real VM API -> feeder queues render -> Mac worker (Blender + ffmpeg) -> staging folder
-(a local stand-in for the NAS) -> upload -> the VM's own media QA.
+real Postgres (throwaway) + real VM API -> feeder queues render -> renderer (Blender + ffmpeg)
+-> upload -> the VM's own media QA.
 
 Needs postgresql@17 (PG_BIN), uvicorn in .venv and the pinned Blender; otherwise it is skipped. Takes a few minutes.
 Set E2E_KEEP=<dir> to keep the finished MP4.
 """
-import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.request
+import hashlib, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +54,6 @@ class EndToEnd(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         pg_port, api_port = free_port(), free_port()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("TELEGRAM", "WORKER_", "NAS_"))}
-        env["SERVER_RENDERS_BESIDE_MAC"] = "0"   # this test is about the Mac taking the render
         env.update(LC_ALL="en_US.UTF-8")
         data = self.tmp / "pg"
         subprocess.run([PG_BIN / "initdb", "-D", data, "-U", "fph", "--auth=trust", "-E", "UTF8"], env=env, check=True, capture_output=True)
@@ -66,7 +65,7 @@ class EndToEnd(unittest.TestCase):
         self.url = f"http://127.0.0.1:{api_port}"
         self.api_log = self.tmp / "api.log"
         env.update(DATABASE_URL=self.db_url, WORKER_TOKEN=TOKEN, WORKER_HOST="test-vm", MEDIA_URL="http://127.0.0.1:9",
-                   WORKER_KINDS="render:1,video_qa:1",  # the switch is on by default: render must NOT run on the "VM"
+                   WORKER_KINDS="render:1,video_qa:1",  # even when named here, render must not run on the server
                    MIGRATIONS_DIR=str(REPO / "database/migrations"), WORK_DIR=str(self.tmp / "vm-work"))
         self.env = env
         with self.api_log.open("w") as log:
@@ -88,6 +87,28 @@ class EndToEnd(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
 
+    def renderer(self, work):
+        """Environment for the renderer, with a stand-in for the CLI bridge that answers every request with the same design."""
+        class Bridge(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                box = {"shape": "box", "at": [0, 0, 2], "size": [3, 3, 3], "color": "secondary", "motion": "spin"}
+                design = {"scenes": [{"scene": n, "shows": "a box", "floor": True, "objects": [box]} for n in (1, 2, 3)]}
+                body = json.dumps({"text": json.dumps(design), "usage": {"input_tokens": 7, "output_tokens": 3, "provider": "agy-cli", "model": "x"}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        bridge = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Bridge)
+        threading.Thread(target=bridge.serve_forever, daemon=True).start()
+        self.addCleanup(bridge.shutdown)
+        return {**self.env, "WORKER_URL": self.url, "WORKER_TOKEN": TOKEN, "WORK_DIR": str(work), "WORKER_NAME": "e2e-blender",
+                "CLI_BRIDGE_URL": f"http://127.0.0.1:{bridge.server_port}", "RENDER_ENCODER": "libx264"}
+
     def seed(self, chapter_of=None):
         import psycopg
         from psycopg.types.json import Jsonb
@@ -108,10 +129,6 @@ class EndToEnd(unittest.TestCase):
         sf.write(src / "narration.wav", voice, sr)
         ffmpeg("-f", "lavfi", "-i", "sine=f=220:r=48000:d=30", "-af", "volume=2", src / "music.wav")
         ffmpeg("-f", "lavfi", "-i", "sine=f=4000:r=48000:d=0.25", src / "blip.wav")
-        for n in (1, 2, 3):  # slowly moving dark blue "footage", landscape like real stock
-            ffmpeg("-f", "lavfi", "-i", f"gradients=s=1280x720:c0=0x14284a:c1=0x2a5a8a:speed=0.1:seed={n}:d=5:r=30",
-                   "-vf", "noise=alls=12:allf=t", "-pix_fmt", "yuv420p", src / f"scene{n}.mp4")
-
         if chapter_of:  # an episode instead of a Short
             for sc, n in zip(board["scenes"], chapter_of):
                 sc["chapter"] = n
@@ -133,8 +150,6 @@ class EndToEnd(unittest.TestCase):
             save("music", "music-v{v}.wav", (src / "music.wav").read_bytes())
             save("sfx_blip", "blip-v{v}.wav", (src / "blip.wav").read_bytes())
             save("sfx_cues", "sfx-v{v}.json", [{"at_s": 19.0, "kind": "sfx_blip", "gain_db": 0}])
-            for n in (1, 2, 3):
-                save(f"scene{n:02d}_video", f"scene{n:02d}-v{{v}}.mp4", (src / f"scene{n}.mp4").read_bytes())
         return pid
 
     def row(self, sql, *args):
@@ -146,17 +161,15 @@ class EndToEnd(unittest.TestCase):
         pid = self.seed()
         self.call("POST", "/pipeline/feed")
         job_id, status = self.row("SELECT id, status FROM jobs WHERE kind='render'")
-        self.assertEqual(status, "queued", "no runner on the VM may claim a remote kind")
+        self.assertEqual(status, "queued", "no runner of the server may claim a render")
         with self.assertRaises(urllib.error.HTTPError) as wrong:
             self.call("POST", "/remote/claim", {"worker": "x"}, token="wrong")
         self.assertEqual(wrong.exception.code, 401)
 
-        nas, work = self.tmp / "nas" / "staging", self.tmp / "mac-work"
-        nas.mkdir(parents=True)
-        env = {**self.env, "WORKER_URL": self.url, "WORKER_TOKEN": TOKEN, "NAS_STAGING_DIR": str(nas), "WORK_DIR": str(work),
-               "WORKER_NAME": "e2e-mac", "STAGING_IS_LOCAL": "0", "RENDER_ENCODER": "libx264"}  # not this Mac's own .env
+        work = self.tmp / "render-work"
+        env = self.renderer(work)
         started = time.time()
-        run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=env, capture_output=True, text=True, timeout=1800)
+        run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=env, capture_output=True, text=True, timeout=3600)
         took = time.time() - started
         self.assertEqual(run.returncode, 0, run.stderr[-3000:])
 
@@ -164,9 +177,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(status, "done", error)
         path, sha = self.row("SELECT path, sha256 FROM artifacts WHERE production_id=%s AND kind='render'", pid)
         mp4 = Path(path)
-        staged = nas / pid / f"job-{job_id}" / "final.mp4"
-        self.assertEqual({hashlib.sha256(p.read_bytes()).hexdigest() for p in (mp4, staged)}, {sha, result["sha256"]})
-        self.assertEqual(list(work.iterdir()), [], "local work is removed after a verified upload")
+        self.assertEqual({hashlib.sha256(mp4.read_bytes()).hexdigest(), sha}, {result["sha256"]})
+        self.assertEqual([p.name for p in work.iterdir()], ["drawn"], "only the finished frames are kept, for a new sound mix")
         if os.environ.get("E2E_KEEP"):
             shutil.copy(mp4, Path(os.environ["E2E_KEEP"]) / "e2e-sample.mp4")
         beats = self.api_log.read_text().count(f"/remote/jobs/{job_id}/heartbeat")
@@ -204,17 +216,15 @@ class EndToEnd(unittest.TestCase):
             time.sleep(1)
         self.assertEqual(production, "metadata", self.row("SELECT checks FROM qa_reports WHERE production_id=%s", pid))
         with self.assertRaises(urllib.error.HTTPError) as late:
-            self.call("POST", f"/remote/jobs/{job_id}/heartbeat", {"worker": "e2e-mac"})
+            self.call("POST", f"/remote/jobs/{job_id}/heartbeat", {"worker": "e2e-blender"})
         self.assertEqual(late.exception.code, 409)
 
     def test_episode_is_drawn_chapter_by_chapter_in_16_9(self):
         pid = self.seed(chapter_of=(0, 1, 1))
         self.call("POST", "/pipeline/feed")
-        nas, work = self.tmp / "nas" / "staging", self.tmp / "mac-work"
-        nas.mkdir(parents=True)
-        env = {**self.env, "WORKER_URL": self.url, "WORKER_TOKEN": TOKEN, "NAS_STAGING_DIR": str(nas), "WORK_DIR": str(work),
-               "WORKER_NAME": "e2e-mac", "STAGING_IS_LOCAL": "0", "RENDER_ENCODER": "libx264"}
-        run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=env, capture_output=True, text=True, timeout=1800)
+        work = self.tmp / "render-work"
+        env = self.renderer(work)
+        run = subprocess.run([sys.executable, str(HERE / "render_worker.py"), "--once"], env=env, capture_output=True, text=True, timeout=3600)
         self.assertEqual(run.returncode, 0, run.stderr[-3000:])
         status, error = self.row("SELECT status, error FROM jobs WHERE kind='render'")
         self.assertEqual(status, "done", f"{error}\n{run.stderr[-3000:]}")

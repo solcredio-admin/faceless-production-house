@@ -1,6 +1,6 @@
 {
   "id": "blender-3d",
-  "name": "3D scene with camera moves",
+  "name": "Workshop robot in a neon lab",
   "pacing": {
     "tempo": "slow",
     "words_per_minute": 150
@@ -10,7 +10,7 @@
     "max": 8
   },
   "palette": {
-    "bg": "#0b1020",
+    "bg": "#0f172a",
     "text": "#f1f5f9",
     "accent": "#38bdf8",
     "secondary": "#f472b6"

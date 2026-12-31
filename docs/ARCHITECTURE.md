@@ -4,7 +4,7 @@ This replaces the Phase 1 proposal; the decisions held, and the details below re
 
 ## In one paragraph
 
-Core orchestration runs on **emeruth**, **TrueNAS** is the permanent archive, and an optional **Mac render worker** connects over Tailscale for Blender 3D scenes and curated storyboards. Both **emeruth** (via host-side `scripts/cli_bridge.py`) and the Mac run `scripts/claude_cli.py` in **round-robin** mode (`claude -p` ↔ `agy -p` with automatic rate-limit cooldown failover), and `backend/worker/llm.py` automatically falls back to local `llama.cpp` (Qwen3 4B) if both subscriptions hit limits so production never stalls. A single Python **worker** holds the job queue (Postgres 17, `SKIP LOCKED`) and a **feeder** that continuously queues work for any stage whose input pool has items. Stages run around the clock and each fills the pool the next one pulls from. CPU-heavy stages on emeruth share dedicated single-concurrency runners so they never starve the 5 vCPUs. The local **LLM** (llama.cpp, Qwen3 4B) writes scripts from verified multi-source fact sheets (Wikipedia + trusted second sources, or `direct_news` AI/tech RSS feeds for `CH06`, with optional Claude `script_revision` / `edit_decisions` switches). **Kokoro** speaks with distinct per-channel voices (including dual-voice `HOST` / `AGY` dialogues for `CH06`), **faster-whisper** times the subtitles, and **sound.py** mixes a ducked music bed plus licensed/synthesized SFX. Visuals run hybrid per production: when the Mac is online and below its backlog cap, Claude/`agy` designs custom animated 3D scenes (`worker/mac/scene_design.py`) rendered in Blender across 5 registered styles (`blender-3d`, `flat-2d`, `vox-explainer`, `stick-figure`, and `dialogue-3d` featuring low-poly 3D talking heads with word-synced lip/gesture animation, shot/reverse-shot DOF cameras, and the unified Antigravity-logo **Agy** character preset, plus custom styles from reference videos analyzed in an isolated `sandbox` container); otherwise emeruth renders Pixabay stock footage with FFmpeg and an ASS animation layer. Curated uploads (16:9 talking-head videos up to 10 min or 9:16 scripts) share the same sandboxed ingest, review cut-editor, and publishing stack. Finished videos go to TrueNAS and are **test-played from the NAS**. A feedback-guided review bot runs by default (fail-closed at >=98% confidence, admin toggleable); human review and an interactive cut editor remain available on the public password-protected dashboard (`fphouse.solcredio.net` / `review.solcredio.net`, plus Tailscale). Publishing adapters are built for **YouTube**, **TikTok**, and **Instagram** (up to 5 slots/day; public uploads depend on platform audits). Reviews and 7-day YouTube analytics (including retention curves) inform subsequent hooks, QA profiles, and Thompson-sampling bandit choices. **n8n** is the backup scheduler; a watchdog and daily/weekly reports go to Telegram.
+Everything runs on **emeruth**, and **TrueNAS** is the permanent archive. A **renderer** container draws every video with Blender on the CPU. All writing, reviewing and scene design goes through the host-side `scripts/cli_bridge.py` to the Agy and Claude subscriptions: Agy's Gemini quota first, then its Claude quota, then the Claude CLI. Each is used only while its 5-hour limit has room and its weekly use is on pace, so uploads last all week; when none is open, jobs wait (`llm.BudgetWait`) and go on by themselves. No local model takes over. A single Python **worker** holds the job queue (Postgres 17, `SKIP LOCKED`) and a **feeder** that continuously queues work for any stage whose input pool has items. Stages run around the clock and each fills the pool the next one pulls from. CPU-heavy stages on emeruth share dedicated single-concurrency runners so they never starve the 5 vCPUs. The local **LLM** (llama.cpp, Qwen3 4B) writes scripts from verified multi-source fact sheets (Wikipedia + trusted second sources, or `direct_news` AI/tech RSS feeds for `CH06`, with optional Claude `script_revision` / `edit_decisions` switches). **Kokoro** speaks with distinct per-channel voices (including dual-voice `HOST` / `AGY` dialogues for `CH06`), **faster-whisper** times the subtitles, and **sound.py** mixes a ducked music bed plus licensed/synthesized SFX. Visuals run hybrid per production: when the Mac is online and below its backlog cap, Claude/`agy` designs custom animated 3D scenes (`worker/mac/scene_design.py`) rendered in Blender across 5 registered styles (`blender-3d`, `flat-2d`, `vox-explainer`, `stick-figure`, and `dialogue-3d` featuring low-poly 3D talking heads with word-synced lip/gesture animation, shot/reverse-shot DOF cameras, and the unified Antigravity-logo **Agy** character preset, plus custom styles from reference videos analyzed in an isolated `sandbox` container); otherwise emeruth renders Pixabay stock footage with FFmpeg and an ASS animation layer. Curated uploads (16:9 talking-head videos up to 10 min or 9:16 scripts) share the same sandboxed ingest, review cut-editor, and publishing stack. Finished videos go to TrueNAS and are **test-played from the NAS**. A feedback-guided review bot runs by default (fail-closed at >=98% confidence, admin toggleable); human review and an interactive cut editor remain available on the public password-protected dashboard (`fphouse.solcredio.net` / `review.solcredio.net`, plus Tailscale). Publishing adapters are built for **YouTube**, **TikTok**, and **Instagram** (up to 5 slots/day; public uploads depend on platform audits). Reviews and 7-day YouTube analytics (including retention curves) inform subsequent hooks, QA profiles, and Thompson-sampling bandit choices. **n8n** is the backup scheduler; a watchdog and daily/weekly reports go to Telegram.
 
 ## Diagram
 
@@ -16,7 +16,6 @@ flowchart LR
     W["fphouse-worker<br/>FastAPI + job runners"]
     SBX["sandbox (no network)<br/>ffprobe/ffmpeg for uploads & style refs"]
     PG[("fphouse-db · Postgres 17<br/>data · job queue · audit log")]
-    LLM["llm · llama.cpp<br/>Qwen3 4B Q4 (private)"]
     MEDIA["media · nginx (read-only NAS)"]
     ARCH["archiver<br/>verified copies · retention · housekeeping"]
     BK["backup · hourly check / 23h pg_dump"]
@@ -24,19 +23,20 @@ flowchart LR
     N8N["n8n (existing)<br/>06:00 backup trigger"]
     TR["Traefik (existing)<br/>*.ts.solcredio.net · tailnet-only"]
   end
-  MAC["Mac render worker (optional, Tailscale)<br/>Blender 4 looks · Claude scene design · curated storyboard"]
+  REND["renderer · Blender<br/>scene design · curated edits"]
+  CLI["cli-bridge (host service)<br/>agy, then claude"]
   CADDY["averion Caddy (public HTTPS)<br/>fphouse.solcredio.net · review.solcredio.net"]
   NAS[("TrueNAS · FPHouse share<br/>review/ approved/ rejected/ published/ curated/ backups/")]
-  EXT["Wikipedia · Second sources · RSS · Pixabay<br/>YouTube · TikTok · Instagram APIs"]
+  EXT["Wikipedia · Second sources · RSS<br/>YouTube · TikTok · Instagram APIs"]
   TG["Telegram bot"]
   YOU(("You / Reviewers"))
 
   FEED --> W
   W <--> PG
-  W -- "script, hooks, titles, footage queries" --> LLM
+  W -- "script, hooks, titles, review" --> CLI
+  REND -- "scene design" --> CLI
   W <--> SBX
-  MAC <-- "tailnet /remote API" --> W
-  MAC -- "verified staging copy" --> NAS
+  REND <-- "/remote API" --> W
   W --> EXT
   ARCH --> NAS
   MEDIA --> NAS
@@ -54,7 +54,7 @@ flowchart LR
 ## Pipeline (production statuses)
 
 - **Automated Shorts (`source='auto'`):** `scripting → storyboard → tts → subtitles → assets → animating → rendering → video_qa → metadata → staging → awaiting_review → [optional bot_review] → approved → scheduled → published` (or `rejected` / `failed`; uncertain bot reviews remain for a human).
-- **Curated long-form video (`source='video'`):** `ingest → transcribe → detect → storyboard (Mac Claude or rule-based) → assets → rendering → video_qa → metadata → staging → awaiting_review` (always human review; see [CURATED.md](CURATED.md)).
+- **Curated long-form video (`source='video'`):** `ingest → transcribe → detect → storyboard (Agy or Claude) → assets → rendering → video_qa → metadata → staging → awaiting_review` (always human review; see [CURATED.md](CURATED.md)).
 - **Curated script (`source='script'`):** skips LLM script generation and fact checking, then joins `storyboard → tts → subtitles → assets → animating → rendering → ...` (always human review).
 
 | Stage | What it does | Gate |
@@ -62,10 +62,10 @@ flowchart LR
 | research → topic_qa | Wikipedia categories (7d cached, +1 subcat) + strict RSS (or `direct_news` fresh AI/tech RSS for CH06) + YouTube `mostPopular` charts & competition, batched 60d pageviews, trigram dedupe | Topic QA (audience, material / `direct_news` summary, sensitivity, advertiser fit, no list articles) |
 | start_production | Best QA-passed topic ≥ threshold (approved topics first); bandit picks template, hook, persona, voice speed (and style when `style_arms` is on and channel does not set `lock_style`) | Active channel, in-flight cap, NAS review cap |
 | script | Wikipedia + trusted second-source fact sheet (or allowlisted AI news article + summary + psychology fallback for `direct_news`) → 5-candidate hook pick (≤12 words) + LLM script or 2-speaker `HOST:`/`AGY:` dialogue (angle rotation, channel POV, review + retention lessons; optional 5-part `script_revision`) | Script QA: length, numbers traceable, no markup / meta narration / dashes, hook length, specificity, similarity, dialogue alternation |
-| storyboard | One scene per sentence (or speaker-locked turn for dialogue channels); local LLM writes concrete footage queries (optional Claude `edit_decisions` cuts/cues) | |
+| storyboard | One scene per sentence (or speaker-locked turn for dialogue channels) | |
 | tts → subtitles | Kokoro per sentence with spoken-English normalization (distinct per-channel voices CH01–CH05; dual-voice `am_michael` + `bf_emma` for CH06); Whisper timings aligned to clean display text | Sync ≥ 90%, inside audio, reading speed, line length |
-| assets → animating | Decides `productions.visuals` once: `blender` (Mac online, <2 backlog, style set) or `stock` (Pixabay clips matching tags). Prepares mood-matched music bed + licensed/synth SFX via `sound.py` and motion plan (`speech_spans`, speaker locks, character preset) / ASS overlays | Pixabay compliance (24 h cache, rate limits); missing stock blocks stock render; revised Blender waits for Mac |
-| rendering → video_qa | **Mac path:** Claude Pro (auto-failover to `agy` CLI) designs per-scene 3D props & dialogue camera direction (`scene_design.py`), Blender renders in the channel's look (`blender-3d`, `flat-2d`, `vox-explainer`, `stick-figure`, `dialogue-3d` with talking-head duo & unified Agy character), composited with ffmpeg. **Emeruth path:** stock shots (~2.5 s reframed cuts) + ASS animation + ducked music/SFX, 1080×1920, 8 Mbit/s cap, −14 LUFS, boxed karaoke captions | Media QA: size, aspect + square pixels, fps, duration, audio, loudness, peak, black/frozen frames |
+| assets → animating | The script is reviewed before anything is drawn (`review_bot.before_drawing`): a weak one is rewritten, or rejected once its repairs are used up. Then the mood-matched music bed, licensed/synth SFX (`sound.py`) and the motion plan (`speech_spans`, speaker locks) | Script review |
+| rendering → video_qa | The renderer asks Agy or Claude for the scene design (`scene_design.py`), draws the channel's presenter and world in Blender (`motion/casts.py`; Cycles, 6 samples, 67%, on twos) and the text layer with Pillow, and composites with ffmpeg: 1080×1920, 8 Mbit/s cap, −14 LUFS, boxed karaoke captions. Finished frames are kept, so an interrupted render goes on | Media QA: size, aspect + square pixels, fps, duration, audio, loudness, peak, black/frozen frames |
 | metadata → staging | LLM titles + per-niche caption rules (`captions.py`), description with sources + credits, hashtags, frame thumbnail | Playback check: streamed from the NAS, sha256 matches |
 | awaiting_review → bot_review | Enabled by default (5 min human window); admin toggleable. Strict text + technical/subtitle QA review with owner examples; cannot inspect frames/audio; uncertain decisions fail closed | ≥98% confidence; every technical and subtitle check must pass; approvals bind exact file hashes |
 | awaiting_review (human studio) | Web review center + Telegram preview; interactive cut editor (draggable clip edges, caption typo fixes, phone safe zone, timestamped notes), frame/custom thumbnail picker, per-video `publish_at` | Human decisions remain bound to file hashes; curated uploads always stay human-reviewed |
@@ -114,8 +114,8 @@ The roadmap refocuses on the studio's Vision & Mission (automated, trending-form
 | Archive | TrueNAS share `FPHouse` over NFS 4.1 (Mapall `fphouse`), same LAN as emeruth; curated uploads mounted via host rslave bind (`/home/don/fphouse-nas`) |
 | Network | own Docker network `fphouse` with an explicit subnet (emeruth's default address pools are exhausted); `sandbox` uses `network_mode: none` |
 | Browser access | Public password-protected `https://fphouse.solcredio.net` (full studio) and `https://review.solcredio.net` (review only) via averion Caddy; tailnet `https://fphouse.ts.solcredio.net` via Traefik |
-| Worker API | emeruth's tailnet address, port 3023, bearer token (also serves `/remote/*` for the Mac render worker) |
-| Mac render worker | `worker/mac/` running under launchd (`caffeinate`), connects to Worker API over Tailscale and stages verified renders to NAS |
+| Worker API | emeruth's tailnet address, port 3023, bearer token (also serves `/remote/*` for the renderer) |
+| Renderer | compose service `renderer`, image `fphouse-renderer` (worker image + Blender), work folder `/home/don/fphouse-data/render` |
 
 ## Capacity (measured under the stress test)
 
@@ -152,8 +152,7 @@ $0 in software and APIs; paid AI spend so far **$0.00** across 265 LLM calls. Ma
 
 - **Hook:** the writer proposes 5 opening lines; the best one of at most 12 words opens the script. Learned QA profiles can tighten the cap, never loosen it.
 - **Variety:** each script gets an angle not used by the channel's last two, plus the channel's own `strategy.angle` (CH01–CH05). One trusted page cited by the Wikipedia article is added to the fact sheet when its title names the topic.
-- **Cuts:** a scene's clip is shown as shots of about 2.5 s (`settings.render.max_shot_s`), each framed differently (stock footage path).
-- **Blender-first visuals & talking-head duo:** `settings.render.visuals` defaults to `"blender"` per production (`productions.visuals`); the Mac worker uses Claude Pro (`claude -p`) with automatic failover to Antigravity (`agy -p`, plus optional `roundrobin` balancing via `scripts/claude_cli.py`) to direct custom primitive topic props and two expressive low-poly 3D talking-head characters (`worker/mac/motion/characters.py`, `worker/mac/scene_design.py`) across 5 registered styles (`blender-3d`, `dialogue-3d`, `flat-2d`, `vox-explainer`, `stick-figure`). Talking-head scenes feature word-synced mouth/gesture animation (`speech_spans`), cozy lamp-lit or minimalist studio sets, and directed shot/reverse-shot camera cuts with shallow depth of field (`two_shot`, `ots_a`, `ots_b`, `closeup_a`, `closeup_b`, `prop_focus`), while emeruth renders stock productions in parallel when the Mac is busy or offline. Revised Blender videos wait for the Mac.
+- **Blender only:** every video is drawn by Blender, each channel with its own presenter, world and style (`worker/mac/motion/casts.py`); there is no stock footage since 2026-12-31.
 - **Styles from reference:** `/styles` lets admins analyze a video URL or uploaded clip (<=150 s) inside the isolated `sandbox` container and approve numeric style drafts without keeping reference media.
 - **Sound:** `backend/worker/sound.py` mixes licensed music from `/work/library/music` (or a synthesized chord bed fallback) ducked under voice, plus synthesized SFX (`sfx_hit`, `sfx_whoosh`, `sfx_pop`), on both automatic and curated talking-head videos. `settings.render.music` / `sfx` toggle either off.
 - **Captions & voices:** `backend/worker/captions.py` adds per-niche caption rules (keyword phrases, hashtags toggle, sample titles); boxed captions guard against multi-line overlap; each channel (CH01–CH05) has a distinct Kokoro narrator voice.

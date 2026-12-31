@@ -14,18 +14,19 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
+import budget
 import curated
 import curated_api
 import styles_api
 import trends_api
 import curated_stages
 import handlers
+import llm
 import longform
 import remote
 import revise
 import stats
 from notifications import notify_review_decision, telegram
-from production import TALK
 
 log = logging.getLogger("fphouse")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -41,19 +42,17 @@ if not any("bot_review" in group.split("+") for group in KINDS):
         KINDS[f"{heavy}+bot_review"] = KINDS.pop(heavy)
     else:
         KINDS["bot_review"] = 1
-# While the dashboard's "Mac renderer" switch is on, these go to the Mac; the server takes them back when it is off.
-MAC_KINDS = ("render", "curated_storyboard")
+# Done by the renderer service (worker/mac, compose service `renderer`) through /remote, never by the runners in this process.
+REMOTE_KINDS = ("render", "curated_storyboard")
+KINDS = {k: n for group, n in KINDS.items() if (k := "+".join(x for x in group.split("+") if x not in REMOTE_KINDS))}
 ENABLED = {k for group in KINDS for k in group.split("+")}
 # Curated stages get their own runner (even when WORKER_KINDS predates them), so a long upload never delays CH videos.
 if "ingest" not in ENABLED:
-    KINDS["ingest+transcribe+detect+curated_storyboard"] = 1
-    ENABLED |= {"ingest", "transcribe", "detect", "curated_storyboard"}
+    KINDS["ingest+transcribe+detect"] = 1
+    ENABLED |= {"ingest", "transcribe", "detect"}
 if "style_reference" not in ENABLED:  # its own runner: a long download never delays videos
     KINDS["style_reference"] = 1
     ENABLED.add("style_reference")
-if "curated_storyboard" not in ENABLED:  # WORKER_KINDS may name ingest yet predate the server-side storyboard
-    KINDS["curated_storyboard"] = 1
-    ENABLED.add("curated_storyboard")
 if "trend_radar" not in ENABLED:  # Phase 9: Trend Radar + Outlier Extractor share one lightweight runner
     KINDS["trend_radar+outlier_scan"] = 1
     ENABLED |= {"trend_radar", "outlier_scan"}
@@ -94,6 +93,8 @@ def event(c, actor, entity, entity_id, action, detail=None):
 def _child(kind, payload, q):
     try:
         q.put(("ok", handlers.REGISTRY[kind](payload)))
+    except llm.BudgetWait as e:
+        q.put(("wait", (e.retry_at, str(e), e.broken)))
     except Exception as e:  # report, parent decides retry vs dead
         q.put(("err", f"{type(e).__name__}: {e}"))
 
@@ -113,6 +114,25 @@ def finish(job, ok, result=None, error=None, worker=None):
         log.error("job %s dead: %s", job["id"], error)
         if not (job["kind"] in ("publish", "verify") and str(error).startswith("NotConfigured") and "youtube" in str(error).lower()):
             notify({"job_id": job["id"], "kind": job["kind"], "error": error})  # sign-in trouble is the watchdog's alert
+
+
+MAX_BROKEN_WAITS = 12   # about two hours
+
+
+def postpone(job, until, why, broken=False, worker=None):
+    """The subscriptions are used up: the job waits for them. Not a failed attempt, so waiting never kills a video.
+    broken: the CLIs answered with an error. That passes when they are down, but not when this job's prompt is the cause."""
+    with pool.connection() as c:
+        if broken and c.execute("SELECT count(*) FROM events WHERE entity='job' AND entity_id=%s AND action='waiting' AND (detail->>'broken')::boolean",
+                                (str(job["id"]),)).fetchone()[0] >= MAX_BROKEN_WAITS:
+            broken = None
+    if broken is None:
+        return finish(job, False, error=why, worker=worker)
+    with pool.connection() as c:
+        c.execute("UPDATE jobs SET status='queued', worker=NULL, attempts=greatest(attempts-1, 0), error=%s, run_after=%s WHERE id=%s", (why, until, job["id"]))
+        event(c, worker, "job", job["id"], "waiting", {"until": until.isoformat(), "why": why, "broken": broken})
+        if not broken:
+            budget.pause(c, until, why)
 
 
 def _post(url, body):
@@ -135,19 +155,14 @@ def set_worker(c, name, kind, state, job_id=None, host=None):
               (name, kind, host or HOST, state, job_id))
 
 
-def claim(name, kind, host=None, auto_only=False):
+def claim(name, kind, host=None):
     with pool.connection() as c:
         row = c.execute(
             "UPDATE jobs SET status='running', attempts=attempts+1, worker=%s, heartbeat_at=now(), started_at=now() "
             "WHERE id=(SELECT id FROM jobs WHERE status='queued' AND kind = ANY(%s) AND run_after<=now() "
-            # only the Mac has Blender: this server leaves Blender productions queued for it (it takes the stock ones)
-            "AND (%s::text IS NOT NULL OR kind<>'render' OR NOT EXISTS (SELECT 1 FROM productions p "
-            "WHERE p.id=jobs.payload->>'production_id' AND p.visuals='blender')) "
-            # auto_only: curated uploads keep the Mac's Blender text layer, so the server leaves them to it
-            "AND (NOT %s OR kind<>'render' OR (SELECT source FROM productions p WHERE p.id=jobs.payload->>'production_id')='auto') "
-            "ORDER BY (%s::text IS NOT NULL AND EXISTS (SELECT 1 FROM productions p WHERE p.id=jobs.payload->>'production_id' AND p.visuals='blender')) DESC, priority, id "
+            "ORDER BY priority, id "
             "FOR UPDATE SKIP LOCKED LIMIT 1) "
-            "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"), host, auto_only, host)).fetchone()
+            "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"))).fetchone()
         if row:
             job = dict(zip(["id", "kind", "payload", "attempts", "max_attempts", "timeout_s"], row))
             set_worker(c, name, kind, "working", job["id"], host)
@@ -174,29 +189,9 @@ def run_job(name, job):
         status, value = q.get(timeout=5)
     except Exception:
         return finish(job, False, error=f"child exited with code {p.exitcode} and no result", worker=name)
+    if status == "wait":
+        return postpone(job, *value, worker=name)
     finish(job, status == "ok", result=value if status == "ok" else None, error=None if status == "ok" else value, worker=name)
-
-
-# Minutes a render may wait for the Mac before this machine renders it itself (0 = wait for the Mac forever).
-FALLBACK_MIN = float(os.environ.get("REMOTE_FALLBACK_MIN", "15"))
-# 1: this server also renders auto productions while the Mac is on (the stock ones); 0: it leaves every render to the Mac.
-BESIDE_MAC = os.environ.get("SERVER_RENDERS_BESIDE_MAC", "1") == "1"
-
-
-def claim_if_remote_away(name, kind):
-    """A render job, but only if one has waited FALLBACK_MIN and no remote renderer was heard from in that time."""
-    with pool.connection() as c:
-        needed = c.execute(
-            "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind=%s AND status='queued' AND run_after < now() - make_interval(secs => %s)) "
-            "AND NOT EXISTS (SELECT 1 FROM workers WHERE %s = ANY(string_to_array(kind, '+')) AND host<>%s AND heartbeat_at > now() - make_interval(secs => %s))",
-            (kind, FALLBACK_MIN * 60, kind, HOST, FALLBACK_MIN * 60)).fetchone()[0]
-    return claim(name, kind) if needed else None
-
-
-def mac_renders(c):
-    """The 'Mac renderer' switch in the dashboard. On until it is switched off."""
-    row = c.execute("SELECT value->>'enabled' FROM settings WHERE key='mac_render'").fetchone()
-    return not row or row[0] == "true"
 
 
 def cli_subs_on(c):
@@ -205,64 +200,10 @@ def cli_subs_on(c):
     return not row or row[0] == "true"
 
 
-# sent back by a person (or `fph revise`): such a Blender video is never redone with stock footage, it waits for the Mac.
-# The bot's own repairs are not: nobody asked for Blender, and they would wait forever while the Mac is off.
-REVISED = ("(EXISTS (SELECT 1 FROM feedback f WHERE f.production_id=p.id AND f.decision='revise' AND f.reviewer<>'quality-bot') "
-           "OR EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_id=p.id AND e.action='revision' AND e.actor<>'quality-bot'))")
-WAITS = f"({REVISED} OR {TALK})"  # never redone with stock footage
-
-
-# The Mac renderer is switched on and was heard from in the last 5 minutes.
-MAC_HERE = ("(coalesce((SELECT value->>'enabled' FROM settings WHERE key='mac_render'), 'true') = 'true' "
-            f"AND EXISTS (SELECT 1 FROM workers w WHERE w.host<>'{HOST}' AND 'render' = ANY(string_to_array(w.kind, '+')) AND w.heartbeat_at > now() - interval '5 minutes'))")
-
-
-def release_from_mac(c):
-    """The Mac is an add-on: while it is switched off or away, Blender work waiting for it goes back to the assets stage
-    and is redone here with stock footage. Revisions and conversations are not: they stay queued for the Mac.
-    A job the Mac is still running is left alone until the reaper frees it."""
-    if mac_renders(c) and cli_subs_on(c) and (FALLBACK_MIN <= 0 or c.execute(
-            "SELECT EXISTS (SELECT 1 FROM workers WHERE 'render' = ANY(string_to_array(kind, '+')) AND host<>%s "
-            "AND heartbeat_at > now() - make_interval(secs => %s))", (HOST, FALLBACK_MIN * 60)).fetchone()[0]):
-        return []
-    pids = [r[0] for r in c.execute(
-        "UPDATE productions p SET visuals='stock', status='assets', updated_at=now() WHERE p.visuals='blender' "
-        "AND p.status IN ('assets','animating','rendering') AND NOT EXISTS (SELECT 1 FROM jobs j "
-        "WHERE j.status='running' AND j.payload->>'production_id'=p.id) AND NOT " + WAITS + " RETURNING p.id").fetchall()]
-    if pids:
-        c.execute("UPDATE jobs SET status='failed', error='Mac away: redone here with stock footage' WHERE status IN ('queued','dead') "
-                  "AND kind IN ('assets','animate','render') AND payload->>'production_id' = ANY(%s)", (pids,))
-        for pid in pids:
-            event(c, "feeder", "production", pid, "mac_fallback")
-        log.info("Mac away, redoing with stock footage: %s", pids)
-    return pids
-
-
-def claim_local(name, group):
-    """The server's own runners. Switched on: auto renders run here beside the Mac (Blender ones stay queued for it, see claim);
-    the rest of MAC_KINDS is left to the Mac unless it has been away FALLBACK_MIN. Switched off: do everything here."""
-    kinds = group.split("+")
-    if shared := [k for k in kinds if k in MAC_KINDS]:
-        with pool.connection() as c:
-            on = mac_renders(c)
-        if on:
-            if BESIDE_MAC and "render" in shared and (job := claim(name, "render", auto_only=True)):
-                return job
-            for kind in shared:
-                if FALLBACK_MIN > 0 and (job := claim_if_remote_away(name, kind)):
-                    return job
-                kinds.remove(kind)
-            if not kinds:
-                with pool.connection() as c:
-                    set_worker(c, name, group, "idle")  # still alive: the watchdog watches this heartbeat
-                return None
-    return claim(name, "+".join(kinds))
-
-
-def runner(name, kind, stop, take=None):
+def runner(name, kind, stop):
     while not stop.is_set():
         try:
-            job = (take or claim_local)(name, kind)
+            job = claim(name, kind)
             if job:
                 run_job(name, job)
                 continue
@@ -298,6 +239,10 @@ def reaper(stop):
 # Each stage says when its input pool has work. The feeder queues one job per (kind, payload) at a time,
 # so stages run continuously in the background and each one fills the pool the next stage pulls from.
 # Add a stage here when its handler exists (script, tts, render...).
+# Owner rule (2026-12-31): only videos drawn by Blender are released. Older automatic ones made of stock footage stay where they are;
+# files a person uploaded are theirs to publish.
+RELEASABLE = "(p.source<>'auto' OR p.visuals='blender')"
+
 STAGES = [
     ("research",  # keep each channel's QA-passed topic pool at target; politely rate-limited per channel
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='pipeline' "
@@ -310,15 +255,13 @@ STAGES = [
      "  AND (j.status IN ('queued','running') OR j.created_at > now() - make_interval(hours => (s.value->>'research_min_interval_h')::int)))"),
     ("topic_qa",  # QA anything scored but not yet checked
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
-    ("start_production",  # active channels only; boost in-flight cap by +2/channel while remote Mac renderer is online
+    ("start_production",  # active channels only, and nothing new while the subscriptions are used up: work in progress comes first
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
-     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review') "
-     # a video waiting for an absent Mac holds no slot: two of them stopped CH02 for two weeks
-     # (conversations do: all of that channel's videos wait, so without a limit AI news would pile up and go stale)
-     f"    AND NOT (p.visuals IS NOT DISTINCT FROM 'blender' AND p.status='rendering' AND NOT {MAC_HERE} AND NOT {TALK})) "
-     f"    < ((s.value->>'max_in_flight_per_channel')::int + CASE WHEN {MAC_HERE} THEN 2 ELSE 0 END) "
+     f"AND NOT {budget.PAUSED} "
+     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review')) "
+     "    < (s.value->>'max_in_flight_per_channel')::int "
      # videos waiting for the owner don't stop production until they pile up
-     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status='awaiting_review') "
+     "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status='awaiting_review' AND " + RELEASABLE + ") "
      "    < coalesce((s.value->>'max_awaiting_review')::int, 10) "
      # storage guard: unreviewed videos on the NAS stay under the cap, and the NAS keeps a free margin
      "AND coalesce((SELECT (u.value->>'review_gb')::numeric < (g.value->>'review_cap_gb')::numeric "
@@ -335,18 +278,19 @@ STAGES = [
 
 STAGES += [
     ("bot_review", "SELECT jsonb_build_object('production_id', p.id) FROM productions p JOIN settings s ON s.key='review_bot' "
-                   "WHERE p.status='awaiting_review' AND p.source='auto' AND p.updated_at <= now() - interval '5 minutes' AND (s.value->>'enabled')::boolean "
+                   f"WHERE p.status='awaiting_review' AND p.source='auto' AND {RELEASABLE} AND p.updated_at <= now() - interval '5 minutes' AND (s.value->>'enabled')::boolean "
                    "AND (NOT EXISTS (SELECT 1 FROM bot_reviews br WHERE br.production_id=p.id AND br.render_sha256=("
                    "SELECT a.sha256 FROM artifacts a WHERE a.production_id=p.id AND a.kind='render' ORDER BY a.version DESC LIMIT 1)) "
                    f"OR {revise.REPAIR_CHANGED_NOTHING})")
 ]
 
 STAGES += [
-    ("schedule", "SELECT jsonb_build_object('production_id', p.id) FROM productions p WHERE p.status='approved' AND EXISTS ("
+    ("schedule", "SELECT jsonb_build_object('production_id', p.id) FROM productions p WHERE p.status='approved' AND " + RELEASABLE + " AND EXISTS ("
                  "SELECT 1 FROM platform_accounts pa WHERE pa.channel_id=p.channel_id AND pa.enabled "
                  "AND (p.format<>'long-16x9' OR p.source<>'auto' OR pa.platform IN ('youtube','dryrun')) AND NOT EXISTS ("
                  "SELECT 1 FROM publications pu WHERE pu.production_id=p.id AND pu.platform_account_id=pa.id))"),
-    ("publish", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='scheduled' AND scheduled_for <= now()"),
+    ("publish", "SELECT jsonb_build_object('publication_id', pu.id) FROM publications pu JOIN productions p ON p.id=pu.production_id "
+                f"WHERE pu.status='scheduled' AND pu.scheduled_for <= now() AND {RELEASABLE}"),
     ("verify", "SELECT jsonb_build_object('publication_id', id) FROM publications WHERE status='processing'"),
     # Phase 7: a snapshot per published video per age bucket once that age is reached
     ("analytics", "SELECT jsonb_build_object('publication_id', pu.id, 'bucket', b.key) FROM publications pu "
@@ -400,12 +344,12 @@ STAGES += [
 ]
 
 # Deterministic checks give the same answer on retry; don't burn CPU repeating them.
-MAX_ATTEMPTS = {"style_reference": 1, "video_qa": 1, "render": 2, "bot_review": 3, "ingest": 2, "trend_radar": 2, "outlier_scan": 2}
+MAX_ATTEMPTS = {"style_reference": 1, "video_qa": 1, "render": 4, "bot_review": 3, "ingest": 2, "trend_radar": 2, "outlier_scan": 2}
 
 PRIORITY = {"style_reference": 120, "watchdog": 1, "report": 3, "analytics": 160, "portfolio": 170, "trend_radar": 145, "outlier_scan": 155, "package_test": 165, "clips": 95, "publish": 5, "verify": 6, "schedule": 7, "playback_check": 10, "bot_review": 12, "metadata": 20, "video_qa": 30, "ingest": 36, "transcribe": 35, "detect": 34, "curated_storyboard": 33, "render": 40, "animate": 42, "assets": 45, "subtitles": 50, "tts": 60, "storyboard": 70, "script": 80, "start_production": 90, "topic_qa": 150, "research": 200}
 
 
-JOB_TIMEOUT_S = {"style_reference": 1800, "ingest": 2400, "render": 3600, "publish": 3600}   # a 10 minute upload takes longer than the 30 minute default allows
+JOB_TIMEOUT_S = {"style_reference": 1800, "ingest": 2400, "render": 6 * 3600, "publish": 3600}   # a 10 minute upload takes longer than the 30 minute default allows
 
 
 # Self-healing: a dead production stage is reworked from the earliest stage that can change its outcome
@@ -440,9 +384,6 @@ def heal(c):
         target = rework_target(kind, n, error or "")
         c.execute("UPDATE jobs SET status='failed' WHERE status='dead' AND kind=%s AND payload->>'production_id'=%s", (kind, pid))  # unblocks the feeder
         c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (target, pid))
-        if kind == "render":  # whoever drew it failed: fetch footage and draw it the plain way here
-            c.execute("UPDATE productions p SET visuals='stock' WHERE p.id=%s AND p.visuals IS DISTINCT FROM 'stock' "
-                      "AND NOT (p.visuals='blender' AND " + WAITS + ")", (pid,))
         detail = {"job_id": jid, "stage": kind, "to": target, "rework": n + 1, "error": error}
         event(c, "feeder", "production", pid, "auto_rework" if target != "failed" else "auto_failed", detail)
         log.info("healer %s %s", pid, detail)
@@ -510,11 +451,10 @@ def feed_once():
     queued = []
     with pool.connection() as c:
         revive(c)
-        release_from_mac(c)
         heal(c)
         reset_stalled(c)
         for kind, sql in STAGES:
-            if kind not in ENABLED | set(MAC_KINDS):
+            if kind not in ENABLED | set(REMOTE_KINDS):
                 continue  # stage not enabled on this worker
             for (payload,) in c.execute(sql).fetchall():
                 # A dead production stage is not re-queued as is; heal() reworks or fails it.
@@ -613,39 +553,13 @@ def health():
     return {"ok": True, "kinds": KINDS}
 
 
-app.include_router(remote.router(pool, auth, claim, finish, set_worker, mac_renders, cli_subs_on))
+app.include_router(remote.router(pool, auth, claim, finish, set_worker, postpone, cli_subs_on))
+app.include_router(budget.router(pool, auth))
 
 
-class MacRender(BaseModel):
+class Switch(BaseModel):
     enabled: bool
     actor: str = Field(min_length=1, max_length=100)
-
-
-def mac_state(c):
-    online, busy = c.execute("SELECT count(*) > 0, count(current_job) > 0 FROM workers WHERE host<>%s AND kind<>'archive' "
-                             "AND heartbeat_at > now() - interval '1 minute'", (HOST,)).fetchone()
-    return {"enabled": mac_renders(c), "online": online, "busy": busy}
-
-
-@app.get("/mac-render", dependencies=[Depends(auth)])
-def mac_render():
-    with pool.connection() as c:
-        return mac_state(c)
-
-
-@app.post("/mac-render", dependencies=[Depends(auth)])
-def set_mac_render(b: MacRender):
-    with pool.connection() as c:
-        c.execute("INSERT INTO settings (key, value) VALUES ('mac_render', %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, "
-                  "updated_at=now()", (Jsonb({"enabled": b.enabled}),))
-        curated.event(c, b.actor, "settings", "mac_render", "mac_render_on" if b.enabled else "mac_render_off")
-        if not b.enabled:
-            # Disconnect now: hand the Mac's running jobs back (its next heartbeat is refused and it stops). Its row stays,
-            # marked switched off by an epoch heartbeat, so the office keeps its room and the watchdog does not call it dead.
-            c.execute("UPDATE jobs SET status='queued', worker=NULL, attempts=greatest(attempts-1, 0), run_after=now() "
-                      "WHERE status='running' AND worker IN (SELECT name FROM workers WHERE host<>%s)", (HOST,))
-            c.execute("UPDATE workers SET state='idle', current_job=NULL, heartbeat_at='epoch' WHERE host<>%s AND kind<>'archive'", (HOST,))
-        return mac_state(c)
 
 
 @app.get("/cli-subs", dependencies=[Depends(auth)])
@@ -655,7 +569,7 @@ def get_cli_subs():
 
 
 @app.post("/cli-subs", dependencies=[Depends(auth)])
-def set_cli_subs(b: MacRender):
+def set_cli_subs(b: Switch):
     with pool.connection() as c:
         c.execute("INSERT INTO settings (key, value) VALUES ('cli_subs', %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, "
                   "updated_at=now()", (Jsonb({"enabled": b.enabled}),))
@@ -1106,11 +1020,6 @@ def review(pid: str, r: ReviewIn):
             if status != "awaiting_review":
                 raise HTTPException(409, "revise a curated video once it is waiting for review")
             new = "storyboard"
-            # A revised script video is drawn in Blender again, not with the choice stored at first render
-            # (stock when the Mac was full or away). While the Mac is off or away it waits in the queue.
-            if source == "script":
-                c.execute("UPDATE productions SET visuals='blender' WHERE id=%s AND style IS NOT NULL "
-                          "AND EXISTS (SELECT 1 FROM settings WHERE key='render' AND value->>'visuals'='blender')", (pid,))
         elif r.decision == "revise":
             stages = [tags[t]["stage"] for t in r.reasons if tags[t]["stage"]] or ["scripting"]
             new = min(stages, key=lambda s: STAGE_ORDER.index(s) if s in STAGE_ORDER else 0)

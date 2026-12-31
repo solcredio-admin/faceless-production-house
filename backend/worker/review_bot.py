@@ -140,8 +140,8 @@ def review_messages(training, candidate, tags):
         "exactly why. Evidence includes text, storyboard descriptions, source facts, and technical "
         "and subtitle QA, but no video frames or audio. Owner examples include scarce approvals plus recent "
         "corrections, so treat approval examples as a high bar and corrections as explicit disqualifiers. "
-        "Do not claim to have seen the pixels or infer what stock footage "
-        "actually depicts, or heard the narration. If approval depends on unseen visuals, voice quality, factual "
+        "Do not claim to have seen the pixels "
+        "or heard the narration. If approval depends on unseen visuals, voice quality, factual "
         "verification beyond the supplied facts, or any uncertain judgment, do not approve. Never use "
         "good_visuals or good_voice as approval evidence. Never approve incomplete, failed, or missing technical "
         "or subtitle QA. "
@@ -158,6 +158,66 @@ def review_messages(training, candidate, tags):
     }
     return [{"role": "system", "content": system},
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
+
+
+SCRIPT_REVIEW = (
+    "You review scripts for short educational videos before they are drawn. Drawing takes hours, so a weak script must stop here, and a "
+    "good one must not be held up. Judge only what the script says; the picture, voice and captions are checked later. Reject for a concrete "
+    "defect a viewer would notice: an opening line without a specific, surprising detail; a claim the supplied facts do not support or "
+    "contradict; filler or meta narration about the video itself; a story that does not follow; repetition; an ending without a takeaway. "
+    "Do not reject for taste, for something that could merely be better, or for facts you cannot check beyond the sheet if the sheet supports "
+    "them. Treat the owner's corrections as disqualifiers. Return only JSON with decision (approve or reject), confidence (0 to 1), reasons "
+    "(1 to 4 reason tags: positive ones to approve, problem ones to reject) and notes (at most three sentences; for a rejection, quote the "
+    "line and say how to fix it)."
+)
+
+
+def script_verdict(c, pid):
+    """The stored review of exactly this script, or None."""
+    row = c.execute("SELECT detail FROM events WHERE entity='production' AND entity_id=%s AND action='script_review' AND detail->>'script_sha256'="
+                    "(SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='script' ORDER BY version DESC LIMIT 1) ORDER BY id DESC LIMIT 1", (pid, pid)).fetchone()
+    return row[0] if row else None
+
+
+def before_drawing(pid):
+    """Reviews an automatic video's script before Blender spends hours on it. None: draw it. Else the script goes back to be
+    rewritten (or the video is rejected once its repairs are used up) and the result of that is returned."""
+    with db() as c:
+        row = c.execute("SELECT p.source, ch.name, t.title, p.status FROM productions p JOIN channels ch ON ch.id=p.channel_id "
+                        "JOIN topics t ON t.id=p.topic_id WHERE p.id=%s", (pid,)).fetchone()
+        setting = c.execute("SELECT value FROM settings WHERE key='review_bot'").fetchone()[0]
+        if row[0] != "auto" or not setting.get("enabled"):
+            return None
+        judgment = script_verdict(c, pid)
+        if not judgment:
+            path, _ = latest(c, pid, "script")
+            script = path.read_text()
+            if unsafe := explicit(script):
+                judgment = {"decision": "reject", "confidence": 1.0, "reasons": ["other"], "notes": f"Explicit wording: {', '.join(unsafe[:5])}."}
+            else:
+                facts = json.loads(latest(c, pid, "factsheet")[0].read_text())
+                tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
+                tags = {t: v for t, v in tags.items() if t not in UNVERIFIABLE_APPROVAL_TAGS}   # nothing to see or hear yet
+                training = c.execute("SELECT channel_id, decision, reasons, notes FROM feedback WHERE reviewer <> 'quality-bot' "
+                                     "AND template IS DISTINCT FROM 'curated' ORDER BY created_at DESC LIMIT 500").fetchall()
+                messages = review_messages(training, {"channel": row[1], "topic": row[2], "script": script[:10000], "verified_facts": facts.get("facts", [])[:45]}, tags)
+                messages[0]["content"] = SCRIPT_REVIEW
+                c.commit()
+                reply, _ = llm.complete(c, "writer", messages, max_tokens=700, production_id=pid, task="quality_review", temperature=0.1, schema=reply_schema(tags))
+                judgment = parse_judgment(reply, tags, threshold=0)
+                if judgment.get("unanswered"):
+                    c.commit()  # keep the ai_usage row
+                    raise RuntimeError("the script review came back unreadable")
+            sha = c.execute("SELECT sha256 FROM artifacts WHERE production_id=%s AND kind='script' ORDER BY version DESC LIMIT 1", (pid,)).fetchone()[0]
+            c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('quality-bot','production',%s,'script_review',%s)",
+                      (pid, Jsonb({**judgment, "script_sha256": sha})))
+        if judgment["decision"] != "reject":
+            return None
+        cfg = c.execute("SELECT value FROM settings WHERE key='autonomy'").fetchone()
+        revised = revise.surgical_auto_revise(c, pid, "script", judgment["notes"], max_auto_revisions=int((cfg[0] if cfg else {}).get("max_auto_revisions", 2)))
+        if not revised:
+            set_status(c, pid, "rejected", {"why": "script review", "notes": judgment["notes"]})
+        return {"production_id": pid, "script_review": judgment["notes"], "sent_to": revised["target"] if revised else "rejected"}
 
 
 def approve(c, pid, render_sha, metadata_sha, notes):
@@ -279,38 +339,36 @@ def review(payload):
                 "notes": "Multimodal QA flagged: " + "; ".join(mm_issues[:3]),
             }
             model = "multimodal-gate"
+        elif (seen := script_verdict(c, pid)) and seen["decision"] == "approve":  # reviewed before it was drawn, and unchanged since
+            judgment = {k: seen[k] for k in ("decision", "confidence", "reasons", "notes")}
+            model = "script-review"
         else:
             script = latest(c, pid, "script")[0].read_text()
             board = json.loads(latest(c, pid, "storyboard")[0].read_text())
             facts = json.loads(latest(c, pid, "factsheet")[0].read_text())
-            scene_assets = c.execute(
-                "SELECT kind, meta FROM artifacts WHERE production_id=%s AND kind LIKE 'scene%%_video' ORDER BY kind", (pid,)
-            ).fetchall()
             is_long = fmt == "long-16x9"
             candidate = {
                 "production_id": pid, "channel": channel_name, "format": fmt, "topic": topic, "topic_score": float(topic_score),
                 "script": script[:10000 if is_long else 5000], "verified_facts": facts.get("facts", [])[:45 if is_long else 25],
                 "source_url": facts.get("source_url"),
                 "scenes": [{"scene": s.get("scene"), "narration": s.get("narration"),
-                            "asset_query": s.get("asset_query"), "on_screen_text": s.get("on_screen_text")}
+                            "on_screen_text": s.get("on_screen_text")}
                            for s in board.get("scenes", [])[:12]],
                 "technical_qa": qa[1], "subtitle_qa": subtitle_qa,
                 "multimodal_qa": mm_report,
-                "stock_asset_queries": [{"scene": k, "query": m.get("query")} for k, m in scene_assets],
             }
             training = c.execute(
                 "SELECT channel_id, decision, reasons, notes FROM feedback WHERE reviewer <> 'quality-bot' AND template IS DISTINCT FROM 'curated' "
                 "ORDER BY created_at DESC LIMIT 500"
             ).fetchall()
             tags = c.execute("SELECT value->'tags' FROM settings WHERE key='feedback'").fetchone()[0]
-            config = c.execute("SELECT value->'writer' FROM settings WHERE key='llm'").fetchone()[0]
             c.commit()
-            response, _ = llm.complete(
+            response, used = llm.complete(
                 c, "writer", review_messages(training, candidate, tags), max_tokens=700,
                 production_id=pid, task="quality_review", temperature=0.1, schema=reply_schema(tags),
             )
             judgment = parse_judgment(response, tags)
-            model = config["model"]
+            model = used.get("model") or "unknown"
 
         judgment = automated_outcome(judgment)
 

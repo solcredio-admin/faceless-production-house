@@ -1,26 +1,27 @@
-"""Mac render worker: claims render jobs from the VM worker API over the tailnet and renders them here.
-It also runs the curated storyboard step with Claude, through this Mac's own Claude Code login (no API key).
+"""The renderer: claims render jobs from the worker API and draws them with Blender, on the CPU of the server (compose service `renderer`).
+It also asks Agy or Claude for the scene designs and the edits of uploaded videos, through the CLI bridge (llm.py).
 
 CLI: python render_worker.py [--once]
-Settings come from worker/mac/.env (see .env.example) or the environment. Normally run by launchd (install_agent.py).
+Settings come from the environment (or a .env next to this file, for a run by hand).
 
-Local work is deleted only after the NAS copy is verified AND the VM has accepted the upload. Failed jobs stay in WORK_DIR.
+A video takes hours, so its design and finished frames are kept in WORK_DIR/drawn: a restart, an outage or a new voice track goes on
+from there. They are removed after KEEP_DRAWN_DAYS.
 """
-import argparse, fcntl, hashlib, json, logging, os, shutil, socket, subprocess, sys, tempfile, threading, time
+import argparse, hashlib, json, logging, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE / "motion"), str(HERE.parents[1] / "backend" / "worker"), str(HERE.parents[1] / "scripts")]
-from render_motion import font_files, render as render_motion, render_backdrop
+from render_motion import blender_path, font_files, render as render_motion, render_backdrop
 from compose import ENCODERS, composite
-import claude_cli
 import chapters
+import llm
 import scene_design
 import curated_stages
 
 log = logging.getLogger("render-worker")
-HEARTBEAT_S, UNREACHABLE_S, POLL_S = 20, 120, 10
+HEARTBEAT_S, UNREACHABLE_S, POLL_S, KEEP_DRAWN_DAYS = 20, 120, 10, 3
 FONTS = Path(os.environ.get("FPHOUSE_FONTS_DIR") or HERE.parents[1] / "fonts")
 
 
@@ -32,17 +33,15 @@ def settings(env_file=HERE / ".env"):
             if sep and not key.lstrip().startswith("#"):
                 values[key.strip()] = value.strip().strip("\"'")
     values.update({k: v for k, v in os.environ.items() if v})
-    missing = [k for k in ("WORKER_URL", "WORKER_TOKEN", "NAS_STAGING_DIR") if not values.get(k)]
+    missing = [k for k in ("WORKER_URL", "WORKER_TOKEN", "WORK_DIR") if not values.get(k)]
     if missing:
         sys.exit(f"ERROR: set {', '.join(missing)} in {env_file}")
     encoder = values.get("RENDER_ENCODER") or "libx264"
     if encoder not in ENCODERS:
         sys.exit(f"ERROR: RENDER_ENCODER must be one of {sorted(ENCODERS)}")
     host = socket.gethostname().split(".")[0]
-    return {"url": values["WORKER_URL"].rstrip("/"), "token": values["WORKER_TOKEN"], "nas": Path(values["NAS_STAGING_DIR"]),
-            "work": Path(values.get("WORK_DIR") or Path.home() / "Library/Application Support/FPHouse/render").expanduser(),
-            "encoder": encoder, "name": values.get("WORKER_NAME") or f"{host}-render", "host": host,
-            "staging_is_local": values.get("STAGING_IS_LOCAL") == "1"}
+    return {"url": values["WORKER_URL"].rstrip("/"), "token": values["WORKER_TOKEN"], "work": Path(values["WORK_DIR"]).expanduser(),
+            "encoder": encoder, "name": values.get("WORKER_NAME") or f"{host}-render", "host": host}
 
 
 class Api:
@@ -75,8 +74,6 @@ class Api:
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        if hasattr(fcntl, "F_NOCACHE"):
-            fcntl.fcntl(f.fileno(), fcntl.F_NOCACHE, 1)  # read the NAS copy back from the share, not from our page cache
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
@@ -96,7 +93,7 @@ class Heartbeat(threading.Thread):
         except urllib.error.HTTPError as e:
             if e.code == 409:
                 self.lost.set()
-                # switched off in the dashboard (or the job was reassigned): stop Blender, ffmpeg or Claude now
+                # the job was reassigned: stop Blender or ffmpeg now
                 subprocess.run(["pkill", "-P", str(os.getpid())], capture_output=True)
             log.warning("heartbeat job %s: HTTP %s", self.job_id, e.code)
         except (OSError, ValueError) as e:
@@ -129,15 +126,10 @@ def fetch(api, job_id, work):
     (src / "inputs.json").write_text(json.dumps(inputs, indent=2))
     if inputs.get("curated"):
         files = {"source": download(api, job_id, inputs["source"], src / "source.mp4")}
-        for i, b in enumerate(inputs["broll"]):
-            files[f"broll{i}"] = download(api, job_id, b["file"], src / f"broll{i:02d}.mp4")
         return inputs, files
     files = {"narration": download(api, job_id, inputs["narration"], src / "narration.wav")}
     if inputs["music"]:
         files["music"] = download(api, job_id, inputs["music"], src / "music")
-    for item in inputs["footage"]:
-        n = int(item["scene"])
-        files[f"scene{n}"] = download(api, job_id, item, src / f"scene{n:02d}.mp4")
     for i, cue in enumerate(inputs["sfx"]):
         files[f"sfx{i}"] = download(api, job_id, cue["file"], src / f"sfx{i:02d}")
     return inputs, files
@@ -147,21 +139,9 @@ def needs_motion(plan):
     return bool(plan["text"] or plan["counters"] or plan["callouts"]) or any(s["transition"] != "cut" for s in plan["scenes"])
 
 
-def upload_to_nas(source, dest):
-    """Copy under a temporary name, verify the bytes on the share, then rename into place."""
-    want = sha256(source)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(dest.name + ".part")
-    shutil.copyfile(source, part)
-    if sha256(part) != want:
-        raise RuntimeError(f"NAS copy {part} does not match the local render")
-    os.replace(part, dest)
-    return want
-
-
-def report(api, job_id, mp4, sha, nas_path, beat, attempts=6):
+def report(api, job_id, mp4, beat, attempts=6):
     """Hand the MP4 to the VM (QA and publishing read it there). Retries while the VM is away."""
-    query = urllib.parse.urlencode({"worker": api.cfg["name"], "sha256": sha, "nas_path": nas_path, "encoder": api.cfg["encoder"]})
+    query = urllib.parse.urlencode({"worker": api.cfg["name"], "sha256": sha256(mp4), "encoder": api.cfg["encoder"]})
     data = mp4.read_bytes()
     for attempt in range(attempts):
         beat.check()
@@ -179,29 +159,49 @@ def report(api, job_id, mp4, sha, nas_path, beat, attempts=6):
     raise RuntimeError(f"the VM did not accept the upload: {error}")
 
 
+def ask(api, job_id, task):
+    """llm.ask for this job, with its tokens recorded."""
+    def call(messages, schema):
+        started = time.monotonic()
+        text, tin, tout, provider, model = llm.ask(messages, schema, timeout_s=900)
+        try:
+            api.json("POST", f"/remote/jobs/{job_id}/usage", {"worker": api.cfg["name"], "task": task, "provider": provider, "model": model,
+                                                              "input_tokens": tin, "output_tokens": tout, "seconds": round(time.monotonic() - started, 1)})
+        except (OSError, ValueError) as e:  # the answer is paid for: a missing count must not throw it away
+            log.warning("tokens of job %s could not be recorded: %s", job_id, e)
+        return text
+    return call
+
+
 def storyboard_job(api, job_id):
-    """Send the transcript (text only) to Claude and hand the reply to the VM, which validates it."""
-    cfg = api.cfg
+    """Send the transcript (text only) to Agy or Claude and hand the reply to the VM, which validates it."""
     beat = Heartbeat(api, job_id)
     beat.start()
     try:
-        ask = api.json("GET", f"/remote/jobs/{job_id}/inputs?" + urllib.parse.urlencode({"worker": cfg["name"]}))
-        if not ask.get("cli_subs", True) or claude_cli.is_killed():
-            raise RuntimeError("CLI subscription kill switch is active")
-        reply, usage = claude_cli.complete(None, "claude", [{"role": "system", "content": ask["system"]},
-                                                            {"role": "user", "content": ask["prompt"]}], schema=ask["schema"])
+        want = api.json("GET", f"/remote/jobs/{job_id}/inputs?" + urllib.parse.urlencode({"worker": api.cfg["name"]}))
+        reply = ask(api, job_id, "curated_storyboard")([{"role": "system", "content": want["system"]}, {"role": "user", "content": want["prompt"]}], want["schema"])
         beat.check()
-        api.json("POST", f"/remote/jobs/{job_id}/storyboard",
-                 {"worker": cfg["name"], "reply": reply, "model": usage.get("model") or "claude-opus-5-5",
-                  **{k: usage.get(k, 0) for k in ("input_tokens", "output_tokens", "seconds")}})
-        log.info("job %s storyboard accepted via %s (%s)", job_id, usage.get("provider", "cli"), usage.get("model", ""))
+        api.json("POST", f"/remote/jobs/{job_id}/storyboard", {"worker": api.cfg["name"], "reply": reply})
         return True
+    except llm.BudgetWait as e:
+        return hand_back(api, job_id, e)
     except Exception as e:
         log.exception("storyboard job %s failed", job_id)
         report_failure(api, job_id, e)
         return False
     finally:
         beat.done.set()
+
+
+def hand_back(api, job_id, wait=None):
+    """The job goes back to the queue without a failed attempt, until the subscriptions answer again if that is what it waits for."""
+    body = {"worker": api.cfg["name"], **({"retry_at": wait.retry_at.isoformat(), "why": str(wait)[:1000], "broken": wait.broken} if wait else {})}
+    try:
+        api.json("POST", f"/remote/jobs/{job_id}/release", body)
+        log.info("job %s handed back: %s", job_id, wait or "stopping")
+    except (OSError, ValueError):
+        log.warning("could not hand job %s back; the VM requeues it when heartbeats stop", job_id)
+    return False
 
 
 def report_failure(api, job_id, e):
@@ -212,77 +212,85 @@ def report_failure(api, job_id, e):
         log.warning("could not report the failure; the VM requeues the job when heartbeats stop")
 
 
+def drawn_folder(cfg, inputs):
+    """Where the picture of exactly this video is kept. Sound is not part of it, so a new mix does not draw anything again."""
+    seen = json.dumps([inputs[k] for k in ("storyboard", "words", "motion_plan")], sort_keys=True)
+    folder = cfg["work"] / "drawn" / f"{Path(inputs['production_id']).name}-{hashlib.sha256(seen.encode()).hexdigest()[:12]}"
+    folder.mkdir(parents=True, exist_ok=True)
+    os.utime(folder)
+    for old in folder.parent.iterdir():
+        if old.stat().st_mtime < time.time() - KEEP_DRAWN_DAYS * 86400:
+            shutil.rmtree(old, ignore_errors=True)
+    return folder
+
+
+def draw(part, folder, call, check):
+    """The text layer and the 3D scenes of a whole Short or of one chapter; finished pieces already in folder are used as they are.
+    -> (overlay, backdrop) frame folders."""
+    design = folder / "design.json"
+    if design.is_file():
+        part["motion_plan"]["scenes"] = json.loads(design.read_text())
+    else:
+        scene_design.design(part, call)
+        design.write_text(json.dumps(part["motion_plan"]["scenes"]))
+        log.info("%s scenes: %s", part["production_id"], " | ".join(s["shows"] for s in part["motion_plan"]["scenes"]))
+    check()
+    overlay = None
+    if needs_motion(part["motion_plan"]):
+        overlay = folder / "motion" / "frames"
+        if not (folder / "motion" / "manifest.json").is_file():
+            shutil.rmtree(folder / "motion", ignore_errors=True)
+            render_motion(part["motion_plan"], folder / "motion")
+    check()
+    return overlay, render_backdrop(part["motion_plan"], folder / "backdrop")
+
+
 def run_job(api, job):
     if job.get("kind") == "curated_storyboard":
         return storyboard_job(api, int(job["id"]))
     cfg, job_id = api.cfg, int(job["id"])
     cfg["work"].mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=f"job-{job_id}-", dir=cfg["work"]))
+    work = Path(tempfile.mkdtemp(prefix="job-", dir=cfg["work"]))
     beat = Heartbeat(api, job_id)
     beat.start()
+    folder = None
     try:
         inputs, files = fetch(api, job_id, work)
         beat.check()
-        if inputs.get("curated"):  # the style's Blender layer over the speaker; captions stay ASS
+        call = ask(api, job_id, "scene_design")
+        if inputs.get("curated"):  # the style's drawn layer over the speaker; captions stay ASS
             render_motion(curated_stages.motion_plan(inputs), work / "motion")
-            beat.check()
             mp4 = curated_stages.compose(work, inputs, files, ENCODERS[cfg["encoder"]], FONTS, work / "motion" / "frames")
+        elif inputs["storyboard"].get("chapters"):
+            # shortcut: chapters of an episode that never finishes stay here (about 100 MB), delete them by hand if they pile up
+            keep = cfg["work"] / "chapters" / Path(inputs["production_id"]).name
+            mp4 = chapters.render_episode(work, inputs, files, FONTS, cfg["encoder"], keep, lambda part, to: draw(part, to, call, beat.check), beat.check)
         else:
-            def draw(part, folder):
-                """The text layer and, for Blender videos, the 3D scenes of a whole Short or of one chapter."""
-                overlay = backdrop = None
-                if needs_motion(part["motion_plan"]):
-                    render_motion(part["motion_plan"], folder / "motion")
-                    overlay = folder / "motion" / "frames"
-                beat.check()
-                if part.get("visuals") == "blender":  # full 3D scenes instead of stock footage
-                    if not inputs.get("cli_subs", True) or claude_cli.is_killed():
-                        raise RuntimeError("CLI subscription kill switch is active")
-                    usage = scene_design.design(part)  # shortcut: this CLI call is not in ai_usage, send it with the output to count it
-                    (folder / "design.json").write_text(json.dumps(part["motion_plan"]["scenes"]))
-                    log.info("job %s scenes designed via %s (%s) in %s s: %s", job_id, usage.get("provider", "cli"),
-                             usage.get("model", ""), usage["seconds"], " | ".join(s["shows"] for s in part["motion_plan"]["scenes"]))
-                    beat.check()
-                    backdrop = render_backdrop(part["motion_plan"], folder / "backdrop")
-                    beat.check()
-                return overlay, backdrop
-
-            if inputs["storyboard"].get("chapters"):
-                # shortcut: chapters of an episode that never finishes stay here (about 100 MB), delete them by hand if they pile up
-                keep = cfg["work"] / "chapters" / Path(inputs["production_id"]).name
-                mp4 = chapters.render_episode(work, inputs, files, FONTS, cfg["encoder"], keep, draw, beat.check)
-            else:
-                overlay, backdrop = draw(inputs, work)
-                mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"], backdrop)
+            folder = drawn_folder(cfg, inputs)
+            overlay, backdrop = draw(inputs, folder, call, beat.check)
+            mp4 = composite(work, inputs, files, overlay, FONTS, cfg["encoder"], backdrop)
         beat.check()
-        dest = cfg["nas"] / Path(inputs["production_id"]).name / f"job-{job_id}" / "final.mp4"
-        sha = upload_to_nas(mp4, dest)
-        result = report(api, job_id, mp4, sha, str(dest), beat)
-        shutil.rmtree(work)  # only now: verified on the NAS and accepted by the VM
+        result = report(api, job_id, mp4, beat)
         shutil.rmtree(cfg["work"] / "chapters" / Path(inputs["production_id"]).name, ignore_errors=True)
-        if cfg.get("staging_is_local"):  # no NAS share on this Mac: the VM has the file, don't fill the disk
-            shutil.rmtree(dest.parent, ignore_errors=True)
-        else:
-            # Prune old staging folders (>24h) once accepted by the VM so NAS staging never grows unbounded
-            cutoff = time.time() - 86400
-            try:
-                for pdir in cfg["nas"].iterdir():
-                    if pdir.is_dir() and pdir != dest.parent.parent and pdir.stat().st_mtime < cutoff:
-                        shutil.rmtree(pdir, ignore_errors=True)
-            except OSError:
-                pass
         log.info("job %s done: %s %s MB", job_id, result["production_id"], result["mb"])
         return True
+    except llm.BudgetWait as e:
+        return hand_back(api, job_id, e)
     except Exception as e:
         if beat.lost.is_set():
-            shutil.rmtree(work, ignore_errors=True)  # the server has the job again
-            log.info("job %s handed back to the server", job_id)
+            log.info("job %s was taken back by the server", job_id)
             return False
-        log.exception("job %s failed; local work kept in %s", job_id, work)
+        log.exception("job %s failed", job_id)
+        if folder and job["attempts"] >= 2:  # what is kept may be what fails: the next try starts from a new design
+            shutil.rmtree(folder, ignore_errors=True)
         report_failure(api, job_id, e)
         return False
+    except SystemExit:  # SIGTERM: a new version is being installed; the frames drawn so far are kept
+        hand_back(api, job_id)
+        raise
     finally:
         beat.done.set()
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def step(api):
@@ -294,9 +302,6 @@ def step(api):
             log.info("VM API is back; claiming again")
         except OSError as e:
             log.warning("VM API unreachable for %s s or more, not claiming: %s", UNREACHABLE_S, e)
-        return None
-    if not cfg["nas"].is_dir():  # claiming now would only burn a render attempt
-        log.warning("NAS staging folder %s is not mounted, not claiming", cfg["nas"])
         return None
     try:
         job = api.json("POST", "/remote/claim", {"worker": cfg["name"], "host": cfg["host"],
@@ -317,6 +322,10 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = settings()
     font_files(["Anton", "DejaVu Sans"])  # fail at start, not mid-render
+    blender_path()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    for left in cfg["work"].glob("job-*"):  # of a run that was killed
+        shutil.rmtree(left, ignore_errors=True)
     api = Api(cfg)
     log.info("%s polling %s, encoder %s", cfg["name"], cfg["url"], cfg["encoder"])
     if a.once:
