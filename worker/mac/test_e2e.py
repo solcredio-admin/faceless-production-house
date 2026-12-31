@@ -201,9 +201,9 @@ class EndToEnd(unittest.TestCase):
         self.assertGreater(ducking, 6, "music is ducked under narration")
         self.assertGreater(level(mp4, 4000, 19.0, 0.2) - level(mp4, 4000, 18.6, 0.2), 20, "SFX at its cue time")
 
-        counter = frame(mp4, 10.8)[350:850]  # the count-up for "24" (spoken at 9.35 s), accent #ffd23f
+        counter = frame(mp4, 10.8)[180:420]  # the count-up for "24" (spoken at 9.35 s), accent #ffd23f
         yellow = (counter[..., 0] > 200) & (counter[..., 1] > 170) & (counter[..., 2] < 130)
-        self.assertGreater(yellow.sum(), 3000, "Blender overlay is composited")
+        self.assertGreater(yellow.sum(), 3000, "text layer is composited")
         captions = frame(mp4, 8.5)[1380:1510]
         self.assertGreater((captions.min(axis=2) > 220).sum(), 500, "captions are burned in")
         print(f"\nworker {took:.0f} s, {result['mb']} MB, {lufs} LUFS, {peak} dBTP, ducking {ducking:.1f} dB, {beats} heartbeats")
