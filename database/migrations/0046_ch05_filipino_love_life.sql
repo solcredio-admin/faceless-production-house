@@ -11,3 +11,8 @@ UPDATE channels SET description = 'The psychology of Filipino love life: crushes
   "excluded": ["job", "employer", "hiring", "senate", "election", "president", "murder", "killed", "typhoon", "album", "concert", "eurovision", "disorder", "disease", "cancer", "drug", "bdsm", "penis"]
 }'::jsonb
 WHERE id = 'CH05';
+-- broad Love and Romance categories brought songs and films: dropped, more excluded words
+UPDATE channels SET strategy = jsonb_set(jsonb_set(strategy, '{wikipedia_categories}',
+  '["Intimate relationships", "Dating", "Online dating", "Interpersonal attraction", "Attachment theory", "Filipino values", "Marriage, unions and partnerships in the Philippines", "Family in the Philippines"]'),
+  '{excluded}', '["job", "employer", "hiring", "senate", "election", "president", "murder", "killed", "typhoon", "album", "concert", "eurovision", "disorder", "disease", "cancer", "drug", "bdsm", "penis", "sex", "erotic", "incel", "film", "song", "newsbreak", "american men", "homosexual", "transgender", "cruising"]')
+WHERE id = 'CH05';
