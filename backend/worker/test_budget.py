@@ -172,6 +172,11 @@ class Numbers(unittest.TestCase):
                 c.execute("INSERT INTO jobs (kind, payload, priority) VALUES ('render', %s, 40)", (json.dumps({"production_id": pid}),))
             backlog_ok = lambda: c.execute(f"SELECT {app.RENDER_BACKLOG_OK} FROM settings s WHERE s.key='content'").fetchone()[0]
             self.assertFalse(backlog_ok())
+            for ch in ("CH02", "CH06"):   # a ready topic each; CH06 has videos in the works, CH02 none
+                c.execute("UPDATE channels SET status='active' WHERE id=%s", (ch,))
+                c.execute("INSERT INTO topics (channel_id, title, normalized, status, score, qa) VALUES (%s, 'ready', 'ready', 'candidate', 99, '{\"passed\": true}')", (ch,))
+            start = next(q for k, q in app.STAGES if k == "start_production")
+            self.assertEqual([r[0]["channel_id"] for r in c.execute(start).fetchall()], ["CH02"])
         with mock.patch.object(app, "pool", self.pool):
             order = [app.claim("blender", "render")["payload"]["production_id"] for _ in range(4)]
         # CH01 never rendered, CH04 rendered 3 h ago, CH06 1 h ago; once claimed a channel's turn moves to the back

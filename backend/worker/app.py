@@ -267,7 +267,10 @@ STAGES = [
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
     ("start_production",  # active channels only, and nothing new while the subscriptions are used up: work in progress comes first
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
-     f"AND NOT {budget.PAUSED} AND {RENDER_BACKLOG_OK} "
+     f"AND NOT {budget.PAUSED} "
+     # a channel with nothing in the works still gets one, so no channel is left behind while the renderer catches up
+     f"AND ({RENDER_BACKLOG_OK} OR NOT EXISTS (SELECT 1 FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' "
+     "     AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review'))) "
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review')) "
      "    < (s.value->>'max_in_flight_per_channel')::int "
      # videos waiting for the owner don't stop production until they pile up
