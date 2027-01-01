@@ -98,6 +98,32 @@ class KeepsWork(unittest.TestCase):
             self.assertEqual((done, sent["release"]), ("stopped", {"worker": "mac"}))
             self.assertTrue(list((Path(tmp) / "drawn").glob("P-1-*/design.json")))
 
+    def test_timeout_and_upload_failure_on_second_attempt_keep_drawn_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done, _ = self.job(tmp, 2, scene_design=self.design([]),
+                               render_backdrop=mock.Mock(side_effect=subprocess.TimeoutExpired(["blender"], 14400)))
+            self.assertFalse(done)
+            self.assertTrue(list((Path(tmp) / "drawn").glob("P-1-*/design.json")))
+            done, _ = self.job(tmp, 2, scene_design=self.design([]),
+                               report=mock.Mock(side_effect=RuntimeError("upload failed")))
+            self.assertFalse(done)
+            self.assertTrue(list((Path(tmp) / "drawn").glob("P-1-*/design.json")))
+
+    def test_frames_that_cannot_be_assembled_twice_are_drawn_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            done, _ = self.job(tmp, 2, scene_design=self.design([]), composite=mock.Mock(side_effect=RuntimeError("bad frame")))
+            self.assertFalse(done)
+            self.assertFalse(list((Path(tmp) / "drawn").glob("P-1-*")))
+
+    def test_storyboard_job_hands_back_on_sigterm(self):
+        api = rw.Api({**CFG, "work": Path(tempfile.gettempdir())})
+        reply = lambda method, path, *a: {"system": "s", "prompt": "p", "schema": {}} if "/inputs" in path else {}
+        with mock.patch.object(api, "json", side_effect=reply) as call, \
+             mock.patch.object(rw.llm, "ask", side_effect=SystemExit(0)):
+            with self.assertRaises(SystemExit):
+                rw.storyboard_job(api, 9)
+        self.assertTrue(any(c.args[1] == "/remote/jobs/9/release" for c in call.call_args_list))
+
 
 def ffmpeg(*args):
     return subprocess.run(["ffmpeg", "-hide_banner", "-y", *map(str, args)], capture_output=True, text=True, check=True).stderr

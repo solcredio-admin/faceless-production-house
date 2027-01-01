@@ -16,7 +16,7 @@ export default function Terms() {
 
       <h2>Your content</h2>
       <p>You keep your rights in what you upload. Upload only material you own or are allowed to use. You give the service permission to store, edit and publish it as needed to produce the videos you ask for.</p>
-      <p>Videos can use AI voices, AI-assisted editing, stock footage and public sources. Review each video before approving it. You are responsible for what is published, including its accuracy and any disclosures a platform requires.</p>
+      <p>Videos can use AI voices, AI-assisted editing, generated 3D visuals and public sources. Review each video before approving it. You are responsible for what is published, including its accuracy and any disclosures a platform requires.</p>
 
       <h2>Platforms</h2>
       <p>Publishing to YouTube is subject to the <a href="https://www.youtube.com/t/terms">YouTube Terms of Service</a> and YouTube&apos;s community and monetization policies. Other platforms have their own terms.</p>

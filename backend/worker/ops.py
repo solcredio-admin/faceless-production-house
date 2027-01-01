@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
+import budget
 import llm
 from production import WORK, db
 
@@ -58,7 +59,8 @@ def checks(c, cfg):
     active = c.execute("SELECT count(*) FROM channels WHERE status='active'").fetchone()[0]
     last = c.execute("SELECT extract(epoch FROM now() - max(e.at)) / 3600 FROM events e JOIN productions p ON p.id=e.entity_id "
                      "WHERE e.entity='production' AND e.action='awaiting_review' AND p.source='auto'").fetchone()[0]
-    stalled = active and last is not None and last > cfg["stall_hours"]
+    paused = not llm.cli_subs_enabled(c) or bool(budget.paused_until(c))
+    stalled = active and not paused and last is not None and last > cfg["stall_hours"]
     out["pipeline_stall"] = f"no new video reached review in {last:.1f} h" if stalled else None
     down = [r[0] for r in c.execute("SELECT name FROM workers WHERE heartbeat_at < now() - interval '3 minutes' AND heartbeat_at <> 'epoch' AND name NOT LIKE '%%-noop-%%' "
                                     "AND name NOT LIKE '%%-sleep-%%' AND name NOT LIKE '%%-fail-%%'")]
