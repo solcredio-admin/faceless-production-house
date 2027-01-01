@@ -160,6 +160,31 @@ class Numbers(unittest.TestCase):
             body = client.get("/usage", headers={"Authorization": f"Bearer {app.TOKEN}"}).json()
         self.assertEqual(sorted(body), ["bridge", "by_task", "daily", "per_video", "render", "tokens"])
 
+    def test_topic_fit_check(self):
+        import topic_qa
+        bd = {"source": "wikipedia", "class": "approved_candidate", "components": {"demand": {"score": 90}, "reliability": {"evidence": "20,000 bytes"}}}
+        with self.pool.connection() as c:
+            c.execute("UPDATE channels SET strategy = strategy || '{\"fit_check\": true}', description='Filipino love life' WHERE id='CH02'")
+            ids = [c.execute("INSERT INTO topics (channel_id, title, normalized, score, score_breakdown) VALUES (%s, %s, %s, 80, %s) RETURNING id",
+                             (ch, t, t, json.dumps(bd))).fetchone()[0] for ch, t in (("CH02", "Ghosting"), ("CH02", "Baba Yaga"), ("CH01", "Robotics"))]
+        status = lambda: {r[0]: (r[1], r[2]) for r in self.pool.connection().__enter__().execute(
+            "SELECT id, status, qa->'checks'->>'fits_channel' FROM topics WHERE id = ANY(%s)", (ids,)).fetchall()}
+        with mock.patch.dict(os.environ, {"DATABASE_URL": self.pool.conninfo}), \
+             mock.patch.object(topic_qa, "fits", side_effect=llm.BudgetWait("used up")):
+            with self.assertRaises(llm.BudgetWait):
+                topic_qa.run({})
+        with self.pool.connection() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM topics WHERE id = ANY(%s) AND qa IS NULL", (ids[:2],)).fetchone()[0], 2)
+            self.assertIsNotNone(c.execute("SELECT qa FROM topics WHERE id=%s", (ids[2],)).fetchone()[0])   # other channels go on
+        with mock.patch.dict(os.environ, {"DATABASE_URL": self.pool.conninfo}), \
+             mock.patch.object(topic_qa, "fits", return_value={ids[0]}) as asked:
+            out = topic_qa.run({})
+        self.assertEqual([t for _, t in asked.call_args[0][2]], ["Ghosting", "Baba Yaga"])
+        self.assertEqual((out["passed"], out["off_niche"]), (1, 1))
+        got = status()
+        self.assertEqual((got[ids[0]], got[ids[1]]), (("candidate", "true"), ("archived", "false")))
+        self.assertIn("Filipino love life", topic_qa.fit_prompt({"name": "X", "description": "Filipino love life", "strategy": {}}, [(1, "a")])[1]["content"])
+
     def test_render_turns_and_backlog(self):
         with self.pool.connection() as c:
             for i, ch in enumerate(("CH06", "CH06", "CH06", "CH01", "CH04")):
