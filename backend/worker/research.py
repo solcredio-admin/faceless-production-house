@@ -394,7 +394,50 @@ def run(payload):
                 stats["last_error"] = f"{type(e).__name__}: {e}"[:200]
     if stats.get("errors", 0) >= max(5, len(cands) // 2):  # mostly failing: let the queue retry and alert
         raise RuntimeError(f"{stats['errors']} of {len(cands)} candidates failed; last: {stats['last_error']}")
+    if not stats["inserted"]:
+        stats["categories"] = grow_categories(ch_id)
     return stats
+
+
+CATEGORY_SCHEMA = {"type": "object", "properties": {"categories": {"type": "array", "items": {"type": "string"}}}, "required": ["categories"]}
+MAX_CATEGORIES = 40
+
+
+def grow_categories(ch_id, min_pages=15, every_h=12):
+    """A run that found nothing new has used up its categories: the small model suggests more, and each one
+    that exists on Wikipedia with enough articles joins the channel. At most once per every_h per channel."""
+    import llm  # not at the top: research runs without the bridge otherwise
+    with psycopg.connect(os.environ["DATABASE_URL"]) as c:
+        name, desc, strat = c.execute("SELECT name, description, strategy FROM channels WHERE id=%s", (ch_id,)).fetchone()
+        have = strat.get("wikipedia_categories") or []
+        if len(have) >= MAX_CATEGORIES:
+            return "full"
+        if c.execute("SELECT 1 FROM events WHERE entity='channel' AND entity_id=%s AND action='categories_grown' "
+                     "AND at > now() - make_interval(hours => %s)", (ch_id, every_h)).fetchone():
+            return "grown recently"
+        prompt = (f"YouTube channel: {name}. {desc or ''}\nAngle: {strat.get('angle', '')}\n"
+                  f"It finds topics in these English Wikipedia categories, and has used up their popular articles:\n{'; '.join(have)}\n\n"
+                  "Suggest 10 more English Wikipedia category names (exact names, without 'Category:') on the same subject, "
+                  "each holding many well-known articles this audience would watch a short video about. No songs, films or fiction. "
+                  'Answer with JSON: {"categories": [...]}')
+        try:
+            text, _ = llm.complete(c, "writer", [{"role": "user", "content": prompt}], max_tokens=500, task="category_ideas", temperature=0.3, schema=CATEGORY_SCHEMA)
+            ideas = json.loads(text[text.find("{"):text.rfind("}") + 1])["categories"]
+        except Exception as e:  # out of allowance or a bad reply: the next run that finds nothing asks again
+            return f"not grown ({type(e).__name__})"
+        added = []
+        for cat in ideas:
+            cat = str(cat).removeprefix("Category:").strip()
+            if not cat or cat in have or cat in added or len(have) + len(added) >= MAX_CATEGORIES:
+                continue
+            pages, subs = _members(c, cat)
+            if len(pages) + 10 * len(subs) >= min_pages:
+                added.append(cat)
+        if added:
+            c.execute("UPDATE channels SET strategy = jsonb_set(strategy, '{wikipedia_categories}', %s) WHERE id=%s", (Jsonb(have + added), ch_id))
+        c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('research','channel',%s,'categories_grown',%s)",
+                  (ch_id, Jsonb({"added": added, "suggested": ideas[:10]})))
+        return added
 
 
 def _score_one(c, cand, ch_id, strat, cfg, excluded, lengths, stats, views_by_title=None):

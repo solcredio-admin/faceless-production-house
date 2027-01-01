@@ -160,6 +160,23 @@ class Numbers(unittest.TestCase):
             body = client.get("/usage", headers={"Authorization": f"Bearer {app.TOKEN}"}).json()
         self.assertEqual(sorted(body), ["bridge", "by_task", "daily", "per_video", "render", "tokens"])
 
+    def test_grow_categories(self):
+        import research
+        reply = json.dumps({"categories": ["Volcanoes of Iceland", "Category:Supervolcanoes", "Tiny stub category", "Volcanoes"]})
+        sizes = {"Volcanoes of Iceland": (["a"] * 30, []), "Supervolcanoes": (["b"] * 5, ["x", "y"]), "Tiny stub category": (["c"], [])}
+        with self.pool.connection() as c:
+            c.execute("UPDATE channels SET strategy = strategy || '{\"wikipedia_categories\": [\"Volcanoes\"]}' WHERE id='CH03'")
+        with mock.patch.dict(os.environ, {"DATABASE_URL": self.pool.conninfo}), \
+             mock.patch.object(llm, "complete", return_value=(reply, {})) as ask, \
+             mock.patch.object(research, "_members", side_effect=lambda c, cat: sizes[cat]):
+            self.assertEqual(research.grow_categories("CH03"), ["Volcanoes of Iceland", "Supervolcanoes"])
+            self.assertEqual(research.grow_categories("CH03"), "grown recently")   # once per 12 hours
+            self.assertEqual(ask.call_count, 1)
+            self.assertEqual(ask.call_args.kwargs["task"], "category_ideas")
+        with self.pool.connection() as c:
+            self.assertEqual(c.execute("SELECT strategy->'wikipedia_categories' FROM channels WHERE id='CH03'").fetchone()[0],
+                             ["Volcanoes", "Volcanoes of Iceland", "Supervolcanoes"])
+
     def test_topic_fit_check(self):
         import topic_qa
         bd = {"source": "wikipedia", "class": "approved_candidate", "components": {"demand": {"score": 90}, "reliability": {"evidence": "20,000 bytes"}}}

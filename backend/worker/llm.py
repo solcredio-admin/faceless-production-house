@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 log = logging.getLogger("llm")
 
 RETRY_MIN = 10   # minutes to wait when nobody can say when the subscriptions are back
-LIGHT_TASKS = {"titles", "hooks", "visual_queries", "style_draft", "topic_fit"}   # menial: the small models do them
+LIGHT_TASKS = {"titles", "hooks", "visual_queries", "style_draft", "topic_fit", "category_ideas"}   # menial: the small models do them
 
 
 class BudgetWait(RuntimeError):
