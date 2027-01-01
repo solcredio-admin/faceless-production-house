@@ -281,7 +281,9 @@ STAGES = [
      "     AND (u.value->>'free_pct')::numeric > (g.value->>'min_free_pct')::numeric "
      "     FROM settings u, settings g WHERE u.key='nas_usage' AND g.key='storage'), true) "
      "AND EXISTS (SELECT 1 FROM topics t WHERE t.channel_id=ch.id AND t.status IN ('candidate','research','approved') AND (t.qa->>'passed')::boolean "
-     "    AND (t.status='approved' OR (NOT coalesce((s.value->>'require_topic_approval')::boolean, false) AND t.score >= (s.value->>'min_topic_score')::numeric)) "
+     "    AND (t.status='approved' OR (NOT coalesce((s.value->>'require_topic_approval')::boolean, false) "
+     # a channel whose sources bring in off-niche pages (CH05) can ask for approved topics only
+     "         AND NOT coalesce((ch.strategy->>'require_topic_approval')::boolean, false) AND t.score >= (s.value->>'min_topic_score')::numeric)) "
      "    AND t.id NOT IN (SELECT topic_id FROM productions))"),
 ] + [("storyboard", "SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='storyboard' AND source<>'video'"),
      ("curated_storyboard", "SELECT jsonb_build_object('production_id', id) FROM productions WHERE status='storyboard' AND source='video'")

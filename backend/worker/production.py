@@ -75,7 +75,9 @@ def start_production(payload):
             penalty = c.execute("SELECT (value->>'topic_penalty')::numeric FROM settings WHERE key='feedback'").fetchone()[0]
             row = c.execute(
                 "SELECT t.id, t.channel_id, t.formula_id FROM topics t WHERE t.channel_id=%s AND t.status IN ('candidate','research','approved') "
-                "AND (t.qa->>'passed')::boolean AND (t.status='approved' OR (NOT %s AND t.score >= %s)) AND t.id NOT IN (SELECT topic_id FROM productions) "
+                "AND (t.qa->>'passed')::boolean AND (t.status='approved' OR (NOT %s AND t.score >= %s "
+                "  AND NOT coalesce((SELECT (strategy->>'require_topic_approval')::boolean FROM channels WHERE id=t.channel_id), false))) "
+                "AND t.id NOT IN (SELECT topic_id FROM productions) "
                 f"ORDER BY (t.status='approved') DESC, {learning.TOPIC_ORDER_SQL} DESC LIMIT 1",  # the owner's picks go first
                 (payload["channel_id"], bool(cfg.get("require_topic_approval")), cfg["min_topic_score"], penalty)).fetchone()
         if not row:

@@ -177,6 +177,10 @@ class Numbers(unittest.TestCase):
                 c.execute("INSERT INTO topics (channel_id, title, normalized, status, score, qa) VALUES (%s, 'ready', 'ready', 'candidate', 99, '{\"passed\": true}')", (ch,))
             start = next(q for k, q in app.STAGES if k == "start_production")
             self.assertEqual([r[0]["channel_id"] for r in c.execute(start).fetchall()], ["CH02"])
+            c.execute("UPDATE channels SET strategy = strategy || '{\"require_topic_approval\": true}' WHERE id='CH02'")
+            self.assertEqual(c.execute(start).fetchall(), [])              # approved topics only: a scored one is not enough
+            c.execute("UPDATE topics SET status='approved' WHERE channel_id='CH02'")
+            self.assertEqual([r[0]["channel_id"] for r in c.execute(start).fetchall()], ["CH02"])
         with mock.patch.object(app, "pool", self.pool):
             order = [app.claim("blender", "render")["payload"]["production_id"] for _ in range(4)]
         # CH01 never rendered, CH04 rendered 3 h ago, CH06 1 h ago; once claimed a channel's turn moves to the back
