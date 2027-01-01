@@ -27,7 +27,12 @@ class Align(unittest.TestCase):
         self.assertEqual(match_ratio(["Moon\u2019s", "eclipses\u2014long"], [("moon's", 0, 1), ("eclipses", 1, 2), ("long", 2, 3)]), 1.0)
 
     def test_match_ratio(self):
-        self.assertEqual(match_ratio(["Hello", "big", "world."], [("hello", 0, 1), ("world", 1, 2)]), 0.667)
+        self.assertEqual(match_ratio(["Hello", "big", "world."], [("hello", 0, 1), ("world", 1, 2)]), 0.769)
+
+    def test_whisper_word_splits_are_not_missing_narration(self):
+        script = ["OpenAI's", "A.I.", "on", "Character.AI", "rethought", "it."]
+        asr = [(w, i, i + 1) for i, w in enumerate(["open", "AI's", "AI", "on", "character", "AI", "re", "thought", "it"])]
+        self.assertEqual(match_ratio(script, asr), 1.0)
 
 
 class Cues(unittest.TestCase):

@@ -244,11 +244,14 @@ def match_ratio(script_words, asr_words):
     raw_subs = [_key(p) for w in script_words for p in re.split(r"[\u2014\u2013\-]+", w) if _key(p)]
     exp_subs = [_key(p) for i, w in enumerate(script_words)
                 for p in _spoken_subtokens(w, script_words[i - 1] if i > 0 else "") if _key(p)]
-    asr_keys = [_key(w) for w, _, _ in asr_words]
+    # Compare letters, not words: Whisper splits and joins words its own way ("OpenAI's" / "open ai's",
+    # "A.I." / "ai", "character.ai" / "character ai"), which wrongly counted as missing narration.
+    asr_chars = "".join(_key(w) for w, _, _ in asr_words)
     best = 0.0
     for subs in (raw_subs, exp_subs):
-        m = difflib.SequenceMatcher(None, subs, asr_keys, autojunk=False)
-        best = max(best, sum(b.size for b in m.get_matching_blocks()) / max(len(subs), 1))
+        s = "".join(subs)
+        m = difflib.SequenceMatcher(None, s, asr_chars, autojunk=False)
+        best = max(best, sum(b.size for b in m.get_matching_blocks()) / max(len(s), 1))
     return round(best, 3)
 
 
