@@ -1,5 +1,5 @@
 import unittest
-from speech import align, cues, ts, hold, match_ratio
+from speech import align, cues, even_out, ts, hold, match_ratio
 
 class Align(unittest.TestCase):
     def test_exact_match_uses_asr_times(self):
@@ -36,6 +36,21 @@ class Align(unittest.TestCase):
 
 
 class Cues(unittest.TestCase):
+    def test_even_out_spreads_a_skipped_phrase(self):
+        # P-2026-12-1485: Whisper missed "Allegedly, by pinning the blame on a colleague."
+        cs = [("So how did he think he'd get away with", 27.0, 29.98), ("it?", 29.98, 29.98),
+              ("Allegedly, by pinning the blame on a", 29.98, 30.12), ("colleague.", 30.12, 30.14),
+              ("That colleague later got an alert from", 30.14, 32.4), ("Apple, saying his own phone had been", 32.4, 34.6)]
+        out = even_out(cs)
+        self.assertTrue(all(len(t) / (e - s) <= 22 for t, s, e in out))
+        self.assertEqual([t for t, _, _ in out], [t for t, _, _ in cs])
+        self.assertEqual((out[0][1], out[-1][2]), (27.0, 34.6))            # the window's edges stay put
+        self.assertTrue(all(out[k][2] == out[k + 1][1] for k in range(len(out) - 1)))
+        ok = [("Fine.", 0.0, 1.0), ("Also fine.", 1.0, 2.0)]
+        self.assertEqual(even_out(ok), ok)
+        fast = [("x" * 40, 0.0, 0.5), ("y" * 40, 0.5, 1.0)]               # truly too fast: still too fast
+        self.assertTrue(len(even_out(fast)[0][0]) / (even_out(fast)[0][2] - even_out(fast)[0][1]) > 22)
+
     def test_hold_extends_until_next_cue(self):
         self.assertEqual(hold([("Hi.", 0.0, 0.1), ("There.", 2.0, 2.4)], 3.0),
                          [("Hi.", 0.0, 0.8), ("There.", 2.0, 2.8)])

@@ -264,6 +264,26 @@ def hold(cs, audio_end, min_s=0.8):
     return out
 
 
+def even_out(cs, max_cps=None):
+    """When Whisper skips a phrase, its words get squeezed into a gap of a few milliseconds and flash past.
+    Widen the window around each too-fast cue until it can be read, then share that time by characters.
+    Cues outside the window keep their times; narration that is simply too fast stays too fast."""
+    max_cps, cs = max_cps or MAX_CPS, [list(x) for x in cs]
+    rate = lambda a, b: sum(len(cs[k][0]) for k in range(a, b + 1)) / max(cs[b][2] - cs[a][1], 0.01)
+    for i in range(len(cs)):
+        if len(cs[i][0]) / max(cs[i][2] - cs[i][1], 0.01) <= max_cps:
+            continue
+        a = b = i
+        while rate(a, b) > max_cps and (a > 0 or b < len(cs) - 1):
+            a, b = (a - 1, b) if a > 0 and (b == len(cs) - 1 or i - a <= b - i) else (a, b + 1)
+        t, total = cs[a][1], sum(len(cs[k][0]) for k in range(a, b + 1))
+        span = cs[b][2] - cs[a][1]
+        for k in range(a, b + 1):
+            cs[k][1], t = round(t, 3), t + span * len(cs[k][0]) / total
+            cs[k][2] = round(t, 3)
+    return [tuple(x) for x in cs]
+
+
 def cues(words, max_chars=42, max_s=3.2):
     """Group timed words into one-line cues: <= 42 chars, <= 3.2 s, break after sentence ends."""
     out, cur = [], []
@@ -307,7 +327,7 @@ def subtitles(payload):
         script_words = script_text.split()
         audio_s = len(audio) / sr
         timed = align(script_words, asr, audio_end=audio_s)  # keeps the script's own words and punctuation for display
-        cs = hold(cues(timed), audio_s)
+        cs = even_out(hold(cues(timed), audio_s))
         srt = "\n".join(f"{i}\n{ts(s, ',')} --> {ts(e, ',')}\n{t}\n" for i, (t, s, e) in enumerate(cs, 1))
         vtt = "WEBVTT\n\n" + "\n".join(f"{ts(s, '.')} --> {ts(e, '.')}\n{t}\n" for t, s, e in cs)
         ratio = match_ratio(script_words, asr)
