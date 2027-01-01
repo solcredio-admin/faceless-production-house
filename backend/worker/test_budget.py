@@ -1,6 +1,6 @@
 """The subscriptions are the only writers: what llm.py does when they are used up, and the numbers behind /usage.
 The bridge is the real one (scripts/cli_bridge.py) on a local port with a stand-in for the CLIs. The database part needs postgresql@17."""
-import http.server, os, shutil, socket, subprocess, sys, tempfile, threading, unittest, urllib.error
+import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, unittest, urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -159,6 +159,26 @@ class Numbers(unittest.TestCase):
         with mock.patch.object(budget, "bridge", lambda: {"bridge": LANES}):
             body = client.get("/usage", headers={"Authorization": f"Bearer {app.TOKEN}"}).json()
         self.assertEqual(sorted(body), ["bridge", "by_task", "daily", "per_video", "render", "tokens"])
+
+    def test_render_turns_and_backlog(self):
+        with self.pool.connection() as c:
+            for i, ch in enumerate(("CH06", "CH06", "CH06", "CH01", "CH04")):
+                tid = c.execute("INSERT INTO topics (channel_id, title, normalized) VALUES (%s, %s, %s) RETURNING id", (ch, f"t{i}", f"t{i}")).fetchone()[0]
+                c.execute("INSERT INTO productions (id, channel_id, topic_id, format, template, storage_path, status) "
+                          "VALUES (%s, %s, %s, 'short', 'explainer', '/tmp/p', 'rendering')", (f"P-{i}", ch, tid))
+            c.execute("INSERT INTO jobs (kind, payload, status, started_at) VALUES ('render', '{\"production_id\": \"P-0\"}', 'done', now() - interval '1 hour'), "
+                      "('render', '{\"production_id\": \"P-4\"}', 'done', now() - interval '3 hours')")
+            for pid in ("P-1", "P-2", "P-3", "P-4"):   # queued oldest first: two CH06 ahead of CH01
+                c.execute("INSERT INTO jobs (kind, payload, priority) VALUES ('render', %s, 40)", (json.dumps({"production_id": pid}),))
+            backlog_ok = lambda: c.execute(f"SELECT {app.RENDER_BACKLOG_OK} FROM settings s WHERE s.key='content'").fetchone()[0]
+            self.assertFalse(backlog_ok())
+        with mock.patch.object(app, "pool", self.pool):
+            order = [app.claim("blender", "render")["payload"]["production_id"] for _ in range(4)]
+        # CH01 never rendered, CH04 rendered 3 h ago, CH06 1 h ago; once claimed a channel's turn moves to the back
+        self.assertEqual(order, ["P-3", "P-4", "P-1", "P-2"])
+        with self.pool.connection() as c:
+            self.assertTrue(backlog_ok())
+            self.assertEqual(sum(app.RENDER_BACKLOG_OK in q for k, q in app.STAGES if k == "start_production"), 2)
 
 
 if __name__ == "__main__":

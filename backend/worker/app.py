@@ -155,12 +155,18 @@ def set_worker(c, name, kind, state, job_id=None, host=None):
               (name, kind, host or HOST, state, job_id))
 
 
+# One Blender renderer takes about two hours a video, so channels take turns: the channel whose last render
+# started longest ago (or never) goes first. Other kinds sort NULL here and keep plain id order.
+RENDER_TURN = ("(CASE WHEN jobs.kind='render' THEN (SELECT max(r.started_at) FROM jobs r JOIN productions rp ON rp.id=r.payload->>'production_id' "
+               " WHERE r.kind='render' AND rp.channel_id=(SELECT channel_id FROM productions WHERE id=jobs.payload->>'production_id')) END) NULLS FIRST")
+
+
 def claim(name, kind, host=None):
     with pool.connection() as c:
         row = c.execute(
             "UPDATE jobs SET status='running', attempts=attempts+1, worker=%s, heartbeat_at=now(), started_at=now() "
             "WHERE id=(SELECT id FROM jobs WHERE status='queued' AND kind = ANY(%s) AND run_after<=now() "
-            "ORDER BY priority, id "
+            "ORDER BY priority, " + RENDER_TURN + ", id "
             "FOR UPDATE SKIP LOCKED LIMIT 1) "
             "RETURNING id, kind, payload, attempts, max_attempts, timeout_s", (name, kind.split("+"))).fetchone()
         if row:
@@ -242,6 +248,10 @@ def reaper(stop):
 # Owner rule (2026-12-31): only videos drawn by Blender are released. Older automatic ones made of stock footage stay where they are;
 # files a person uploaded are theirs to publish.
 RELEASABLE = "(p.source<>'auto' OR p.visuals='blender')"
+# No new videos while the renderer is behind: a script started now waits hours for its turn and spends subscription allowance
+# early. Needs `s` = settings.content in the query; settings.content.max_render_queue overrides the 4.
+RENDER_BACKLOG_OK = ("(SELECT count(*) FROM jobs WHERE kind='render' AND status='queued') "
+                     "< coalesce((s.value->>'max_render_queue')::int, 4)")
 
 STAGES = [
     ("research",  # keep each channel's QA-passed topic pool at target; politely rate-limited per channel
@@ -257,7 +267,7 @@ STAGES = [
      "SELECT '{}'::jsonb WHERE EXISTS (SELECT 1 FROM topics WHERE qa IS NULL)"),
     ("start_production",  # active channels only, and nothing new while the subscriptions are used up: work in progress comes first
      "SELECT jsonb_build_object('channel_id', ch.id) FROM channels ch, settings s WHERE s.key='content' AND ch.status='active' "
-     f"AND NOT {budget.PAUSED} "
+     f"AND NOT {budget.PAUSED} AND {RENDER_BACKLOG_OK} "
      "AND (SELECT count(*) FROM productions p WHERE p.channel_id=ch.id AND p.source='auto' AND p.status NOT IN ('published','rejected','failed','approved','scheduled','awaiting_review')) "
      "    < (s.value->>'max_in_flight_per_channel')::int "
      # videos waiting for the owner don't stop production until they pile up
@@ -325,6 +335,7 @@ _CUT = "EXISTS (SELECT 1 FROM events e WHERE e.entity='production' AND e.entity_
 STAGES += [
     ("start_production", "SELECT jsonb_build_object('channel_id', ch.id, 'format', 'long-16x9') FROM channels ch, settings s WHERE s.key='content' "
                          "AND ch.status='active' AND (s.value#>>'{long,enabled}')::boolean AND s.value#>'{long,channels}' ? ch.id "
+                         f"AND {RENDER_BACKLOG_OK} "
                          # one episode in the works at a time: it holds the Mac for hours
                          "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind='start_production' AND j.payload->>'format'='long-16x9' AND j.status IN ('queued','running')) "
                          "AND NOT EXISTS (SELECT 1 FROM productions p WHERE p.format='long-16x9' AND p.source='auto' "
