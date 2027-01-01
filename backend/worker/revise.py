@@ -61,7 +61,7 @@ def skip(stage, payload):
                     "animate": "animating", "render": "rendering", "metadata": "metadata"}[stage]
         if runs > 1 or status != expected or rev[1].get("baseline", {}).get(stage) != input_hash(c, pid, stage):
             return None
-        set_status(c, pid, NEXT[stage], {"skipped": stage, "why": "inputs unchanged"})
+        set_status(c, pid, NEXT[stage], {"skipped": stage, "why": "inputs unchanged"}, reopen=True)
         return {"production_id": pid, "skipped": "inputs unchanged"}
 
 
@@ -208,7 +208,7 @@ def apply(c, pid, instruction, plan, actor="owner"):
     c.execute("UPDATE jobs SET status='failed' WHERE status IN ('dead','queued') AND payload->>'production_id'=%s", (pid,))
     c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s,'production',%s,'revision',%s)",
               (actor, pid, Jsonb({"instruction": instruction, "plan": plan, "from_version": before, "baseline": baseline, "forced": forced})))
-    set_status(c, pid, RESTART[first], {"revision": instruction[:200]})
+    set_status(c, pid, RESTART[first], {"revision": instruction[:200]}, reopen=True)
     return {"project": pid, "from_version": before, "restarts_at": first}
 
 
@@ -230,7 +230,7 @@ def revert(c, pid, version, actor="owner"):
     c.execute("UPDATE jobs SET status='failed' WHERE status IN ('dead','queued') AND payload->>'production_id'=%s", (pid,))
     c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s,'production',%s,'revert',%s)",
               (actor, pid, Jsonb({"to_version": version, "from_version": before, "restored": restored, "baseline": baseline})))
-    set_status(c, pid, "video_qa", {"reverted_to": version})  # re-checked, re-staged, back in the review queue
+    set_status(c, pid, "video_qa", {"reverted_to": version}, reopen=True)  # re-checked, re-staged, back in the review queue
     return {"project": pid, "reverted_to": version, "restored": restored}
 
 
@@ -294,5 +294,5 @@ def surgical_auto_revise(c, pid, target_kind, reason_note, max_auto_revisions=2,
         "INSERT INTO events (actor, entity, entity_id, action, detail) VALUES (%s,'production',%s,'auto_revision',%s)",
         (actor, pid, Jsonb({"target": target_kind, "attempt": detail["attempt"], "reason": reason_note[:400]})),
     )
-    set_status(c, pid, restart_status, {"auto_revision": target_kind, "attempt": detail["attempt"]})
+    set_status(c, pid, restart_status, {"auto_revision": target_kind, "attempt": detail["attempt"]}, reopen=True)
     return detail

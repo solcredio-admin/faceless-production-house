@@ -54,8 +54,12 @@ def style_for(c, pid):
                      "JOIN channels ch ON ch.id=p.channel_id WHERE p.id=%s", (pid,)).fetchone()[0]
 
 
-def set_status(c, pid, status, detail=None):
-    c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s", (status, pid))
+def set_status(c, pid, status, detail=None, reopen=False):
+    """reopen: a person's revision or revert may move a rejected video. A stage that was already running when
+    someone rejected it must not bring it back, so without reopen a rejected video stays rejected."""
+    if not c.execute("UPDATE productions SET status=%s, updated_at=now() WHERE id=%s AND (status<>'rejected' OR %s OR %s='rejected') RETURNING id",
+                     (status, pid, reopen, status)).fetchone():
+        return
     c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('pipeline','production',%s,%s,%s)",
               (pid, status, Jsonb(detail) if detail else None))
 
