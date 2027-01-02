@@ -9,7 +9,7 @@ import json, re
 
 import llm
 import style_registry
-from production import NUM, clean_script, script_qa
+from production import NUM, clean_script, script_qa, specificity
 
 PARTS = ("hook", "turn", "problem", "solution", "close")
 SCHEMA = {
@@ -166,7 +166,7 @@ def generate(conn, sheet, persona, style_id, cfg, profile, target_words, *, role
         _, checks, stray = script_qa(script, sheet, cfg, similarity(script), profile)
         checks.update(extra)
         log.append({"attempt": attempt + 1, "checks": checks, "stray_numbers": stray, "words": len(script.split()),
-                    "script": script, "parts": parts, "claims": claims, **usage})
+                    "specificity": specificity(script), "script": script, "parts": parts, "claims": claims, **usage})
         if all(checks.values()):
             return True, log
         failed = [k for k, v in checks.items() if not v]

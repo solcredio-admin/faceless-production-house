@@ -139,6 +139,7 @@ def retention_lessons(conn, channel_id):
 
 # ---------- QA self-calibration ----------
 BOUNDS = {"min_specificity": (2.0, 15.0), "max_hook_words": (7, 12), "max_words": (130, 220)}
+DEFAULT_QA = {"min_words": 120, "max_words": 190, "max_hook_words": 12, "min_specificity": 6.0}
 
 
 def _clip(k, v):
@@ -177,9 +178,7 @@ def calibrate(conn, channel_id, reasons=(), relax_on_failures=True):
     """Tighten from review reasons; only human reviews may loosen repeated draft-failure checks."""
     from psycopg.types.json import Jsonb
     strat = conn.execute("SELECT strategy FROM channels WHERE id=%s", (channel_id,)).fetchone()[0]
-    before = strat.get("qa")
-    if not before:
-        return None
+    before = strat.get("qa") or dict(DEFAULT_QA)
     attempts = [a for (m,) in conn.execute(
         "SELECT a.meta->'attempts' FROM artifacts a JOIN productions p ON p.id=a.production_id "
         "WHERE p.channel_id=%s AND p.format='short-9x16' AND p.parent_id IS NULL AND a.kind='script' ORDER BY a.created_at DESC LIMIT 10", (channel_id,)) for a in (m or [])]
@@ -187,7 +186,7 @@ def calibrate(conn, channel_id, reasons=(), relax_on_failures=True):
     after = tighten(before, reasons)
     if relax_on_failures:
         after = relax(after, rates)
-    if after != before:
+    if after != strat.get("qa"):
         conn.execute("UPDATE channels SET strategy = jsonb_set(strategy, '{qa}', %s) WHERE id=%s", (Jsonb(after), channel_id))
         conn.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('qa-calibrator','channel',%s,'qa_calibrated',%s)",
                      (channel_id, Jsonb({"before": before, "after": after, "reasons": list(reasons), "fail_rates": rates,

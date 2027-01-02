@@ -198,9 +198,16 @@ def rescore(c, peers, bucket, weights):
 
 # ---------- QA learns from the audience ----------
 
+def _script_specificity(meta):
+    """Read stored specificity from the winning attempt, or compute it from the script text for older script_revision artifacts."""
+    from production import specificity
+    val = (meta.get("attempts") or [{}])[-1].get("specificity")
+    return val if val is not None else specificity(meta.get("text", ""))
+
+
 def calibrate_from_audience(c, ch):
     import re
-    from learning import from_audience
+    from learning import DEFAULT_QA, from_audience
     acfg = c.execute("SELECT value FROM settings WHERE key='analytics'").fetchone()[0]
     rows = c.execute(
         "SELECT ms.score, a.meta FROM metrics_snapshots ms JOIN publications pu ON pu.id=ms.publication_id JOIN platform_accounts pa ON pa.id=pu.platform_account_id "
@@ -209,13 +216,13 @@ def calibrate_from_audience(c, ch):
         "WHERE pa.channel_id=%s AND pa.platform='youtube' AND ms.age_bucket='7d' AND ms.score IS NOT NULL ORDER BY ms.score DESC", (ch,)).fetchall()
     if len(rows) < acfg["min_videos_for_learning"]:
         return None
-    feats = [{"specificity": (m.get("attempts") or [{}])[-1].get("specificity", 0), "words": m.get("words", 0),
+    feats = [{"specificity": _script_specificity(m), "words": m.get("words", 0),
               "hook_words": len(re.split(r"(?<=[.!?])\s", m.get("text", ""), maxsplit=1)[0].split())} for _, m in rows]
     third = max(2, len(feats) // 3)
     strat = c.execute("SELECT strategy FROM channels WHERE id=%s", (ch,)).fetchone()[0]
-    before = strat.get("qa")
-    after = from_audience(before, feats[:third], feats[-third:]) if before else None
-    if after and after != before:
+    before = strat.get("qa") or dict(DEFAULT_QA)
+    after = from_audience(before, feats[:third], feats[-third:])
+    if after and after != strat.get("qa"):
         c.execute("UPDATE channels SET strategy = jsonb_set(strategy, '{qa}', %s) WHERE id=%s", (Jsonb(after), ch))
         c.execute("INSERT INTO events (actor, entity, entity_id, action, detail) VALUES ('qa-calibrator','channel',%s,'qa_calibrated',%s)",
                   (ch, Jsonb({"before": before, "after": after, "source": "audience (7-day scores)"})))

@@ -3,6 +3,7 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 import llm
+import script_revision
 from script_revision import hook_limit, messages, parse, select_facts
 
 SHEET = {"facts": ["It was found in 1901.", "The device has 30 gears."], "numbers": ["1901", "30"]}
@@ -73,6 +74,32 @@ class FactCompaction(unittest.TestCase):
         self.assertIn("compare scales", msgs[1]["content"])
         self.assertIn("Openings that kept viewers watching", msgs[1]["content"])
         self.assertIn("[30] Line 30.", msgs[1]["content"])
+
+    def test_generate_records_specificity_on_attempts(self):
+        sheet = {"topic": "Voyager 1", "source_url": "https://example.org",
+                 "facts": ["In 1977 NASA launched Voyager 1.", "Voyager 1 has 30 instruments and reached Jupiter in 1979."],
+                 "numbers": ["1977", "1", "30", "1979"]}
+        good = json.dumps({
+            "hook": "NASA launched Voyager 1 in 1977.",
+            "turn": "Then engineers noticed something strange near Jupiter in 1979.",
+            "problem": "Nobody knew if 30 instruments would survive deep space.",
+            "solution": "Voyager 1 used a gravity assist around Jupiter in 1979 to reach the outer solar system intact.",
+            "close": "That 1977 spacecraft is still talking today.",
+            "claims": [
+                {"claim": "NASA launched Voyager 1 in 1977.", "fact": 1},
+                {"claim": "Voyager 1 used a gravity assist around Jupiter in 1979", "fact": 2},
+                {"claim": "30 instruments", "fact": 2},
+            ],
+        })
+        style = {"name": "Vox", "pacing": {"words_per_minute": 175, "tempo": "brisk"}}
+        prof = {"min_words": 20, "max_words": 180, "max_hook_words": 12, "min_specificity": 1.0}
+        cfg = {"banned_phrases": [], "max_script_similarity": 0.9, "short": {"min_words": 20, "max_words": 180, "target_words": 60}}
+        with mock.patch.object(script_revision.style_registry, "load", return_value=style), \
+             mock.patch.object(script_revision.llm, "complete", return_value=(good, {"provider": "test"})):
+            ok, log = script_revision.generate(None, sheet, None, "vox-explainer", cfg, prof, 60, attempts=1)
+        self.assertTrue(ok, log)
+        self.assertIn("specificity", log[-1])
+        self.assertGreater(log[-1]["specificity"], 0)
 
 
 if __name__ == "__main__":

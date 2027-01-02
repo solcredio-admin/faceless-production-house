@@ -1,5 +1,5 @@
 import unittest
-from analytics import derive, percentile, perf_score, classify, trend
+from analytics import derive, percentile, perf_score, classify, trend, _script_specificity
 from learning import from_audience, add
 
 CFG = {"min_sample": 10, "grow": {"min_trend": 1.2, "min_avg_view_pct": 50},
@@ -52,6 +52,12 @@ class AudienceLearning(unittest.TestCase):
 
     def test_add(self):
         self.assertEqual(add({"a": (1, 0)}, {"a": (0.5, 0.5), "b": (0, 1)}), {"a": (1.5, 0.5), "b": (0, 1)})
+
+    def test_script_specificity_fallback_for_structured_scripts(self):
+        self.assertEqual(_script_specificity({"attempts": [{"specificity": 8.5}], "text": "hello"}), 8.5)
+        # script_revision artifacts created before specificity logging still compute specificity from text
+        val = _script_specificity({"attempts": [{"words": 10}], "text": "In 1977 NASA launched Voyager 1 toward Jupiter."})
+        self.assertGreater(val, 0)
 
 
 if __name__ == "__main__":
